@@ -8,7 +8,7 @@ GitHub Copilot（VS Code の Copilot Chat / Copilot CLI）向けの、レガシ�
 ## 必要なもの
 
 - GitHub Copilot（VS Code の Copilot Chat、または Copilot CLI）
-- Python 3.14 以上（`python`、`py -3`、`python3` のどれかで起動できること）
+- Python 3.14 以上。`python`、`py -3`、`python3`、`python3.14` などのコマンド、または uv で管理している Python（`uv python install 3.14`）を自動で探します
 
 ## インストール
 
