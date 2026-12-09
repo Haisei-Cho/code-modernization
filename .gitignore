@@ -11,3 +11,7 @@ wheels/
 
 # Local agent settings
 .claude/settings.local.json
+
+# e2e: downloaded archives and generated workspaces
+e2e/*/.cache/
+e2e/*/workspace/
