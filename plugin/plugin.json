@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "code-modernization",
+  "version": "0.1.0",
+  "description": "Guided modernization for legacy codebases: assess, map, extract business rules, plan, transform and prove the new code behaves like the old. Japanese reports and a local progress dashboard.",
+  "keywords": ["modernization", "legacy", "migration", "business-rules"]
+}

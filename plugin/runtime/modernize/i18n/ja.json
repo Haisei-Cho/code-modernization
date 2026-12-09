@@ -1,0 +1,26 @@
+{
+  "status.title": "## モダナイゼーションの状況",
+  "status.workspace": "ワークスペース: {path}",
+  "status.system": "システム: {system}",
+  "status.no_system": "システム: まだありません",
+  "status.table_header": "| ステップ | 成果物 | 状態 |\n|---|---|---|",
+  "status.row": "| {stage} | `{artifact}` | {mark} |",
+  "status.done": "完了",
+  "status.missing": "未着手",
+  "status.next": "**次のコマンド:** `{command}`",
+  "status.reason": "理由: {reason}",
+
+  "stage.intent": "目的の確認",
+  "stage.preflight": "事前確認（preflight）",
+  "stage.assess": "アセスメント",
+
+  "next.start": "まだ何も始まっていません。`/modernize` で、やりたいことを確認するところから始めます。",
+  "next.choose_system": "複数のシステムがあります（{systems}）。どれを見るか、名前を指定してください。",
+  "next.intent": "{system} の目的がまだ記録されていません。`/modernize` で、やりたいことを確認します。",
+  "next.preflight": "{system} の環境がまだ確認されていません。ビルドとテストができるかを確かめます。",
+  "next.assess": "{system} のアセスメントがまだです。規模・複雑度・負債・セキュリティを調べます。",
+  "next.map": "{system} の構造（依存関係・データフロー・業務フロー）をマップにします。",
+
+  "error.invalid_system": "システム名には英数字・`-`・`_` だけが使えます: {system}",
+  "error.no_workspace": "ワークスペースが見つかりません: {path}"
+}

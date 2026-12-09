@@ -1,0 +1,62 @@
+# code-modernization
+
+GitHub Copilot（VS Code の Copilot Chat / Copilot CLI）向けの、レガシーコードのモダナイゼーションを案内するプラグインです。
+アセスメント、構造のマップ化、業務ルールの抽出、計画、移行、そして「新しいコードが古いコードと同じように動く」ことの証明までを、コマンドに沿って進められます。
+
+> 開発中です。仕様は [#1](https://github.com/Haisei-Cho/code-modernization/issues/1)、作業はその sub-issue で管理しています。
+
+## 必要なもの
+
+- GitHub Copilot（VS Code の Copilot Chat、または Copilot CLI）
+- Python 3.14 以上（`python`、`py -3`、`python3` のどれかで起動できること）
+
+## インストール
+
+### Copilot CLI
+
+```sh
+copilot plugin marketplace add Haisei-Cho/code-modernization
+copilot plugin install code-modernization@code-modernization
+```
+
+開発中のプラグインをインストールせずに試すとき:
+
+```sh
+copilot --plugin-dir <このリポジトリ>/plugin
+```
+
+### VS Code
+
+設定（`settings.json`）に、このリポジトリの `plugin` ディレクトリを追加します（Experimental）:
+
+```json
+"chat.pluginLocations": { "<このリポジトリ>/plugin": true }
+```
+
+## 使い方
+
+作業用のフォルダを開き、Copilot に次のように入力します。
+
+```
+/modernize-status
+```
+
+今どこまで進んでいるかと、次に打つコマンドが日本語で表示されます。
+
+## リポジトリの構成
+
+| パス | 内容 |
+|---|---|
+| `plugin/` | インストールされるプラグイン本体（Agent Plugin 1.0） |
+| `plugin/skills/` | コマンド（`/modernize-…`）ごとの skill |
+| `plugin/bin/` | Python ランタイムの起動スクリプト（PowerShell / sh） |
+| `plugin/runtime/modernize/` | Python ランタイム（標準ライブラリのみ）。`python -m modernize <サブコマンド>` |
+| `tests/` | pytest |
+| `docs/` | 開発用のドキュメント |
+
+## 開発
+
+```sh
+uv sync
+uv run pytest
+```
