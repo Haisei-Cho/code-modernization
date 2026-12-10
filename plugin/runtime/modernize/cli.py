@@ -10,13 +10,16 @@ import json
 import sys
 from pathlib import Path
 
+from modernize import assess as assess_mod
 from modernize import buildenv as buildenv_mod
 from modernize import config as config_mod
 from modernize import preflight as preflight_mod
 from modernize import source as source_mod
 from modernize import host as host_mod
 from modernize import intent as intent_mod
+from modernize import metrics as metrics_mod
 from modernize import scan as scan_mod
+from modernize import secrets as secrets_mod
 from modernize import state as state_mod
 from modernize.i18n import t
 
@@ -111,6 +114,26 @@ def _parser() -> argparse.ArgumentParser:
     pre_write.add_argument("--file", type=Path, required=True)
     _workspace_arg(pre_write)
     pre_write.set_defaults(handler=_preflight_write)
+
+    met = sub.add_parser("metrics", help="inventory and complexity of the legacy code; records metrics.json")
+    _system_arg(met)
+    _workspace_arg(met)
+    met.add_argument("--json", action="store_true", help="machine-readable output")
+    met.set_defaults(handler=_metrics)
+
+    sec = sub.add_parser("secrets", help="where a credential inventory may be written")
+    sec_sub = sec.add_subparsers(dest="secrets_command", required=True)
+    sec_guard = sec_sub.add_parser("guard", help="prepare analysis/.gitignore and print where SECRETS.local.md goes")
+    _system_arg(sec_guard)
+    _workspace_arg(sec_guard)
+    sec_guard.set_defaults(handler=_secrets_guard)
+
+    ass = sub.add_parser("assess", help="ASSESSMENT.md")
+    ass_sub = ass.add_subparsers(dest="assess_command", required=True)
+    ass_check = ass_sub.add_parser("check", help="required sections, a usable recommendation, no credential values")
+    _system_arg(ass_check)
+    _workspace_arg(ass_check)
+    ass_check.set_defaults(handler=_assess_check)
 
     scan = sub.add_parser("scan", help="languages, files and lines of a code tree")
     scan.add_argument("path", type=Path)
@@ -488,3 +511,68 @@ def _preflight_write(args: argparse.Namespace) -> int:
         return 2
     print(t(lang, "preflight.written", path=str(path)))
     return 0
+
+
+# ---------------------------------------------------------------- assess support
+
+def _metrics(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _legacy_tree(args)
+    if found is None:
+        return 1
+    ws, tree = found
+    lang = ws.config.language
+    result = metrics_mod.measure(tree)
+    path = metrics_mod.save(ws.root / state_mod.ANALYSIS_DIR / ws.system, result)
+    if args.json:
+        from dataclasses import asdict
+
+        print(json.dumps(asdict(result), ensure_ascii=False, indent=2))
+        return 0
+    print(t(lang, "metrics.summary", files=f"{result.files:,}", sloc=f"{result.sloc:,}", ksloc=result.ksloc,
+            index=result.index, complexity=f"{result.complexity:,}", per_ksloc=result.complexity_per_ksloc))
+    print(t(lang, "metrics.index_note"))
+    print()
+    print(metrics_mod.markdown(result, t(lang, "metrics.col.language"), t(lang, "metrics.col.files"),
+                               t(lang, "metrics.col.sloc"), t(lang, "metrics.col.complexity")))
+    print()
+    print(t(lang, "metrics.saved", path=str(path)))
+    return 0
+
+
+def _secrets_guard(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    ws = _read_state(args)
+    if ws is None:
+        return 2
+    if ws.system is None:
+        _err(t(ws.config.language, "report.error.no_system"))
+        return 1
+    result = secrets_mod.guard(ws.root, ws.system)
+    print(t(ws.config.language, result.reason))
+    print(t(ws.config.language, "secrets.path", path=str(result.path)))
+    return 0
+
+
+def _assess_check(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    ws = _read_state(args)
+    if ws is None:
+        return 2
+    lang = ws.config.language
+    if ws.system is None:
+        _err(t(lang, "report.error.no_system"))
+        return 1
+    result = assess_mod.check(ws.root / state_mod.ANALYSIS_DIR / ws.system)
+    if result is None:
+        _err(t(lang, "assess.check.missing", system=ws.system))
+        return 1
+    if result.ok:
+        print(t(lang, "assess.check.ok", pattern=result.pattern, route=result.route))
+        return 0
+    for key, values in result.problems:
+        _err(t(lang, key, **values))
+    return 2
