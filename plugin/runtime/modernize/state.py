@@ -27,6 +27,7 @@ STAGES: tuple[tuple[str, str, str], ...] = (
     ("assess", "ASSESSMENT.md", "modernize-assess"),
     ("map", "topology.json", "modernize-map"),
     ("rules", "BUSINESS_RULES.md", "modernize-extract-rules"),
+    ("brief", "MODERNIZATION_BRIEF.md", "modernize-brief"),
 )
 UNSURE_STAGES = ("intent", "preflight", "assess")
 
@@ -98,9 +99,17 @@ def read(root: Path, system: str | None = None, host: str = host_mod.DEFAULT) ->
 
     folder = root / ANALYSIS_DIR / chosen
     intent = intent_mod.read(folder)
-    stages = tuple(Stage(sid, artifact, (folder / artifact).is_file()) for sid, artifact, _ in STAGES)
+    stages = tuple(Stage(sid, artifact, _done(folder, sid, artifact)) for sid, artifact, _ in STAGES)
     nxt = _next_step(root, cfg, host, chosen, intent, stages)
     return WorkspaceState(root, cfg, host, systems, chosen, intent, stages, nxt)
+
+
+def _done(folder: Path, stage: str, artifact: str) -> bool:
+    if stage == "brief":
+        from modernize import brief  # noqa: PLC0415
+
+        return brief.approval_state(folder) == "signed"
+    return (folder / artifact).is_file()
 
 
 def _quote(text: str) -> str:
@@ -123,19 +132,35 @@ def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, inten
     # With an unsure goal, only preflight and assess run first; the assessment's recommendation settles the goal
     # (back at the front door) before anything else.
     unsure = intent is not None and intent.goal == "unsure"
+    folder = root / ANALYSIS_DIR / system
     for (sid, _artifact, skill), stage in zip(STAGES, stages, strict=True):
         if stage.done:
             continue
         if unsure and sid not in UNSURE_STAGES:
             break
+        if sid == "brief":
+            flagged = _flagged_rules(folder)
+            if flagged:
+                return NextStep(host_mod.command(host, "modernize-review", system), "next.review",
+                                {"system": system, "count": str(flagged)})
+            from modernize import brief  # noqa: PLC0415
+
+            state = brief.approval_state(folder)
+            if state in ("unsigned", "changed"):
+                return NextStep(host_mod.command(host, "modernize-brief", system, "--approve"),
+                                "next.approve" if state == "unsigned" else "next.reapprove", {"system": system})
         return NextStep(host_mod.command(host, skill, *_args(root, cfg, skill, system, intent)), f"next.{sid}",
                         {"system": system})
     if unsure:
         return NextStep(host_mod.command(host, "modernize", system), "next.decide_goal", {"system": system})
-    flagged = _flagged_rules(root / ANALYSIS_DIR / system)
-    if flagged:
-        return NextStep(host_mod.command(host, "modernize-review", system), "next.review",
-                        {"system": system, "count": str(flagged)})
+    if intent is not None and intent.goal == "understand":
+        return NextStep(host_mod.command(host, "modernize-status", system), "next.understood", {"system": system})
+    from modernize import brief  # noqa: PLC0415
+
+    plan = brief.load(folder)
+    if plan and plan.phases and plan.phases[0].command:
+        return NextStep(host_mod.command(host, plan.phases[0].command, system), "next.phase",
+                        {"system": system, "phase": plan.phases[0].name})
     return NextStep(host_mod.command(host, "modernize-brief", system), "next.brief", {"system": system})
 
 

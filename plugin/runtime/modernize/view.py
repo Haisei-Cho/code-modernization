@@ -41,6 +41,18 @@ def payload(ws: state_mod.WorkspaceState) -> dict:
             "commands": {ws.host: ws.next.command, **other},
             "reason": t(lang, ws.next.reason, **ws.next.reason_values),
         },
+        "brief": _brief(ws),
         "report": (str(ws.root / state_mod.ANALYSIS_DIR / ws.system / "REPORT.html")
                    if ws.system and (ws.root / state_mod.ANALYSIS_DIR / ws.system / "REPORT.html").is_file() else None),
     }
+
+
+def _brief(ws: state_mod.WorkspaceState) -> dict | None:
+    if ws.system is None:
+        return None
+    from modernize import brief  # noqa: PLC0415
+
+    folder = ws.root / state_mod.ANALYSIS_DIR / ws.system
+    record = brief.approval(folder) or {}
+    return {"state": brief.approval_state(folder), "name": record.get("name"), "date": record.get("date"),
+            "covers": record.get("covers")}
