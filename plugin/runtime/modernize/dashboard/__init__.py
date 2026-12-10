@@ -43,7 +43,8 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'se
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LABEL_KEYS = ("title", "workspace", "system", "goal", "steps", "done", "missing", "next", "reason", "copy", "copied",
               "host", "report", "offline", "no_system", "choose", "map", "map_topology", "map_modules", "map_files",
-              "map_directories", "map_empty", "read", "write", "activity", "no_activity", "entry", "dead", "other")
+              "map_directories", "map_empty", "read", "write", "activity", "no_activity", "entry", "dead", "other",
+              "xray_hint")
 
 
 def _asset(name: str) -> bytes:

@@ -336,5 +336,6 @@
   "review.label.question": "確認したいこと",
   "review.label.parameters": "パラメーター",
   "review.label.decided": "判定",
-  "review.label.open": "レビューを始める"
+  "review.label.open": "レビューを始める",
+  "dashboard.label.xray_hint": "この読み取りには、分析済みの情報（呼び出し元、データ、関係する業務ルール）が添えられました。"
 }

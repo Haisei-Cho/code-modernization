@@ -38,17 +38,34 @@ def session_start(payload: dict) -> dict:
 
 
 def post_tool_use(payload: dict) -> dict:
-    """Log the files a tool read or wrote, so the dashboard map can light their tiles."""
+    """Log the files a tool read or wrote (for the dashboard map), and x-ray legacy files that were read."""
     root = Path(_field(payload, "cwd") or ".").resolve()
     if not (root / ".modernize").is_dir() and not (root / state_mod.ANALYSIS_DIR).is_dir():
         return {}
     tool = _field(payload, "toolName", "tool_name")
     arguments = payload.get("toolArgs", payload.get("tool_input"))
-    activity.record(root, tool, arguments)
-    return {}
+    notes: list[str] = []
+    xrayed: set[str] = set()
+    if activity.classify(tool) == "read":
+        from modernize import xray  # noqa: PLC0415 - only reads need it
+
+        for raw in activity.paths_from(arguments):
+            path = activity.relative(root, raw)
+            if path and (root / path).is_file():
+                note = xray.context(root, path, arguments)
+                if note:
+                    notes.append(note)
+                    xrayed.add(path)
+            else:
+                hint = xray.misplaced(root, raw)
+                if hint:
+                    notes.append(hint)
+    activity.record(root, tool, arguments, xrayed=xrayed)
+    return {"additionalContext": "\n\n".join(notes)} if notes else {}
 
 
-HANDLERS = {"session-start": session_start, "post-tool-use": post_tool_use}
+HANDLERS = {"session-start": session_start, "post-tool-use": post_tool_use,
+            "post-tool-use-failure": post_tool_use}
 
 
 def run(event: str) -> int:

@@ -132,7 +132,8 @@
     }
     card.appendChild(h('ul', {'class': 'activity'}, recent.slice().reverse().map(function (e) {
       var time = new Date(e.t * 1000).toLocaleTimeString();
-      return h('li', null, [h('span', {'class': 'kind-' + e.kind}, [e.kind === 'write' ? L.write : L.read]), ' ', time, ' ', h('code', null, [e.path])]);
+      return h('li', null, [h('span', {'class': 'kind-' + e.kind}, [e.kind === 'write' ? L.write : L.read]), ' ', time, ' ', h('code', null, [e.path]),
+        e.xray ? h('span', {'class': 'xray', title: L.xray_hint}, [' x-ray']) : null]);
     })));
     return card;
   }

@@ -16,6 +16,14 @@
         "powershell": "pwsh -NoProfile -File \"${PLUGIN_ROOT}/bin/modernize.ps1\" hook post-tool-use",
         "timeoutSec": 10
       }
+    ],
+    "postToolUseFailure": [
+      {
+        "type": "command",
+        "bash": "sh \"${PLUGIN_ROOT}/bin/modernize\" hook post-tool-use-failure",
+        "powershell": "pwsh -NoProfile -File \"${PLUGIN_ROOT}/bin/modernize.ps1\" hook post-tool-use-failure",
+        "timeoutSec": 10
+      }
     ]
   }
 }

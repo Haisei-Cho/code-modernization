@@ -240,7 +240,7 @@ def _parser() -> argparse.ArgumentParser:
     dash_stop.set_defaults(handler=_dashboard_stop)
 
     hook = sub.add_parser("hook", help="Copilot hook handlers (event JSON on stdin, JSON on stdout)")
-    hook.add_argument("event", choices=["session-start", "post-tool-use"])
+    hook.add_argument("event", choices=["session-start", "post-tool-use", "post-tool-use-failure"])
     hook.set_defaults(handler=_hook)
 
     scan = sub.add_parser("scan", help="languages, files and lines of a code tree")
