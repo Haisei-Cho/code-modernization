@@ -45,6 +45,25 @@ def test_install_copies_the_extension_and_reports_its_status(workspace):
     assert status.code == 1 and "古くなっています" in status.out
 
 
+@pytest.mark.parametrize("marker", ["dir", "file"], ids=["repository", "worktree"])
+def test_inside_a_git_repository_the_extension_goes_to_the_repository_root(tmp_path, marker):
+    """Copilot CLI loads project extensions from the repository root, not from a subfolder."""
+    repo = tmp_path / "repo"
+    workspace = repo / "teams" / "billing"
+    workspace.mkdir(parents=True)
+    if marker == "dir":
+        (repo / ".git").mkdir()
+    else:
+        (repo / ".git").write_text("gitdir: /elsewhere\n", encoding="utf-8")
+
+    result = run_cli("workflows", "install", cwd=workspace)
+
+    assert result.code == 0
+    assert (repo / ".github/extensions/code-modernization/extension.mjs").is_file()
+    assert not (workspace / ".github").exists()
+    assert run_cli("workflows", "status", cwd=workspace).code == 0
+
+
 def test_extension_imports_every_workflow_module():
     text = (PLUGIN / "workflows" / "extension.mjs").read_text(encoding="utf-8")
     modules = sorted(p.name for p in (PLUGIN / "workflows").glob("*.mjs") if p.name != "extension.mjs")
