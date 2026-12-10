@@ -158,9 +158,15 @@ def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, inten
     from modernize import brief  # noqa: PLC0415
 
     plan = brief.load(folder)
-    if plan and plan.phases and plan.phases[0].command:
-        return NextStep(host_mod.command(host, plan.phases[0].command, system), "next.phase",
-                        {"system": system, "phase": plan.phases[0].name})
+    if plan and plan.phases:
+        from modernize import modules  # noqa: PLC0415
+
+        pending = next((m for m in modules.statuses(root, system) if m.state != "built"), None)
+        if pending is not None:
+            phase = next(p for p in plan.phases if p.number == pending.phase)
+            return NextStep(host_mod.command(host, pending.command, system, pending.module), "next.module",
+                            {"system": system, "module": pending.module, "phase": f"{phase.number}「{phase.name}」"})
+        return NextStep(host_mod.command(host, "modernize-harden", system), "next.harden", {"system": system})
     return NextStep(host_mod.command(host, "modernize-brief", system), "next.brief", {"system": system})
 
 

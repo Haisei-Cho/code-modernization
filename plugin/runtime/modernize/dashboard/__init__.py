@@ -45,7 +45,8 @@ LABEL_KEYS = ("title", "workspace", "system", "goal", "steps", "done", "missing"
               "host", "report", "offline", "no_system", "choose", "map", "map_topology", "map_modules", "map_files",
               "map_directories", "map_empty", "read", "write", "activity", "no_activity", "entry", "dead", "other",
               "xray_hint", "sign_title", "sign_unsigned", "sign_changed", "sign_name", "sign_phase1", "sign_full",
-              "sign_button", "sign_note", "signed")
+              "sign_button", "sign_note", "signed", "modules", "phase", "state_not-started", "state_in-progress",
+              "state_built", "tests")
 
 
 def _asset(name: str) -> bytes:

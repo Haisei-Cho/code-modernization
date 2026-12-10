@@ -173,7 +173,7 @@ def test_next_steps_follow_the_brief(planned):
 
     run_cli("brief", "sign", "billing", "--name", "山田", "--covers", "phase1", cwd=planned.root)
     data = run_cli("status", "--json", cwd=planned.root).json()
-    assert data["next"]["command"] == "/modernize-transform billing"
+    assert data["next"]["command"] == "/modernize-transform billing LogonAction"
     assert "ログオン（パイロット）" in data["next"]["reason"]
     assert {"id": "brief", "artifact": "MODERNIZATION_BRIEF.md", "done": True} in data["stages"]
 

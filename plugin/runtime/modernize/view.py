@@ -42,6 +42,7 @@ def payload(ws: state_mod.WorkspaceState) -> dict:
             "reason": t(lang, ws.next.reason, **ws.next.reason_values),
         },
         "brief": _brief(ws),
+        "modules": _modules(ws),
         "report": (str(ws.root / state_mod.ANALYSIS_DIR / ws.system / "REPORT.html")
                    if ws.system and (ws.root / state_mod.ANALYSIS_DIR / ws.system / "REPORT.html").is_file() else None),
     }
@@ -56,3 +57,12 @@ def _brief(ws: state_mod.WorkspaceState) -> dict | None:
     record = brief.approval(folder) or {}
     return {"state": brief.approval_state(folder), "name": record.get("name"), "date": record.get("date"),
             "covers": record.get("covers")}
+
+
+def _modules(ws: state_mod.WorkspaceState) -> list[dict]:
+    if ws.system is None:
+        return []
+    from modernize import modules  # noqa: PLC0415
+
+    return [{"module": m.module, "phase": m.phase, "state": m.state, "tests": m.tests}
+            for m in modules.statuses(ws.root, ws.system)]
