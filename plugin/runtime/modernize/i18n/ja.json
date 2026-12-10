@@ -294,5 +294,10 @@
   "rules.md.injection": "ソースの中に、自動分析を操作しようとするような文字列がありました。人が確認してください。",
   "rules.md.no_objects": "データオブジェクトは記録されていません。",
   "rules.gap.skipped": "未抽出のシャード {count} 件:",
-  "rules.gap.unverified": "確認できなかった候補 {count} 件:"
+  "rules.gap.unverified": "確認できなかった候補 {count} 件:",
+  "rules.dropped": "引用を確認できなかったルール {count} 件を、除外したルールに移しました。",
+  "workflows.installed": "ワークフローはインストール済みで最新です: {path}",
+  "workflows.outdated": "ワークフローが古くなっています。`workflows install` で更新してください: {path}",
+  "workflows.missing": "ワークフローはまだインストールされていません: {path}",
+  "workflows.installed_now": "ワークフローをインストールしました: {path}。Copilot CLI を `--experimental`（または `/experimental on`）で起動し、拡張機能の起動を承認すると使えます。"
 }

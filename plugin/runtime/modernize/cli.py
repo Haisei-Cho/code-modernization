@@ -178,12 +178,23 @@ def _parser() -> argparse.ArgumentParser:
     rul_save.add_argument("system")
     rul_save.add_argument("--file", type=Path, required=True, help="the run's result JSON")
     rul_save.add_argument("--merge", action="store_true", help="merge into the saved result instead of replacing it")
+    rul_save.add_argument("--drop-unchecked", action="store_true",
+                          help="move rules whose citation fails the check to rejectedRules instead of refusing the result")
     _workspace_arg(rul_save)
     rul_save.set_defaults(handler=_rules_save)
     rul_render = rul_sub.add_parser("render", help="write BUSINESS_RULES.md and DATA_OBJECTS.md")
     _system_arg(rul_render)
     _workspace_arg(rul_render)
     rul_render.set_defaults(handler=_rules_render)
+
+    wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
+    wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
+    wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
+    _workspace_arg(wf_status)
+    wf_status.set_defaults(handler=_workflows_status)
+    wf_install = wf_sub.add_parser("install", help="copy them to .github/extensions/code-modernization/")
+    _workspace_arg(wf_install)
+    wf_install.set_defaults(handler=_workflows_install)
 
     dash = sub.add_parser("dashboard", help="the local progress dashboard")
     dash_sub = dash.add_subparsers(dest="dashboard_command", required=True)
@@ -912,10 +923,14 @@ def _rules_save(args: argparse.Namespace) -> int:
         _err(t(lang, "rules.error.result"))
         return 2
     passed, refused = rules_mod.check_candidates(root / cfg.legacy_dir / system, new["confirmedRules"])
-    if refused:
+    if refused and not args.drop_unchecked:
         for rule in refused[:20]:
             _err(t(lang, "rules.error.unconfirmed", name=str(rule.get("name")), reason=rule["refused"]))
         return 2
+    if refused:
+        new = {**new, "confirmedRules": passed, "rejectedRules": list(new.get("rejectedRules") or []) + [
+            {"name": r.get("name"), "source": r.get("source"), "reason": f"citation: {r['refused']}"} for r in refused]}
+        print(t(lang, "rules.dropped", count=len(refused)))
     folder = root / state_mod.ANALYSIS_DIR / system
     saved = rules_mod.load_result(folder) if args.merge else None
     result = rules_mod.merge(saved, new) if saved else new
@@ -950,4 +965,28 @@ def _rules_render(args: argparse.Namespace) -> int:
     print(" / ".join(f"{k} {v}" for k, v in by_category.items()))
     if masked:
         print(t(lang, "rules.masked", count=masked))
+    return 0
+
+
+# ---------------------------------------------------------------- workflows
+
+def _workflows_status(args: argparse.Namespace) -> int:
+    from modernize import workflows
+
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    state = workflows.status(root)
+    print(t(_language(root), f"workflows.{state}", path=str(workflows.target(root))))
+    return 0 if state == "installed" else 1
+
+
+def _workflows_install(args: argparse.Namespace) -> int:
+    from modernize import workflows
+
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    folder = workflows.install(root)
+    print(t(_language(root), "workflows.installed_now", path=str(folder)))
     return 0
