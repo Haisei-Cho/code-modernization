@@ -89,7 +89,8 @@ def test_next_step_walks_the_modules_then_hardens(planned):
     for module in ("LogonAction", "Logon.jsp", "SubscriptionAction", "MainMenuAction"):
         built(planned, module)
 
-    assert next_command(planned) == "/modernize-harden billing"
+    # Every built module is verified independently before anything else (see test_verify for the rest of the walk).
+    assert next_command(planned) == "/modernize-verify billing LogonAction"
 
 
 @pytest.mark.parametrize("name, content, expected", [

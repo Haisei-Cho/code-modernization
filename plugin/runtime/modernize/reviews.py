@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from modernize import rules as rules_mod
+from modernize import fsutil
 
 REVIEWS_JSON = "RULE_REVIEWS.json"
 REVIEWS_MD = "RULE_REVIEWS.md"
@@ -97,7 +98,7 @@ def _write(folder: Path, system: str, ledger: dict[str, dict], t, language: str)
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
                 stream.write(text)
-            os.replace(temp, folder / name)
+            fsutil.replace(temp, folder / name)
         except BaseException:
             Path(temp).unlink(missing_ok=True)
             raise

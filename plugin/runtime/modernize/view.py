@@ -64,5 +64,11 @@ def _modules(ws: state_mod.WorkspaceState) -> list[dict]:
         return []
     from modernize import modules  # noqa: PLC0415
 
-    return [{"module": m.module, "phase": m.phase, "state": m.state, "tests": m.tests}
-            for m in modules.statuses(ws.root, ws.system)]
+    from modernize import verify  # noqa: PLC0415
+
+    out = []
+    for m in modules.statuses(ws.root, ws.system):
+        verdict, changed, reason = verify.module_verdict(ws.root, ws.system, m.module) if m.state == "built" else (None, False, "")
+        out.append({"module": m.module, "phase": m.phase, "state": m.state, "tests": m.tests, "verdict": verdict,
+                    "changed": changed, "reason": reason})
+    return out

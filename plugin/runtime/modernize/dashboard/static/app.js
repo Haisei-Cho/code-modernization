@@ -104,6 +104,16 @@
     if (fill) fill.style.width = fill.getAttribute('data-pct') + '%';
   }
 
+  function verdictChip(L, m) {
+    if (!m.verdict) return h('span', {'class': 'chip'}, [L.not_verified]);
+    var cls = m.verdict === 'PROVEN' ? 'proven' : m.verdict === 'NOT PROVEN' ? 'not-proven' : 'partly';
+    return h('span', null, [
+      h('span', {'class': 'chip verdict-chip ' + cls, title: m.reason || ''}, [m.verdict]),
+      m.changed ? h('span', {'class': 'chip changed'}, [L.changed_since]) : null,
+      m.reason && m.verdict !== 'PROVEN' ? h('div', {'class': 'muted small'}, [m.reason]) : null
+    ]);
+  }
+
   /* The modules of the brief: phase, state, and the test results the runners left. */
   function modulesCard(L) {
     var rows = data.modules.map(function (m) {
@@ -112,11 +122,12 @@
       return h('tr', {'class': 'module-' + m.state}, [
         h('td', null, [String(m.phase)]), h('td', null, [h('code', null, [m.module])]),
         h('td', null, [h('span', {'class': 'chip state-' + m.state}, [L['state_' + m.state] || m.state])]),
-        h('td', {'class': t.total && !t.green ? 'red' : null}, [tests])
+        h('td', {'class': t.total && !t.green ? 'red' : null}, [tests]),
+        h('td', null, [m.state === 'built' ? verdictChip(L, m) : ''])
       ]);
     });
     return h('section', {'class': 'card'}, [h('h2', null, [L.modules]), h('div', {'class': 'table'}, [h('table', null, [
-      h('thead', null, [h('tr', null, [h('th', null, [L.phase]), h('th', null, [L.modules]), h('th', null, ['']), h('th', null, [L.tests])])]),
+      h('thead', null, [h('tr', null, [h('th', null, [L.phase]), h('th', null, [L.modules]), h('th', null, ['']), h('th', null, [L.tests]), h('th', null, [L.verdict])])]),
       h('tbody', null, rows)
     ])])]);
   }

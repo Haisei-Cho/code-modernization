@@ -112,3 +112,7 @@ th, td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: lef
 .state-built { color: var(--ok); border-color: var(--ok); }
 .state-in-progress { color: var(--todo); border-color: var(--todo); }
 td.red { color: var(--warn); font-weight: 700; }
+.verdict-chip.proven { color: var(--ok); border-color: var(--ok); font-weight: 700; }
+.verdict-chip.partly { color: var(--todo); border-color: var(--todo); font-weight: 700; }
+.verdict-chip.not-proven { color: var(--warn); border-color: var(--warn); font-weight: 700; }
+.chip.changed { color: var(--todo); border-style: dashed; margin-left: 4px; }

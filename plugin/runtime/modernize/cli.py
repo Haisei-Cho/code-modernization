@@ -265,6 +265,24 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(mod_notes)
     mod_notes.set_defaults(handler=_modules_notes)
 
+    ver = sub.add_parser("verify", help="independent proof: compare outputs, trace rules to tests, the proof pack")
+    ver_sub = ver.add_subparsers(dest="verify_command", required=True)
+    ver_compare = ver_sub.add_parser("compare", help="judge a cases.json byte by byte (masks, tolerance, approvals)")
+    ver_compare.add_argument("cases", type=Path)
+    ver_compare.add_argument("--out", type=Path, help="write the result here (default: EQUIVALENCE.json beside it)")
+    ver_compare.set_defaults(handler=_verify_compare)
+    ver_trace = ver_sub.add_parser("trace", help="which rules of a module the tests name, and with what evidence")
+    ver_trace.add_argument("system")
+    ver_trace.add_argument("--module", required=True)
+    ver_trace.add_argument("--junit", action="append", default=[], help="a JUnit XML file or folder of a run")
+    _workspace_arg(ver_trace)
+    ver_trace.set_defaults(handler=_verify_trace)
+    ver_pack = ver_sub.add_parser("pack", help="compute the verdicts and write VERIFICATION.md / .json")
+    ver_pack.add_argument("system")
+    ver_pack.add_argument("--module")
+    _workspace_arg(ver_pack)
+    ver_pack.set_defaults(handler=_verify_pack)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -1332,3 +1350,64 @@ def _modules_notes(args: argparse.Namespace) -> int:
         return 2
     print(t(lang, "notes.ok"))
     return 0
+
+
+# ---------------------------------------------------------------- verify
+
+def _verify_compare(args: argparse.Namespace) -> int:
+    from modernize import equivalence
+
+    lang = "ja"
+    try:
+        result = equivalence.compare(args.cases)
+    except equivalence.CasesError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    out = args.out or args.cases.with_name("EQUIVALENCE.json")
+    topology_mod.write_text(out, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    print(t(lang, "equivalence.summary", executed=result["executed"], same=result["same"], differs=result["differs"],
+            approved=result["approved"], missing=result["missing"], path=str(out)))
+    for case in result["cases"]:
+        if case["status"] != "same":
+            print(f"- {case['id']}: {case['status']}" + (f" ({case['approved']})" if case["approved"] else "")
+                  + (f" @{case['first_difference']}" if case["first_difference"] is not None else "")
+                  + (f" {case['detail']}" if case["detail"] else ""))
+    return 0 if equivalence.passed(result) else 1
+
+
+def _verify_trace(args: argparse.Namespace) -> int:
+    from modernize import modules, verify
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, _tree = found
+    root = args.workspace.resolve()
+    scoped = verify.module_rules(folder, args.module)
+    cases = verify.junit_cases([(root / j).resolve() for j in args.junit])
+    evidence = verify.trace(modules.module_dir(root, system, args.module), [r for r, _ in scoped], cases)
+    for rule_id, rule in scoped:
+        print(f"{rule_id} {rule.get('priority')} {evidence[rule_id]}: {rule.get('name')}")
+    if not scoped:
+        print(t(lang, "verify.no_rules", module=args.module))
+    return 0
+
+
+def _verify_pack(args: argparse.Namespace) -> int:
+    from modernize import verify
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    _folder, system, lang, _tree = found
+    root = args.workspace.resolve()
+    data = verify.pack(root, system, config_mod.load(root).legacy_dir, t, lang, args.module)
+    if not data["modules"]:
+        print(t(lang, "verify.nothing_built"))
+        return 1
+    for entry in data["modules"].values():
+        print(f"{entry['module']}: {entry['verdict']}")
+        for reason in entry["reasons"]:
+            print(f"  - {reason['text']}")
+    proven = all(e["verdict"] == "PROVEN" for e in data["modules"].values())
+    return 0 if proven else 1

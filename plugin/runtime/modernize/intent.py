@@ -15,6 +15,7 @@ from pathlib import Path
 
 from modernize import host as host_mod
 from modernize.i18n import t
+from modernize import fsutil
 
 INTENT_JSON = "intent.json"
 INTENT_MD = "INTENT.md"
@@ -148,7 +149,7 @@ def _atomic_write(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
-        os.replace(temp, path)
+        fsutil.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
