@@ -47,8 +47,31 @@ only when there are more than 12 shards. A slice: rerun step 1 with that pattern
 non-interactive run): Standard (or Thorough when `--depth thorough` was given) with at most 12 shards; above that,
 start nothing and end with the question.
 
-If dynamic workflows are available (Copilot CLI with `/experimental on`) and the plugin ships the extract-rules
-workflow, prefer it; otherwise follow the steps below.
+## Method A — the dynamic workflow (Copilot CLI with experimental features on)
+
+Prefer this in Copilot CLI when dynamic workflows are available (`--experimental` or `/experimental on`). In VS Code,
+or when the workflow cannot run, use Method B (steps 3–6 below).
+
+1. Run `workflows status`. If it is missing or outdated, ask the person (structured question) whether to install it:
+   it writes `.github/extensions/code-modernization/` into this workspace. On yes run `workflows install`, then tell
+   the person that Copilot asks to approve the extension's launch (and may need `/extensions` to reload). On no, use
+   Method B.
+2. The number of agents to approve is `4 × shards` (an extractor and a referee per shard, plus two judges per P0 rule,
+   estimated at one P0 rule per shard); say it in the depth question of step 2 and use the answer as `maxAgents`.
+3. Run the dynamic workflow named `modernize-extract-rules` with these args (the CLI starts it when you ask it to):
+   `{"system": "<system>", "legacyRoot": "<absolute legacy path>", "modules": <contents of
+   analysis/<system>/extract-rules.modules.json>, "depth": "standard", "maxAgents": <approved>, "batchSize": 8,
+   "language": "Japanese"}`. Show its per-batch log lines. Record the run id.
+4. If the run stops (a limit, a cancelled session) **resume it** from `/workflows` (select the run, press R), raising the
+   limit only with the person's approval; never restart it: finished agents replay from the journal.
+5. If it finished but every extractor returned nothing (`completeShards` is empty), the custom agent may not be
+   reachable from the workflow: run it once more with `"useCustomAgents": false`.
+6. Write the returned object to `.modernize/rules-result.json` and go to step 6 below, saving with
+   `rules save <system> --file .modernize/rules-result.json --drop-unchecked` (citations that fail the deterministic
+   check move to `rejectedRules`). `stats.rerunModules` lists shards skipped by the limit or by a failed agent: offer a
+   follow-up run with just those as `modules` and a new number to approve, saved with `--merge`.
+
+## Method B — subagents (VS Code, or when the workflow is not available)
 
 ## 3 — Extract (one business-rules-extractor subagent per shard)
 
