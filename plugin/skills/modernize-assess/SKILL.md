@@ -10,8 +10,25 @@ Japanese; write `ASSESSMENT.md` in Japanese with the fixed English section headi
 
 ## Arguments
 
-`<system> [--show-secrets]`. Portfolio mode (`--portfolio <dir>`, many systems at once) is not available in this
-version: say so in one line and stop.
+`<system> [--show-secrets]`, or `--portfolio <dir>` for **Portfolio mode** (below).
+
+## Portfolio mode (`--portfolio <dir>`)
+
+Sweep every immediate subfolder of `<dir>` into a heat-map a steering committee can sequence a program from.
+
+1. Run `portfolio scan <dir> --json`. It measures every system the same way (size, complexity per KSLOC, the most
+   complex file, documentation coverage, the relative scale index) and writes `analysis/portfolio.json` and
+   `analysis/portfolio.html`. Tell the person the system count: the next step starts one agent per system.
+2. Judgment per system (dependency freshness, a risk grade with a one-sentence reason):
+   - **Method A** (Copilot CLI with experimental features on; `workflows install` with the person's yes if needed):
+     run the dynamic workflow `modernize-portfolio-assess` with `{"parentDir": "<absolute dir>", "systems": <the rows
+     from step 1>, "maxAgents": <system count>, "language": "Japanese"}`.
+   - **Method B:** one **legacy-analyst** subagent per system, in batches of about 8, with the same question.
+   Write the notes to `.modernize/portfolio-notes.json` as `[{"system", "dependencyFreshness", "risk", "riskReason"}]`
+   (`risk`: low, medium, high or critical).
+3. Run `portfolio render --notes .modernize/portfolio-notes.json --recommendation "<2–3 sentences in Japanese: which
+   system goes first and why>"` and delete the notes file. Never write a duration, a cost or person-months: the index
+   ranks, it does not estimate. Tell the person to open `analysis/portfolio.html`, then stop.
 
 ## The runtime
 
