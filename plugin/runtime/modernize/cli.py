@@ -291,6 +291,13 @@ def _parser() -> argparse.ArgumentParser:
     ver_serve.add_argument("--no-build", action="store_true", help="legacy: reuse the WAR of the last serve")
     _workspace_arg(ver_serve)
     ver_serve.set_defaults(handler=_verify_serve)
+    ver_record = ver_sub.add_parser("record", help="send the inputs to both served sides, save the outputs, compare")
+    ver_record.add_argument("system")
+    ver_record.add_argument("--module", required=True)
+    ver_record.add_argument("--inputs", type=Path, required=True, help="the request sequences (JSON)")
+    ver_record.add_argument("--kind", choices=["fresh", "development"], default="fresh")
+    _workspace_arg(ver_record)
+    ver_record.set_defaults(handler=_verify_record)
     ver_stop = ver_sub.add_parser("stop", help="stop what verify serve started")
     ver_stop.add_argument("system")
     ver_stop.add_argument("--side", choices=["legacy", "new"])
@@ -1533,6 +1540,36 @@ def _verify_serve(args: argparse.Namespace) -> int:
         return 1
     print(t(lang, "serve.up", side=args.side, url=started.url, container=started.container))
     return 0
+
+
+def _verify_record(args: argparse.Namespace) -> int:
+    from modernize import equivalence, modules, record
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    root = args.workspace.resolve()
+    target = folder / "equivalence" / modules.folder_name(args.module)
+    try:
+        cases = record.load_inputs((root / args.inputs) if not args.inputs.is_absolute() else args.inputs)
+        cases_file = record.run(root, target, cases, "fresh" if args.kind == "fresh" else "development")
+        result = equivalence.compare(cases_file)
+    except record.RecordError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    except equivalence.CasesError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    out = cases_file.with_name("EQUIVALENCE.json" if args.kind == "fresh" else "EQUIVALENCE.development.json")
+    topology_mod.write_text(out, json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    print(t(lang, "record.done", count=len(cases), path=str(cases_file)))
+    print(t(lang, "equivalence.summary", executed=result["executed"], same=result["same"], differs=result["differs"],
+            approved=result["approved"], missing=result["missing"], path=str(out)))
+    for case in result["cases"]:
+        if case["status"] != "same":
+            print(f"- {case['id']}: {case['status']}" + (f" {case['detail']}" if case["detail"] else ""))
+    return 0 if equivalence.passed(result) else 1
 
 
 def _verify_stop(args: argparse.Namespace) -> int:
