@@ -132,6 +132,8 @@ def directory_for(root: Path, system: str, module: str) -> Path:
     phase = next((p for p in plan.phases if module in p.modules), None) if plan else None
     if phase is not None and phase.command == "modernize-uplift":
         return _uplift_unit(root, system, module)
+    if phase is not None and phase.command == "modernize-reimagine":
+        return root / "modernized" / f"{system}-reimagined"
     return module_dir(root, system, module)
 
 
@@ -152,6 +154,15 @@ def statuses(root: Path, system: str) -> list[ModuleStatus]:
     for phase in plan.phases:
         for module in phase.modules:
             uplift = phase.command == "modernize-uplift"
+            reimagine = phase.command == "modernize-reimagine"
+            if reimagine:
+                directory = root / "modernized" / f"{system}-reimagined"
+                tests = Tests()
+                state = ("built" if (directory / "AGENTS.md").is_file()
+                         else "in-progress" if directory.is_dir() else "not-started")
+                out.append(ModuleStatus(module, phase.number, phase.command, directory.relative_to(root).as_posix(),
+                                        state, {**asdict(tests), "passed": 0, "green": False}))
+                continue
             directory = _uplift_unit(root, system, module) if uplift else module_dir(root, system, module)
             tests = read_tests(directory) if directory.is_dir() else Tests()
             if uplift:
