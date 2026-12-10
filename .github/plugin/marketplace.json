@@ -1,0 +1,15 @@
+{
+  "name": "code-modernization",
+  "owner": { "name": "Haisei-Cho" },
+  "metadata": {
+    "description": "Guided legacy code modernization for GitHub Copilot",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "code-modernization",
+      "version": "0.1.0",
+      "source": "./plugin"
+    }
+  ]
+}
