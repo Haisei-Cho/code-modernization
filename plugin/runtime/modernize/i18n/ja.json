@@ -442,5 +442,14 @@
   "dashboard.label.verdict": "検証",
   "dashboard.label.not_verified": "未検証",
   "dashboard.label.changed_since": "検証後に変更あり",
-  "report.tab.proof": "証明"
+  "report.tab.proof": "証明",
+  "next.harden_first": "{system} は「最初にセキュリティレビュー」が目的に含まれています。ほかの作業の前に、セキュリティを確認します。",
+  "next.complete": "{system} は計画のモジュールがすべて証明され、セキュリティの確認も済みました。VERIFICATION.md への署名と、パッチの適用は人が判断します。",
+  "security.missing": "SECURITY_FINDINGS.md がありません: {path}",
+  "security.sections": "SECURITY_FINDINGS.md に必要な見出しがありません: {sections}",
+  "security.secret": "{file} の {line} 行目に認証情報の値らしきものがあります。共有するファイルには書かず、.local のファイルに分けてください。",
+  "security.patch.empty": "security_remediation.patch に差分（hunk）がありません。",
+  "security.patch.no_file": "パッチが legacy にないファイルを指しています: {file}",
+  "security.patch.mismatch": "パッチが legacy の今のコードに当たりません: {file} の {line} 行目付近",
+  "security.ok": "SECURITY_FINDINGS.md とパッチに問題はありません（パッチは legacy に適用できます。適用は人が判断します）。"
 }

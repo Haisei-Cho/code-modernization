@@ -283,6 +283,13 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(ver_pack)
     ver_pack.set_defaults(handler=_verify_pack)
 
+    sec_c = sub.add_parser("security", help="hardening: check SECURITY_FINDINGS.md and the remediation patch")
+    sec_c_sub = sec_c.add_subparsers(dest="security_command", required=True)
+    sec_check = sec_c_sub.add_parser("check", help="sections, no credential values, the patch applies (dry run)")
+    _system_arg(sec_check)
+    _workspace_arg(sec_check)
+    sec_check.set_defaults(handler=_security_check)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -1411,3 +1418,21 @@ def _verify_pack(args: argparse.Namespace) -> int:
             print(f"  - {reason['text']}")
     proven = all(e["verdict"] == "PROVEN" for e in data["modules"].values())
     return 0 if proven else 1
+
+
+# ---------------------------------------------------------------- security
+
+def _security_check(args: argparse.Namespace) -> int:
+    from modernize import security
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, tree = found
+    problems = security.check(folder, tree)
+    if problems:
+        for key, values in problems:
+            _err(t(lang, key, **values))
+        return 1 if problems[0][0] == "security.missing" else 2
+    print(t(lang, "security.ok"))
+    return 0
