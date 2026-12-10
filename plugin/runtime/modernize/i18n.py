@@ -20,7 +20,7 @@ def _catalog(language: str) -> dict[str, str]:
     return json.loads(text)
 
 
-def t(language: str, key: str, **values: object) -> str:
+def t(language: str, key: str, /, **values: object) -> str:
     """Look up ``key`` in the catalog for ``language`` (falling back to Japanese) and fill in ``values``."""
     template = _catalog(language).get(key)
     if template is None:

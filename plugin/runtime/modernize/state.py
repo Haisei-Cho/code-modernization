@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from modernize import config as config_mod
+from modernize import host as host_mod
+from modernize import intent as intent_mod
 
 ANALYSIS_DIR = "analysis"
 SYSTEM_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -25,11 +27,6 @@ STAGES: tuple[tuple[str, str, str], ...] = (
     ("assess", "ASSESSMENT.md", "modernize-assess"),
 )
 AFTER_LAST_STAGE = "modernize-map"
-
-
-def command(skill: str, *args: str) -> str:
-    """The exact command line a person types in Copilot to run ``skill``."""
-    return " ".join(["/" + skill, *args])
 
 
 @dataclass(frozen=True)
@@ -50,8 +47,10 @@ class NextStep:
 class WorkspaceState:
     root: Path
     config: config_mod.Config
+    host: str
     systems: tuple[str, ...]
     system: str | None
+    intent: intent_mod.Intent | None
     stages: tuple[Stage, ...]
     next: NextStep
 
@@ -70,31 +69,60 @@ def discover_systems(root: Path, legacy_dir: str) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-def read(root: Path, system: str | None = None) -> WorkspaceState:
+def check_system(name: str) -> str:
+    if not SYSTEM_NAME.match(name):
+        raise ValueError(f"invalid system name: {name!r}")
+    return name
+
+
+def read(root: Path, system: str | None = None, host: str = host_mod.DEFAULT) -> WorkspaceState:
     """Read the workspace at ``root``. ``system`` picks one system; otherwise the config or the only one found."""
     root = root.resolve()
     cfg = config_mod.load(root)
     systems = discover_systems(root, cfg.legacy_dir)
 
     chosen = system or cfg.system or (systems[0] if len(systems) == 1 else None)
-    if chosen is not None and not SYSTEM_NAME.match(chosen):
-        raise ValueError(f"invalid system name: {chosen!r}")
+    if chosen is not None:
+        check_system(chosen)
 
     if chosen is None:
         stages = tuple(Stage(sid, artifact, False) for sid, artifact, _ in STAGES)
         if systems:
-            nxt = NextStep(command("modernize-status", "<name>"), "next.choose_system", {"systems": ", ".join(systems)})
+            nxt = NextStep(host_mod.command(host, "modernize-status", "<name>"), "next.choose_system",
+                           {"systems": ", ".join(systems)})
         else:
-            nxt = NextStep(command("modernize"), "next.start")
-        return WorkspaceState(root, cfg, systems, None, stages, nxt)
+            nxt = NextStep(host_mod.command(host, "modernize"), "next.start")
+        return WorkspaceState(root, cfg, host, systems, None, None, stages, nxt)
 
     folder = root / ANALYSIS_DIR / chosen
+    intent = intent_mod.read(folder)
     stages = tuple(Stage(sid, artifact, (folder / artifact).is_file()) for sid, artifact, _ in STAGES)
-    return WorkspaceState(root, cfg, systems, chosen, stages, _next_step(chosen, stages))
+    nxt = _next_step(root, cfg, host, chosen, intent, stages)
+    return WorkspaceState(root, cfg, host, systems, chosen, intent, stages, nxt)
 
 
-def _next_step(system: str, stages: tuple[Stage, ...]) -> NextStep:
+def _quote(text: str) -> str:
+    return '"' + text.replace('"', "'") + '"'
+
+
+def _args(root: Path, cfg: config_mod.Config, skill: str, system: str, intent: intent_mod.Intent | None) -> list[str]:
+    """Arguments for ``skill`` beyond the system name, filled in from what is recorded."""
+    args = [system]
+    if skill == "modernize-preflight" and intent is not None:
+        if intent.target:
+            args.append(_quote(intent.target))
+        if intent.source and not (root / cfg.legacy_dir / system).exists():
+            args += ["--source", _quote(intent.source)]
+    return args
+
+
+def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, intent: intent_mod.Intent | None,
+               stages: tuple[Stage, ...]) -> NextStep:
     for (sid, _artifact, skill), stage in zip(STAGES, stages, strict=True):
         if not stage.done:
-            return NextStep(command(skill, system), f"next.{sid}", {"system": system})
-    return NextStep(command(AFTER_LAST_STAGE, system), "next.map", {"system": system})
+            return NextStep(host_mod.command(host, skill, *_args(root, cfg, skill, system, intent)), f"next.{sid}",
+                            {"system": system})
+    if intent is not None and intent.goal == "unsure":
+        # The assessment recommends a pattern; the person settles the goal with it before going further.
+        return NextStep(host_mod.command(host, "modernize", system), "next.decide_goal", {"system": system})
+    return NextStep(host_mod.command(host, AFTER_LAST_STAGE, system), "next.map", {"system": system})
