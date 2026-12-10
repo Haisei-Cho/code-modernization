@@ -74,3 +74,26 @@ button.copy { font-size: 0.85rem; }
 .activity { list-style: none; padding: 0; margin: 0; font-size: 0.9rem; }
 .activity li { padding: 2px 0; word-break: break-all; }
 .activity .kind-read { color: var(--read); font-weight: 700; } .activity .kind-write { color: var(--write); font-weight: 700; }
+
+/* review deck */
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.review-launch { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; }
+.review-launch h2 { margin: 0; }
+#deck { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: flex-start;
+  justify-content: center; padding: 24px 12px; overflow-y: auto; z-index: 10; }
+#deck[hidden] { display: none; }
+.deck-panel { background: var(--card); color: var(--text); border-radius: 12px; max-width: 760px; width: 100%;
+  padding: 18px 20px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3); }
+.deck-panel h3 { margin: 10px 0 4px; font-size: 1.05rem; }
+.deck-panel .field { margin: 2px 0; }
+.deck-panel textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 8px; margin: 8px 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.action-confirm { border-color: var(--ok); color: var(--ok); }
+.action-wrong { border-color: var(--warn); color: var(--warn); }
+.action-discuss { border-color: var(--todo); color: var(--todo); }
+.verdict { font-weight: 700; } .verdict-confirmed { color: var(--ok); } .verdict-wrong { color: var(--warn); }
+.verdict-discuss { color: var(--todo); }
+.small { font-size: 0.8rem; }
+.excerpt { background: var(--code-bg); padding: 8px; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
+.excerpt .cited { background: var(--accent-bg); display: inline-block; width: 100%; }
