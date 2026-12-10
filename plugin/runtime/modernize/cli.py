@@ -135,6 +135,25 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(ass_check)
     ass_check.set_defaults(handler=_assess_check)
 
+    dash = sub.add_parser("dashboard", help="the local progress dashboard")
+    dash_sub = dash.add_subparsers(dest="dashboard_command", required=True)
+    dash_open = dash_sub.add_parser("open", help="start the dashboard in the background if needed and open it")
+    _system_arg(dash_open)
+    _workspace_arg(dash_open)
+    dash_open.add_argument("--no-browser", action="store_true", help="only start it and print the address")
+    dash_open.set_defaults(handler=_dashboard_open)
+    dash_serve = dash_sub.add_parser("serve", help="run the dashboard server in the foreground")
+    _workspace_arg(dash_serve)
+    dash_serve.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
+    dash_serve.set_defaults(handler=_dashboard_serve)
+    dash_stop = dash_sub.add_parser("stop", help="stop the dashboard of this workspace")
+    _workspace_arg(dash_stop)
+    dash_stop.set_defaults(handler=_dashboard_stop)
+
+    hook = sub.add_parser("hook", help="Copilot hook handlers (event JSON on stdin, JSON on stdout)")
+    hook.add_argument("event", choices=["session-start"])
+    hook.set_defaults(handler=_hook)
+
     scan = sub.add_parser("scan", help="languages, files and lines of a code tree")
     scan.add_argument("path", type=Path)
     scan.add_argument("--json", action="store_true", help="machine-readable output")
@@ -576,3 +595,60 @@ def _assess_check(args: argparse.Namespace) -> int:
     for key, values in result.problems:
         _err(t(lang, key, **values))
     return 2
+
+
+# ---------------------------------------------------------------- dashboard and hooks
+
+def _dashboard_open(args: argparse.Namespace) -> int:
+    from modernize import dashboard
+
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    lang = config_mod.load(root).language
+    if dashboard.panel_setting(root) == "off":
+        print(t(lang, "dashboard.off"))
+        return 1
+    record, started = dashboard.ensure_running(root)
+    if record is None:
+        _err(t(lang, "dashboard.failed"))
+        return 2
+    url = dashboard.page_url(record, args.host, args.system)
+    print(t(lang, "dashboard.started" if started else "dashboard.running", url=url))
+    if not args.no_browser:
+        import webbrowser
+
+        webbrowser.open(url)
+    return 0
+
+
+def _dashboard_serve(args: argparse.Namespace) -> int:
+    from modernize import dashboard
+
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    lang = config_mod.load(root).language
+    record = dashboard.read_instance(root)
+    if record:
+        print(t(lang, "dashboard.running", url=record["url"]), flush=True)
+        return 0
+    dashboard.serve(root, args.port, ready=lambda url: print(t(lang, "dashboard.started", url=url), flush=True))
+    return 0
+
+
+def _dashboard_stop(args: argparse.Namespace) -> int:
+    from modernize import dashboard
+
+    if not _check_workspace(args.workspace):
+        return 2
+    lang = config_mod.load(args.workspace.resolve()).language
+    stopped = dashboard.stop(args.workspace.resolve())
+    print(t(lang, "dashboard.stopped" if stopped else "dashboard.not_running"))
+    return 0
+
+
+def _hook(args: argparse.Namespace) -> int:
+    from modernize import hooks
+
+    return hooks.run(args.event)

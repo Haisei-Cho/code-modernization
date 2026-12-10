@@ -63,7 +63,7 @@ def _env() -> dict[str, str]:
     return env
 
 
-def run_cli(*args: str, cwd: Path, path: list[Path] | None = None) -> Result:
+def run_cli(*args: str, cwd: Path, path: list[Path] | None = None, stdin: str | None = None) -> Result:
     """Run ``python -m modernize`` in ``cwd``. ``path`` replaces PATH (plus the OS basics), to fake tools."""
     env = _env()
     if path is not None:
@@ -72,7 +72,7 @@ def run_cli(*args: str, cwd: Path, path: list[Path] | None = None) -> Result:
         env["PATH"] = os.pathsep.join([*map(str, path), *basics])
     proc = subprocess.run(
         [sys.executable, "-m", "modernize", *args],
-        cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+        cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", input=stdin,
     )
     return Result(proc.returncode, proc.stdout, proc.stderr)
 

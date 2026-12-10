@@ -1,0 +1,117 @@
+(function () {
+  'use strict';
+  /* Text from the workspace reaches the page through textContent / createTextNode only. */
+  var params = new URLSearchParams(location.search);
+  var HOSTS = ['cli', 'vscode'];
+  var store = {
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } }
+  };
+  var host = params.get('host') || store.get('modernize.host') || 'cli';
+  if (HOSTS.indexOf(host) < 0) host = 'cli';
+  var system = params.get('system') || store.get('modernize.system') || '';
+  var lastSignature = null, lastHost = null, lastSystem = null, offline = false, data = null;
+  var app = document.getElementById('app');
+
+  function h(tag, attrs, kids) {
+    var el = document.createElement(tag), k;
+    for (k in attrs || {}) if (attrs[k] != null && !/^on/i.test(k)) el.setAttribute(k, attrs[k]);
+    (kids || []).forEach(function (kid) {
+      if (kid != null) el.appendChild(typeof kid === 'string' ? document.createTextNode(kid) : kid);
+    });
+    return el;
+  }
+
+  function copyButton(text, L) {
+    var button = h('button', {type: 'button', 'class': 'copy'}, [L.copy]);
+    button.addEventListener('click', function () {
+      var done = function () { button.textContent = L.copied; setTimeout(function () { button.textContent = L.copy; }, 1500); };
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, function () {});
+    });
+    return button;
+  }
+
+  function hostToggle(L) {
+    var group = h('div', {'class': 'toggle', role: 'group', 'aria-label': L.host});
+    [['cli', 'Copilot CLI'], ['vscode', 'VS Code']].forEach(function (pair) {
+      var b = h('button', {type: 'button', 'aria-pressed': pair[0] === host ? 'true' : 'false'}, [pair[1]]);
+      b.addEventListener('click', function () { host = pair[0]; store.set('modernize.host', host); render(); });
+      group.appendChild(b);
+    });
+    return group;
+  }
+
+  function systemPicker(L) {
+    if (!data.systems || data.systems.length < 2) return null;
+    var select = h('select', {'aria-label': L.choose});
+    data.systems.forEach(function (name) {
+      var option = h('option', {value: name}, [name]);
+      if (name === data.system) option.selected = true;
+      select.appendChild(option);
+    });
+    if (!data.system) select.insertBefore(h('option', {value: '', selected: 'selected'}, [L.choose]), select.firstChild);
+    select.addEventListener('change', function () { system = select.value; store.set('modernize.system', system); poll(true); });
+    return select;
+  }
+
+  function render() {
+    if (!data) return;
+    var L = data.labels;
+    var command = (data.next.commands && data.next.commands[host]) || data.next.command;
+    var done = data.stages.filter(function (s) { return s.done; }).length;
+    app.textContent = '';
+    app.appendChild(h('header', null, [
+      h('div', {'class': 'title-row'}, [h('h1', null, [L.title]), hostToggle(L)]),
+      h('p', {'class': 'muted'}, [L.workspace + ': ' + data.workspace]),
+      offline ? h('p', {'class': 'offline', role: 'status'}, [L.offline]) : null
+    ]));
+    app.appendChild(h('section', {'class': 'card system'}, [
+      h('div', null, [h('span', {'class': 'muted'}, [L.system + ': ']), data.system ? h('strong', null, [data.system]) : h('span', null, [L.no_system])]),
+      systemPicker(L),
+      data.goalLabel ? h('div', null, [h('span', {'class': 'muted'}, [L.goal + ': ']), data.goalLabel]) : null
+    ]));
+    app.appendChild(h('section', {'class': 'next', 'aria-live': 'polite'}, [
+      h('div', {'class': 'next-label'}, [L.next]),
+      h('div', {'class': 'next-command'}, [h('code', null, [command]), copyButton(command, L)]),
+      h('p', null, [L.reason + ': ' + data.next.reason])
+    ]));
+    app.appendChild(h('section', {'class': 'card'}, [
+      h('h2', null, [L.steps + ' (' + done + ' / ' + data.stages.length + ')']),
+      h('div', {'class': 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(data.stages.length), 'aria-valuenow': String(done)},
+        [h('div', {'class': 'bar-fill', style: null, 'data-pct': String(Math.round(100 * done / Math.max(1, data.stages.length)))})]),
+      h('ol', {'class': 'steps'}, data.stages.map(function (s) {
+        return h('li', {'class': s.done ? 'done' : 'todo'}, [
+          h('span', {'class': 'mark', 'aria-hidden': 'true'}, [s.done ? '✓' : '・']),
+          h('span', {'class': 'label'}, [s.label]), ' ', h('code', null, [s.artifact]), ' ',
+          h('span', {'class': 'state'}, [s.done ? L.done : L.missing])
+        ]);
+      }))
+    ]));
+    if (data.report) {
+      app.appendChild(h('section', {'class': 'card'}, [
+        h('h2', null, [L.report]),
+        h('div', {'class': 'next-command'}, [h('code', null, [data.report]), copyButton(data.report, L)])
+      ]));
+    }
+    var fill = app.querySelector('.bar-fill');
+    if (fill) fill.style.width = fill.getAttribute('data-pct') + '%';
+  }
+
+  function poll(force) {
+    var query = new URLSearchParams({host: host});
+    if (system) query.set('system', system);
+    fetch('/api/state?' + query.toString(), {cache: 'no-store'}).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then(function (next) {
+      var changed = force || offline || next.signature !== lastSignature || host !== lastHost || system !== lastSystem;
+      offline = false; lastSignature = next.signature; lastHost = host; lastSystem = system; data = next;
+      if (changed) render();
+    }).catch(function () {
+      if (!offline) { offline = true; render(); }
+    });
+  }
+
+  poll(true);
+  setInterval(poll, 2000);
+})();
