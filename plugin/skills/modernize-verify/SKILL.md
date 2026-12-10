@@ -60,25 +60,35 @@ in the notes is a claim; the pack does not count it. Delete the scratch copy.
 
 The development cases (`analysis/<system>/equivalence/<module>/cases.json` and the outputs it lists) are never touched.
 
-1. If they exist, re-run the new side for each case and run
-   `verify compare analysis/<system>/equivalence/<module>/cases.json`.
+1. If they exist, run them again on this build: for a web application with
+   `verify record <system> --module <module> --inputs <the development inputs> --kind development` (after the two
+   `verify serve` of step 3); otherwise re-run the new side and `verify compare` the `cases.json`.
 2. **Fresh inputs.** Invent inputs development did not use, so that **at least 10 remain** after any the legacy refuses
    are left out: from `BUSINESS_RULES.md` (edge cases, one either side of each threshold, empty and very large values,
    unusual order) and the notes' deliberate deviations (an input that hits one is a difference for a person, not a
    defect). Malformed input only when `intent.json` says behavior must match exactly, quirks included; otherwise add one
    `leftOut` line saying so. For a web application like MailReader, an input is one request sequence (for example
    register → log on → add a subscription) and an output is the rendered page or response body, saved as text.
-3. Run the legacy and the new code on each. For a web application, start both with the runtime:
-   `verify serve <system> --side legacy` (builds the legacy WAR from a read-only copy and serves it with Tomcat) and
-   `verify serve <system> --side new --module <module>`; each prints its `http://127.0.0.1:<port>/` URL (the first
-   legacy build takes minutes). Send every input to both URLs, then `verify stop <system>`. Anything else runs from its
-   build in Docker or a scratch copy, never inside the legacy tree. Save real outputs under `analysis/<system>/equivalence/<module>/fresh/legacy/<id>/` and `.../fresh/new/<id>/`,
-   list them in `analysis/<system>/equivalence/<module>/fresh-cases.json`
-   (`{"cases": [{"id": "F01-page", "input": "F01", "title": "…", "legacy": "fresh/legacy/F01/page.html", "new": "fresh/new/F01/page.html", "mask": [...]}]}`),
-   and run `verify compare` on it.
-4. For rendered pages set `"compare": "html"` at the top of the cases file: elements, attribute values and text must
-   still match, but whitespace outside `<pre>`, attribute order, `<br/>` versus `<br>`, comments and the doctype do not
-   count. Everything else stays byte for byte.
+3. Run the legacy and the new code on each. **A web application** goes through the runtime only; do not fetch its
+   pages yourself (no browser, curl or fetch tool: the runtime keeps the outputs of this run, so nothing stale is
+   compared):
+   - `verify serve <system> --side legacy` (builds the legacy WAR from a read-only copy and serves it with Tomcat; the
+     first build takes minutes) and `verify serve <system> --side new --module <module>`.
+   - Write the inputs to `.modernize/inputs-<module>.json`:
+     `{"cases": [{"id": "F01", "title": "…", "mask": [{"regex": ";jsessionid=[A-Za-z0-9]+", "why": "…"}],
+     "steps": [{"method": "GET", "path": "/Welcome.do", "newPath": "/Welcome", "headers": {"Accept-Language": "ja-JP"}},
+     {"method": "POST", "path": "/Logon.do", "newPath": "/Logon", "form": {"username": "…", "password": "…"}}]}]}`
+     (`newPath` only where the new URL differs; cookies carry through a case's steps; fake same-shape values for
+     anything credential-like).
+   - `verify record <system> --module <module> --inputs .modernize/inputs-<module>.json` sends each case to both
+     sides, saves the last page and status under `fresh/legacy/<id>/` and `fresh/new/<id>/`, writes
+     `fresh-cases.json` (pages compared as HTML: elements, attribute values and text must match; whitespace, attribute
+     order and the doctype do not count), and prints the comparison. Run it again after changing the inputs or masks.
+   - `verify stop <system>`.
+   Anything that is not a web application runs from its build in Docker or a scratch copy, never inside the legacy
+   tree; save its outputs under the same folders, list them in `fresh-cases.json` (`{"cases": [{"id", "input",
+   "title", "legacy", "new", "mask"}]}`), and run `verify compare` on it.
+4. Never edit a saved output or a cases file to make a comparison pass.
 5. Mask only what legitimately varies (session ids, timestamps, CSRF tokens) and say why in each mask's `why`; one regex
    beats many ranges. Any other difference is a finding: report it, never edit an output. A difference a person accepts
    is recorded by that person (`approvedDifference` on the case, or `approvedInputs` at the top); you never do. If the

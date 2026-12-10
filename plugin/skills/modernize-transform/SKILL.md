@@ -81,10 +81,12 @@ the rule ids it implements in a one-line comment. The module folder is a standal
    `modules test` again, confirm at least one test fails, restore the code, run it once more. Record
    `Canary: <the change> → <N> tests failed`. If nothing failed, strengthen the tests first.
 3. Run both on the same inputs: `verify serve <system> --side legacy` and `verify serve <system> --side new --module
-   <module>` start them on loopback URLs (`verify stop <system>` afterwards). Save each pair of outputs and list them in
-   `analysis/<system>/equivalence/<module>/cases.json` (the same shape as `/modernize-verify`'s `fresh-cases.json`);
-   these are the development cases. The independent comparison is `/modernize-verify`'s job, so record only what you
-   ran.
+   <module>`, the inputs in `.modernize/inputs-<module>-dev.json` (the shape `/modernize-verify` describes), then
+   `verify record <system> --module <module> --inputs .modernize/inputs-<module>-dev.json --kind development`, and
+   `verify stop <system>`. Do not fetch the pages yourself. These are the development cases; fix what differs that the
+   brief or the notes do not explain. The independent comparison is `/modernize-verify`'s job.
+
+Never edit `.modernize/config.json`: its `build` entry describes the legacy build, not the new one.
 
 ## Step 5 — Notes
 
