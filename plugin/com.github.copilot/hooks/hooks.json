@@ -8,6 +8,14 @@
         "powershell": "pwsh -NoProfile -File \"${PLUGIN_ROOT}/bin/modernize.ps1\" hook session-start",
         "timeoutSec": 20
       }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "sh \"${PLUGIN_ROOT}/bin/modernize\" hook post-tool-use",
+        "powershell": "pwsh -NoProfile -File \"${PLUGIN_ROOT}/bin/modernize.ps1\" hook post-tool-use",
+        "timeoutSec": 10
+      }
     ]
   }
 }

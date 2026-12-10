@@ -252,5 +252,18 @@
   "report.tab.map": "構造のマップ",
   "report.map.counts": "ノード {leaves}、依存関係 {edges}、入口 {entries}、どこからも呼ばれない候補 {dead}。",
   "report.map.open": "インタラクティブなマップは [TOPOLOGY.html](TOPOLOGY.html) で開けます（このレポートと同じフォルダ）。",
-  "report.map.unreadable": "topology.json を読めませんでした。`topology check` で確認してください。"
+  "report.map.unreadable": "topology.json を読めませんでした。`topology check` で確認してください。",
+  "dashboard.label.map": "コードのマップ",
+  "dashboard.label.map_topology": "構造のマップ（topology.json）から。ドメインごとにまとめ、行数で大きさを表しています。",
+  "dashboard.label.map_modules": "ビルドファイルから読み取ったモジュール単位の仮のマップです。「構造のマップ」のステップの後は、ドメインごとのマップになります。",
+  "dashboard.label.map_files": "ファイル単位の仮のマップです（ビルドファイルがないため）。",
+  "dashboard.label.map_directories": "ディレクトリ単位の仮のマップです（ファイルが多いため）。",
+  "dashboard.label.map_empty": "コードがまだありません。",
+  "dashboard.label.read": "読み取り",
+  "dashboard.label.write": "書き込み",
+  "dashboard.label.activity": "いまの作業",
+  "dashboard.label.no_activity": "まだ動きはありません。Copilot やエージェントがファイルを読み書きすると、ここと地図に表示されます。",
+  "dashboard.label.entry": "入口",
+  "dashboard.label.dead": "どこからも呼ばれない候補",
+  "dashboard.label.other": "その他"
 }
