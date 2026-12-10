@@ -97,3 +97,5 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .small { font-size: 0.8rem; }
 .excerpt { background: var(--code-bg); padding: 8px; border-radius: 6px; overflow-x: auto; font-size: 0.85rem; }
 .excerpt .cited { background: var(--accent-bg); display: inline-block; width: 100%; }
+
+.activity .xray { color: var(--accent); font-size: 0.8rem; font-weight: 700; }

@@ -52,7 +52,7 @@ def paths_from(arguments: object) -> list[str]:
     return found
 
 
-def _relative(root: Path, raw: str) -> str | None:
+def relative(root: Path, raw: str) -> str | None:
     path = Path(raw)
     if not path.is_absolute():
         path = root / path
@@ -75,17 +75,21 @@ def _relative(root: Path, raw: str) -> str | None:
     return None
 
 
-def record(root: Path, tool: str, arguments: object, now: float | None = None) -> list[dict]:
+def record(root: Path, tool: str, arguments: object, now: float | None = None,
+           xrayed: set[str] | None = None) -> list[dict]:
     """Append the files ``tool`` touched; returns the events written (none for tools that touch no files)."""
     kind = classify(tool)
     if kind is None:
         return []
     events = []
     for raw in paths_from(arguments):
-        relative = _relative(root, raw)
-        if relative is None or relative.startswith(".modernize/"):
+        relative_path = relative(root, raw)
+        if relative_path is None or relative_path.startswith(".modernize/"):
             continue
-        events.append({"t": round(now or time.time(), 3), "kind": kind, "path": relative})
+        event = {"t": round(now or time.time(), 3), "kind": kind, "path": relative_path}
+        if relative_path in (xrayed or ()):
+            event["xray"] = True
+        events.append(event)
     if not events:
         return []
     log = root / ACTIVITY

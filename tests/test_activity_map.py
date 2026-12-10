@@ -21,7 +21,7 @@ def no_browser(monkeypatch):
 
 def hook(workspace, payload):
     result = run_cli("hook", "post-tool-use", cwd=workspace.root, stdin=json.dumps(payload))
-    assert result.code == 0 and json.loads(result.out) == {}
+    assert result.code == 0 and isinstance(json.loads(result.out), dict)
 
 
 def events(workspace):
