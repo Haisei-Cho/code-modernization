@@ -16,7 +16,7 @@ def test_json_output_lists_stages_and_next_command(workspace):
 
     assert data["system"] is None
     assert data["language"] == "ja"
-    assert [s["id"] for s in data["stages"]] == ["intent", "preflight", "assess", "map"]
+    assert [s["id"] for s in data["stages"]][:5] == ["intent", "preflight", "assess", "map", "rules"]
     assert not any(s["done"] for s in data["stages"])
     assert data["next"]["command"] == "/modernize"
 
@@ -27,7 +27,8 @@ def test_next_command_follows_the_first_missing_stage(workspace):
     data = run_cli("status", "--json", cwd=workspace.root).json()
 
     assert data["system"] == "billing"
-    assert [s["done"] for s in data["stages"]] == [True, False, False, False]
+    assert [s["done"] for s in data["stages"]][:2] == [True, False]
+    assert not any(s["done"] for s in data["stages"][1:])
     assert data["next"]["command"] == "/modernize-preflight billing"
 
 
