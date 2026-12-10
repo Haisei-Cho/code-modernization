@@ -57,3 +57,8 @@ Struts 1 の MailReader を Spring Boot 4.2 + Java 21（Thymeleaf）へ移行す
 | 2026-12-10 | CLI | 10 | Docker（JDK 21）でテスト 7/7、Canary で 4 件失敗。新アプリを起動し、Thymeleaf の `/Welcome` を実際に取得 |
 | 2026-12-10 | CLI | 11 | 1 回目：旧システムを試さずに「起動できない」→ PARTLY PROVEN。#49 で `verify serve` を追加。2 回目：新旧を起動して 10 件比較 → NOT PROVEN（`.do` の削除、リンク先、Struts の画像、空白）。相違の受け入れは人の判断 |
 | 2026-12-10 | CLI | 全体 | モデルが git のルートをワークスペースと取り違える → #49 で全 skill に明記 |
+| 2026-12-10 | CLI | 11 | バイト比較では空白や DOCTYPE だけで全件が相違 → #51 で `compare: html` を追加。日本語のリクエストで新が英語のままという本当の不具合が見つかった |
+| 2026-12-10 | CLI | 12 | transform で日本語を修正（テスト 8/8、Canary 1 件失敗）。モデルが `.modernize/config.json` の JDK を 21 に書き換えた → 戻し、skill で禁止 |
+| 2026-12-10 | CLI | 12 | verify が 127.0.0.1 の取得を URL 許可で拒否され、修正前の出力で比較 → #52 で `verify record`（ランタイムが新旧に送って保存）。以後、serve → record → stop → pack の流れで動作 |
+| 2026-12-11 | CLI | 12 | 相違は人が 3 種類（URL の `.do`、Struts の画像、HTML5 の整理）を受け入れ。機械的な照合でロシア語が新では英語のままと判明（未修正） |
+| 2026-12-11 | — | 12 以降 | CLI での流れの検証はここで終了（判断）。残りのモジュール、13（harden）、S1〜S3 は未実施 |
