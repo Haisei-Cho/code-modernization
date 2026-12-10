@@ -1,0 +1,48 @@
+{
+  "system": "MailReader",
+  "root": {
+    "id": "sys", "name": "mailreader", "kind": "system",
+    "children": [
+      {"id": "dom:auth", "name": "ログオンと登録", "kind": "domain", "children": [
+        {"id": "LogonAction", "name": "LogonAction", "kind": "module", "language": "java", "loc": 180,
+         "file": "apps/mailreader/src/main/java/org/apache/struts/apps/mailreader/actions/LogonAction.java"},
+        {"id": "RegistrationAction", "name": "RegistrationAction", "kind": "module", "language": "java", "loc": 314,
+         "file": "apps/mailreader/src/main/java/org/apache/struts/apps/mailreader/actions/RegistrationAction.java"},
+        {"id": "LogoffAction", "name": "LogoffAction", "kind": "module", "language": "java", "loc": 60,
+         "file": "apps/mailreader/src/main/java/org/apache/struts/apps/mailreader/actions/LogoffAction.java"},
+        {"id": "Logon.jsp", "name": "Logon.jsp", "kind": "screen", "loc": 70, "file": "apps/mailreader/src/main/webapp/Logon.jsp"}
+      ]},
+      {"id": "dom:subs", "name": "購読の管理", "kind": "domain", "children": [
+        {"id": "SubscriptionAction", "name": "SubscriptionAction", "kind": "module", "language": "java", "loc": 296,
+         "file": "apps/mailreader/src/main/java/org/apache/struts/apps/mailreader/actions/SubscriptionAction.java"},
+        {"id": "MainMenuAction", "name": "MainMenuAction", "kind": "module", "language": "java", "loc": 40,
+         "file": "apps/mailreader/src/main/java/org/apache/struts/apps/mailreader/actions/MainMenuAction.java"}
+      ]},
+      {"id": "dom:dao", "name": "データアクセス", "kind": "domain", "children": [
+        {"id": "MemoryUserDatabase", "name": "MemoryUserDatabase", "kind": "module", "language": "java", "loc": 291,
+         "file": "mailreader-dao/src/main/java/org/apache/struts/apps/mailreader/dao/impl/memory/MemoryUserDatabase.java"},
+        {"id": "ds:database.xml", "name": "database.xml", "kind": "datastore"}
+      ]},
+      {"id": "LocaleAction", "name": "LocaleAction", "kind": "module", "loc": 126,
+       "file": "apps/mailreader/src/main/java/org/apache/struts/apps/mailreader/actions/LocaleAction.java"}
+    ]
+  },
+  "edges": [
+    {"source": "Logon.jsp", "target": "LogonAction", "kind": "dispatch"},
+    {"source": "LogonAction", "target": "MemoryUserDatabase", "kind": "call"},
+    {"source": "RegistrationAction", "target": "MemoryUserDatabase", "kind": "call"},
+    {"source": "SubscriptionAction", "target": "MemoryUserDatabase", "kind": "call"},
+    {"source": "MemoryUserDatabase", "target": "ds:database.xml", "kind": "read"},
+    {"source": "MemoryUserDatabase", "target": "ds:database.xml", "kind": "write"},
+    {"source": "LogonAction", "target": "MainMenuAction", "kind": "dispatch"}
+  ],
+  "entryPoints": ["Logon.jsp", "LocaleAction"],
+  "deadEnds": ["LogoffAction"],
+  "observations": ["すべての Action が MemoryUserDatabase に依存しています。", "永続化は database.xml の丸ごと書き出しです。", "購読の管理は分離しやすい候補です。"],
+  "flows": [
+    {"name": "ログオンしてメニューを開く", "persona": "購読者", "description": "購読者がログオンし、メインメニューを開きます。",
+     "steps": [{"label": "ログオン画面で入力する", "nodes": ["Logon.jsp"]},
+               {"label": "利用者を確認する", "nodes": ["LogonAction", "MemoryUserDatabase"]},
+               {"label": "メニューを表示する", "nodes": ["MainMenuAction"]}]}
+  ]
+}

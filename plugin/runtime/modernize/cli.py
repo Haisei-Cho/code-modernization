@@ -15,6 +15,7 @@ from modernize import buildenv as buildenv_mod
 from modernize import config as config_mod
 from modernize import preflight as preflight_mod
 from modernize import source as source_mod
+from modernize import topology as topology_mod
 from modernize import host as host_mod
 from modernize import intent as intent_mod
 from modernize import metrics as metrics_mod
@@ -134,6 +135,29 @@ def _parser() -> argparse.ArgumentParser:
     _system_arg(ass_check)
     _workspace_arg(ass_check)
     ass_check.set_defaults(handler=_assess_check)
+
+    topo = sub.add_parser("topology", help="topology.json: check, describe and render the map")
+    topo_sub = topo.add_subparsers(dest="topology_command", required=True)
+    topo_check = topo_sub.add_parser("check", help="schema and cross-references of topology.json")
+    _system_arg(topo_check)
+    _workspace_arg(topo_check)
+    topo_check.set_defaults(handler=_topology_check)
+    topo_render = topo_sub.add_parser("render", help="write TOPOLOGY.html and the Mermaid diagrams")
+    _system_arg(topo_render)
+    _workspace_arg(topo_render)
+    topo_render.set_defaults(handler=_topology_render)
+    topo_packets = topo_sub.add_parser("packets", help="evidence packets for describing nodes (JSON on stdout or --out)")
+    _system_arg(topo_packets)
+    _workspace_arg(topo_packets)
+    topo_packets.add_argument("--top", type=int, default=topology_mod.DESCRIBE_DEFAULT,
+                              help="the largest N nodes by loc (0 = all)")
+    topo_packets.add_argument("--out", type=Path, help="write the packets to this JSON file")
+    topo_packets.set_defaults(handler=_topology_packets)
+    topo_describe = topo_sub.add_parser("describe", help="merge node descriptions backed by their packets")
+    _system_arg(topo_describe)
+    _workspace_arg(topo_describe)
+    topo_describe.add_argument("--file", type=Path, required=True, help='JSON list of {"id", "description"}')
+    topo_describe.set_defaults(handler=_topology_describe)
 
     dash = sub.add_parser("dashboard", help="the local progress dashboard")
     dash_sub = dash.add_subparsers(dest="dashboard_command", required=True)
@@ -652,3 +676,130 @@ def _hook(args: argparse.Namespace) -> int:
     from modernize import hooks
 
     return hooks.run(args.event)
+
+
+# ---------------------------------------------------------------- topology
+
+def _topology_folder(args: argparse.Namespace) -> tuple[state_mod.WorkspaceState, Path] | None:
+    ws = _read_state(args)
+    if ws is None:
+        return None
+    if ws.system is None:
+        _err(t(ws.config.language, "report.error.no_system"))
+        return None
+    return ws, ws.root / state_mod.ANALYSIS_DIR / ws.system
+
+
+def _load_topology(lang: str, folder: Path) -> dict | None:
+    try:
+        return topology_mod.load(folder)
+    except topology_mod.TopologyError as error:
+        _err(t(lang, error.key, **error.values))
+        return None
+
+
+def _report_problems(lang: str, topo: topology_mod.Topology) -> None:
+    for key, values in topo.problems[:50]:
+        _err(t(lang, key, **{k: str(v) for k, v in values.items()}))
+    if len(topo.problems) > 50:
+        _err(t(lang, "topology.check.more", count=len(topo.problems) - 50))
+
+
+def _topology_check(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _topology_folder(args)
+    if found is None:
+        return 1
+    ws, folder = found
+    lang = ws.config.language
+    data = _load_topology(lang, folder)
+    if data is None:
+        return 2
+    topo = topology_mod.check(data)
+    if not topo.ok:
+        _report_problems(lang, topo)
+        return 2
+    described = sum(1 for leaf in topo.leaves.values() if leaf.get("description"))
+    print(t(lang, "topology.check.ok", leaves=len(topo.leaves), domains=len({d["id"] for d in topo.domains.values()}),
+            edges=len(data.get("edges", [])), entries=len(data.get("entryPoints", [])),
+            flows=len(data.get("flows", []) or []), described=described))
+    return 0
+
+
+def _map_labels(lang: str) -> dict:
+    keys = ("title", "search", "edges", "edge_call", "edge_dispatch", "edge_read", "edge_write", "entry", "dead",
+            "flows", "no_flow", "observations", "hint", "close", "loc", "no_description", "prev", "next", "persona",
+            "other", "conn_calls", "conn_calledBy", "conn_reads", "conn_writes", "conn_readBy", "conn_writtenBy")
+    return {key: t(lang, f"map.label.{key}") for key in keys}
+
+
+def _topology_render(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _topology_folder(args)
+    if found is None:
+        return 1
+    ws, folder = found
+    lang = ws.config.language
+    data = _load_topology(lang, folder)
+    if data is None:
+        return 2
+    topo = topology_mod.check(data)
+    if not topo.ok:
+        _report_problems(lang, topo)
+        return 2
+    topology_mod.write_text(folder / topology_mod.TOPOLOGY_HTML, topology_mod.render_html(data, _map_labels(lang), lang))
+    for name, text in topology_mod.mermaid(data).items():
+        topology_mod.write_text(folder / name, text)
+    print(t(lang, "topology.rendered", path=str(folder / topology_mod.TOPOLOGY_HTML)))
+    return 0
+
+
+def _topology_packets(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _topology_folder(args)
+    if found is None:
+        return 1
+    ws, folder = found
+    lang = ws.config.language
+    data = _load_topology(lang, folder)
+    if data is None:
+        return 2
+    tree = ws.root / ws.config.legacy_dir / ws.system
+    result = topology_mod.packets(data, tree, None if args.top == 0 else args.top)
+    text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    if args.out:
+        topology_mod.write_text(args.out, text)
+        print(t(lang, "topology.packets_written", count=len(result), path=str(args.out)))
+    else:
+        print(text, end="")
+    return 0
+
+
+def _topology_describe(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _topology_folder(args)
+    if found is None:
+        return 1
+    ws, folder = found
+    lang = ws.config.language
+    data = _load_topology(lang, folder)
+    if data is None:
+        return 2
+    try:
+        descriptions = json.loads(args.file.read_text(encoding="utf-8-sig"))
+        if not isinstance(descriptions, list):
+            raise ValueError("not a list")
+    except (OSError, ValueError):
+        _err(t(lang, "intent.error.json", path=str(args.file)))
+        return 2
+    tree = ws.root / ws.config.legacy_dir / ws.system
+    data, merged, rejected = topology_mod.merge_descriptions(data, tree, descriptions)
+    topology_mod.write_text(folder / topology_mod.TOPOLOGY_JSON, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    print(t(lang, "topology.described", merged=len(merged), rejected=len(rejected)))
+    for node_id, tokens in rejected.items():
+        print(t(lang, "topology.rejected", id=node_id, tokens=", ".join(tokens)))
+    return 0

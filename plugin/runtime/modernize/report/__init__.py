@@ -103,6 +103,9 @@ def collect(root: Path, system: str | None, host: str = "cli") -> dict:
 
     overview = docs(OVERVIEW_DOCS)
     tabs = [{"id": "overview", "label": t(lang, "report.tab.overview"), "docs": overview}]
+    map_doc = _map_summary(folder, reader, lang)
+    if map_doc:
+        tabs.append({"id": "map", "label": t(lang, "report.tab.map"), "docs": [map_doc]})
     for tab_id, names in TABS:
         found = docs(names)
         if found:
@@ -122,6 +125,40 @@ def collect(root: Path, system: str | None, host: str = "cli") -> dict:
         "notes": reader.notes,
         "labels": {key: t(lang, f"report.label.{key}") for key in LABEL_KEYS},
     }
+
+
+def _map_summary(folder: Path, reader: Reader, lang: str) -> dict | None:
+    """The map tab: counts, observations and flows from topology.json, with a link to TOPOLOGY.html."""
+    raw = reader.read(folder / "topology.json", "topology.json")
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw["text"])
+        leaves = []
+
+        def walk(node: dict) -> None:
+            for child in node.get("children", []):
+                (walk if "children" in child else leaves.append)(child)
+
+        walk(data["root"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {"name": "topology.json", "modified": raw["modified"], "text": t(lang, "report.map.unreadable")}
+    lines = [t(lang, "report.map.counts", leaves=len(leaves), edges=len(data.get("edges", [])),
+               entries=len(data.get("entryPoints", [])), dead=len(data.get("deadEnds", [])))]
+    if (folder / "TOPOLOGY.html").is_file():
+        lines += ["", t(lang, "report.map.open")]
+    observations = [o for o in data.get("observations", []) if isinstance(o, str)]
+    if observations:
+        lines += ["", "## " + t(lang, "map.label.observations"), ""] + [f"- {o}" for o in observations]
+    for flow in data.get("flows", []) or []:
+        if not isinstance(flow, dict):
+            continue
+        lines += ["", f"### {flow.get('name', '')}", ""]
+        if flow.get("description"):
+            lines += [str(flow["description"]), ""]
+        lines += [f"{i}. {step.get('label', '')}" for i, step in enumerate(flow.get("steps", []), start=1)
+                  if isinstance(step, dict)]
+    return {"name": "topology.json", "modified": raw["modified"], "text": "\n".join(lines)}
 
 
 LABEL_KEYS = (
