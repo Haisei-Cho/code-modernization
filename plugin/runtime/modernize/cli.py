@@ -215,6 +215,32 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(rev_lines)
     rev_lines.set_defaults(handler=_review_lines)
 
+    bri = sub.add_parser("brief", help="MODERNIZATION_BRIEF.md: check, approval state, sign")
+    bri_sub = bri.add_subparsers(dest="brief_command", required=True)
+    bri_check = bri_sub.add_parser("check", help="sections, phases, module ids, a contract free of disputed rules")
+    _system_arg(bri_check)
+    _workspace_arg(bri_check)
+    bri_check.set_defaults(handler=_brief_check)
+    bri_state = bri_sub.add_parser("state", help="is the brief approved, and is it still the text that was approved?")
+    _system_arg(bri_state)
+    _workspace_arg(bri_state)
+    bri_state.set_defaults(handler=_brief_state)
+    bri_sign = bri_sub.add_parser("sign", help="record a person's approval of the brief as it stands")
+    bri_sign.add_argument("system")
+    bri_sign.add_argument("--name", required=True, help="the approver's name")
+    bri_sign.add_argument("--covers", required=True, choices=["phase1", "full"])
+    _workspace_arg(bri_sign)
+    bri_sign.set_defaults(handler=_brief_sign)
+
+    gat = sub.add_parser("gate", help="may a build command run (on a module)?")
+    gat_sub = gat.add_subparsers(dest="gate_command", required=True)
+    gat_check = gat_sub.add_parser("check", help="exit 0 when allowed, 2 with the reasons when not")
+    gat_check.add_argument("system")
+    gat_check.add_argument("--command", required=True, choices=["modernize-transform", "modernize-uplift", "modernize-reimagine"])
+    gat_check.add_argument("--module", help="the module id (from topology.json) about to be built")
+    _workspace_arg(gat_check)
+    gat_check.set_defaults(handler=_gate_check)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -1118,3 +1144,77 @@ def _review_lines(args: argparse.Namespace) -> int:
     for line in part["lines"]:
         print(f"{'>' if line['cited'] else ' '} {line['n']:>5} | {line['text']}")
     return 0
+
+
+# ---------------------------------------------------------------- brief and gates
+
+def _brief_check(args: argparse.Namespace) -> int:
+    from modernize import brief as brief_mod
+    from modernize import reviews
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    try:
+        result = brief_mod.check(folder, reviews.load(folder))
+    except brief_mod.BriefError as error:
+        _err(t(lang, error.key, **error.values))
+        return 1
+    if not result.ok:
+        for key, values in result.problems:
+            _err(t(lang, key, **values))
+        return 2
+    print(t(lang, "brief.check.ok", phases=len(result.phases),
+            commands=", ".join(sorted({p.command for p in result.phases}))))
+    return 0
+
+
+def _brief_state(args: argparse.Namespace) -> int:
+    from modernize import brief as brief_mod
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    state = brief_mod.approval_state(folder)
+    record = brief_mod.approval(folder) or {}
+    print(t(lang, f"brief.state.{state}", name=record.get("name", ""), date=record.get("date", ""),
+            covers=t(lang, f"brief.covers.{record.get('covers', 'full')}")))
+    return 0 if state == "signed" else 1
+
+
+def _brief_sign(args: argparse.Namespace) -> int:
+    from modernize import brief as brief_mod
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    try:
+        record = brief_mod.sign(folder, args.name, args.covers)
+    except brief_mod.BriefError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    print(t(lang, "brief.signed", name=record["name"], date=record["date"],
+            covers=t(lang, f"brief.covers.{record['covers']}")))
+    return 0
+
+
+def _gate_check(args: argparse.Namespace) -> int:
+    from modernize import brief as brief_mod
+    from modernize import reviews
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    result = brief_mod.gate(folder, args.command, args.module, reviews.load(folder))
+    if result.wrong_rules:
+        print(t(lang, "gate.wrong_rules", rules=", ".join(result.wrong_rules)))
+    if result.allowed:
+        print(t(lang, "gate.allowed", phase=result.phase.number if result.phase else "-"))
+        return 0
+    for key, values in result.reasons:
+        _err(t(lang, key, **values))
+    return 2

@@ -99,3 +99,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .excerpt .cited { background: var(--accent-bg); display: inline-block; width: 100%; }
 
 .activity .xray { color: var(--accent); font-size: 0.8rem; font-weight: 700; }
+
+/* brief approval */
+.sign { border-color: var(--accent); }
+.sign-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sign-row input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 14em; }

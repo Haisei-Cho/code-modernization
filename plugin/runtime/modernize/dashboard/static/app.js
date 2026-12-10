@@ -95,11 +95,49 @@
         h('div', {'class': 'next-command'}, [h('code', null, [data.report]), copyButton(data.report, L)])
       ]));
     }
+    if (data.brief && (data.brief.state === 'unsigned' || data.brief.state === 'changed')) app.appendChild(signCard(L));
     if (window.ModernizeReview && data.system) app.appendChild(ModernizeReview.launcher(data.system, function () { poll(true); }));
     app.appendChild(mapCard(L));
     app.appendChild(activityCard(L));
     var fill = app.querySelector('.bar-fill');
     if (fill) fill.style.width = fill.getAttribute('data-pct') + '%';
+  }
+
+  /* The approval of the brief: a name and a scope, recorded against the brief's current text. */
+  var signToken = null;
+  function signCard(L) {
+    var name = h('input', {type: 'text', maxlength: '80', 'aria-label': L.sign_name, placeholder: L.sign_name});
+    var scope = 'phase1';
+    var radios = h('div', {'class': 'toggle', role: 'radiogroup'}, [['phase1', L.sign_phase1], ['full', L.sign_full]].map(function (pair) {
+      var b = h('button', {type: 'button', role: 'radio', 'aria-checked': pair[0] === scope ? 'true' : 'false', 'aria-pressed': pair[0] === scope ? 'true' : 'false'}, [pair[1]]);
+      b.addEventListener('click', function () {
+        scope = pair[0];
+        Array.prototype.forEach.call(radios.children, function (x) {
+          var on = x === b;
+          x.setAttribute('aria-checked', on ? 'true' : 'false');
+          x.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      });
+      return b;
+    }));
+    var message = h('p', {'class': 'offline', role: 'alert'});
+    var button = h('button', {type: 'button', 'class': 'primary'}, [L.sign_button]);
+    button.addEventListener('click', function () {
+      var token = signToken ? Promise.resolve(signToken) : fetch('/api/token', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (b) { signToken = b.token; return b.token; });
+      token.then(function (tok) {
+        return fetch('/api/sign', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Modernize-Token': tok},
+          body: JSON.stringify({system: data.system, name: name.value, covers: scope})});
+      }).then(function (r) { return r.json().then(function (b) { if (!r.ok) throw new Error(b.error || r.status); }); })
+        .then(function () { poll(true); })
+        .catch(function (e) { message.textContent = String(e.message || e); });
+    });
+    return h('section', {'class': 'card sign'}, [
+      h('h2', null, [L.sign_title]),
+      h('p', null, [data.brief.state === 'changed' ? L.sign_changed : L.sign_unsigned]),
+      h('div', {'class': 'sign-row'}, [name, radios, button]),
+      h('p', {'class': 'muted small'}, [L.sign_note]),
+      message
+    ]);
   }
 
   function mapCard(L) {

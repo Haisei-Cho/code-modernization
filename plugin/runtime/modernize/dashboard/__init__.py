@@ -44,7 +44,8 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'se
 LABEL_KEYS = ("title", "workspace", "system", "goal", "steps", "done", "missing", "next", "reason", "copy", "copied",
               "host", "report", "offline", "no_system", "choose", "map", "map_topology", "map_modules", "map_files",
               "map_directories", "map_empty", "read", "write", "activity", "no_activity", "entry", "dead", "other",
-              "xray_hint")
+              "xray_hint", "sign_title", "sign_unsigned", "sign_changed", "sign_name", "sign_phase1", "sign_full",
+              "sign_button", "sign_note", "signed")
 
 
 def _asset(name: str) -> bytes:
@@ -135,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
         elif path == "/api/review":
             self._review_post()
+        elif path == "/api/sign":
+            self._sign_post()
         else:
             self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8")
 
@@ -248,6 +251,30 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.BAD_REQUEST, {"error": t(ws.config.language, error.key, **error.values)})
             return
         self._json(HTTPStatus.OK, {"review": ledger.get(edit["rule"])})
+
+
+    def _sign_post(self) -> None:
+        from modernize import brief as brief_mod
+
+        try:
+            length = min(int(self.headers.get("Content-Length") or 0), 16_000)
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad request"})
+            return
+        ws = self._review_target(body.get("system"))
+        if ws is None:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "no system"})
+            return
+        folder = ws.root / state_mod.ANALYSIS_DIR / ws.system
+        try:
+            record = brief_mod.sign(folder, str(body.get("name") or ""), str(body.get("covers") or ""))
+        except brief_mod.BriefError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": t(ws.config.language, error.key, **error.values)})
+            return
+        self._json(HTTPStatus.OK, {"approval": record})
 
 
 REVIEW_LABEL_KEYS = ("title", "scope_flagged", "scope_p0", "scope_all", "confirm", "wrong", "discuss", "back", "skip",
