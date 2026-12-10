@@ -64,3 +64,7 @@ copilot --plugin-dir <このリポジトリ>/plugin
 uv sync
 uv run pytest
 ```
+
+## ライセンス
+
+社内利用限定です（`LICENSE`）。一部は Apache License 2.0 のソフトウェアに由来します。由来と変更点は `NOTICE`、ライセンス本文は `LICENSES/Apache-2.0.txt` にあります。プラグインとして単独で配布されるため、同じものを `plugin/` にも置いています。

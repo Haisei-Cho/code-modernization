@@ -1,0 +1,21 @@
+code-modernization
+Copyright (c) 2026 the code-modernization authors. All rights reserved.
+
+社内利用限定ライセンス
+
+1. 本ソフトウェアは、社内の業務のためにのみ、使用・複製・改変することができます。
+2. 本ソフトウェアおよびその改変物を、社外へ配布・公開・販売・貸与し、または第三者に再許諾することはできません。
+3. 本ソフトウェアは「現状のまま」提供され、明示・黙示を問わず、商品性、特定目的への適合性および権利非侵害を含む
+   いかなる保証もありません。作成者は、本ソフトウェアの利用または利用できないことによって生じたいかなる損害に
+   ついても責任を負いません。
+4. 本ソフトウェアの一部は、Apache License, Version 2.0 で提供されているソフトウェアに由来します。由来する部分には、
+   その部分について Apache License, Version 2.0 が引き続き適用されます。詳細は NOTICE と LICENSES/Apache-2.0.txt
+   を参照してください。
+
+Internal use only (English summary)
+
+You may use, copy and modify this software only for internal business purposes. You may not distribute, publish,
+sell, lend or sublicense it or any modified version outside the organization. It is provided "as is", without
+warranty of any kind, and the authors are not liable for any damages arising from its use. Portions are derived from
+software licensed under the Apache License, Version 2.0, and those portions remain subject to that license; see
+NOTICE and LICENSES/Apache-2.0.txt.
