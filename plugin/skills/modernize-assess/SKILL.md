@@ -33,7 +33,9 @@ Sweep every immediate subfolder of `<dir>` into a heat-map a steering committee 
 ## The runtime
 
 Run the plugin runtime launcher from the `bin` directory two levels above this SKILL.md (this skill's directory is
-`skills/modernize-assess/`), with the workspace root as the working directory:
+`skills/modernize-assess/`), with the workspace as the working directory: the current working directory, which may be a subfolder of a git
+repository (never switch to the repository root). Every relative path in this skill (`analysis/`, `legacy/`,
+`modernized/`, `.modernize/`) is under it:
 
 - Windows: `pwsh -NoProfile -File "<plugin>/bin/modernize.ps1" --host <host> <subcommand> ...` (`powershell` if no `pwsh`)
 - macOS / Linux: `sh "<plugin>/bin/modernize" --host <host> <subcommand> ...`

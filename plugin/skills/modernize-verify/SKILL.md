@@ -22,7 +22,9 @@ throwaway, stop and ask which environment to use.
 ## The runtime
 
 Run the plugin runtime launcher from the `bin` directory two levels above this SKILL.md (this skill's directory is
-`skills/modernize-verify/`), with the workspace root as the working directory:
+`skills/modernize-verify/`), with the workspace as the working directory: the current working directory, which may be a subfolder of a git
+repository (never switch to the repository root). Every relative path in this skill (`analysis/`, `legacy/`,
+`modernized/`, `.modernize/`) is under it:
 
 - Windows: `pwsh -NoProfile -File "<plugin>/bin/modernize.ps1" --host <host> <subcommand> ...` (`powershell` if no `pwsh`)
 - macOS / Linux: `sh "<plugin>/bin/modernize" --host <host> <subcommand> ...`
@@ -66,8 +68,11 @@ The development cases (`analysis/<system>/equivalence/<module>/cases.json` and t
    defect). Malformed input only when `intent.json` says behavior must match exactly, quirks included; otherwise add one
    `leftOut` line saying so. For a web application like MailReader, an input is one request sequence (for example
    register → log on → add a subscription) and an output is the rendered page or response body, saved as text.
-3. Run the legacy and the new code on each (the legacy from its build in Docker or a scratch copy, never inside the
-   legacy tree), save real outputs under `analysis/<system>/equivalence/<module>/fresh/legacy/<id>/` and `.../fresh/new/<id>/`,
+3. Run the legacy and the new code on each. For a web application, start both with the runtime:
+   `verify serve <system> --side legacy` (builds the legacy WAR from a read-only copy and serves it with Tomcat) and
+   `verify serve <system> --side new --module <module>`; each prints its `http://127.0.0.1:<port>/` URL (the first
+   legacy build takes minutes). Send every input to both URLs, then `verify stop <system>`. Anything else runs from its
+   build in Docker or a scratch copy, never inside the legacy tree. Save real outputs under `analysis/<system>/equivalence/<module>/fresh/legacy/<id>/` and `.../fresh/new/<id>/`,
    list them in `analysis/<system>/equivalence/<module>/fresh-cases.json`
    (`{"cases": [{"id": "F01-page", "input": "F01", "title": "…", "legacy": "fresh/legacy/F01/page.html", "new": "fresh/new/F01/page.html", "mask": [...]}]}`),
    and run `verify compare` on it.
@@ -75,7 +80,8 @@ The development cases (`analysis/<system>/equivalence/<module>/cases.json` and t
    beats many ranges. Any other difference is a finding: report it, never edit an output. A difference a person accepts
    is recorded by that person (`approvedDifference` on the case, or `approvedInputs` at the top); you never do. If the
    legacy refuses an input, find out why, leave it out and list it in `leftOut`. **If the legacy cannot run here, say so
-   plainly**: the proof is then trace-based and cannot be PROVEN.
+   plainly**, quoting why (the message `verify serve` printed, or what you tried): the proof is then trace-based and
+   cannot be PROVEN. Never conclude that without having tried.
 
 ## 5 — Record it and write the proof pack
 

@@ -16,7 +16,9 @@ the strangler fig; output goes to `modernized/<system>/<module folder>/`. Talk t
 ## The runtime
 
 Run the plugin runtime launcher from the `bin` directory two levels above this SKILL.md (this skill's directory is
-`skills/modernize-transform/`), with the workspace root as the working directory:
+`skills/modernize-transform/`), with the workspace as the working directory: the current working directory, which may be a subfolder of a git
+repository (never switch to the repository root). Every relative path in this skill (`analysis/`, `legacy/`,
+`modernized/`, `.modernize/`) is under it:
 
 - Windows: `pwsh -NoProfile -File "<plugin>/bin/modernize.ps1" --host <host> <subcommand> ...` (`powershell` if no `pwsh`)
 - macOS / Linux: `sh "<plugin>/bin/modernize" --host <host> <subcommand> ...`
@@ -78,8 +80,11 @@ the rule ids it implements in a one-line comment. The module folder is a standal
 2. **Canary.** Break the new code in one small way that matters (a threshold off by one, a flipped comparison), run
    `modules test` again, confirm at least one test fails, restore the code, run it once more. Record
    `Canary: <the change> → <N> tests failed`. If nothing failed, strengthen the tests first.
-3. When the legacy code can run here, also run both on the same inputs; the independent comparison is
-   `/modernize-verify`'s job, so record only what you ran.
+3. Run both on the same inputs: `verify serve <system> --side legacy` and `verify serve <system> --side new --module
+   <module>` start them on loopback URLs (`verify stop <system>` afterwards). Save each pair of outputs and list them in
+   `analysis/<system>/equivalence/<module>/cases.json` (the same shape as `/modernize-verify`'s `fresh-cases.json`);
+   these are the development cases. The independent comparison is `/modernize-verify`'s job, so record only what you
+   ran.
 
 ## Step 5 — Notes
 
