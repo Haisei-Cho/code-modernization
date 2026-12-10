@@ -49,4 +49,11 @@ Struts 1 の MailReader を Spring Boot 4.2 + Java 21（Thymeleaf）へ移行す
 
 | 日付 | 環境 | ステップ | 内容 |
 |---|---|---|---|
-| | | | |
+| 2026-12-10 | CLI（`-p`、Windows） | 1〜11 | `-p` のため質問 UI は未確認（回答はプロンプトで指定）。1〜10 は成功 |
+| 2026-12-10 | CLI | 5 | `${PLUGIN_ROOT}` は展開される。ダッシュボード自動起動・読み取りの記録 OK。書き込み（`apply_patch`）が記録されなかった → #47 で修正 |
+| 2026-12-10 | CLI | 4, 7 | プラグインの agent（legacy-analyst / security-auditor / business-rules-extractor）は subagent として呼べる |
+| 2026-12-10 | CLI | 7 | ワークフロー拡張がワークスペース（git のサブフォルダ）に入り、読み込まれなかった → #48 でリポジトリのルートへ。`-p` では起動の承認が保存済みである必要あり（未確認） |
+| 2026-12-10 | CLI | 8 | CLI の判定とダッシュボードのカードの判定が同じ `RULE_REVIEWS.md` に入る |
+| 2026-12-10 | CLI | 10 | Docker（JDK 21）でテスト 7/7、Canary で 4 件失敗。新アプリを起動し、Thymeleaf の `/Welcome` を実際に取得 |
+| 2026-12-10 | CLI | 11 | 1 回目：旧システムを試さずに「起動できない」→ PARTLY PROVEN。#49 で `verify serve` を追加。2 回目：新旧を起動して 10 件比較 → NOT PROVEN（`.do` の削除、リンク先、Struts の画像、空白）。相違の受け入れは人の判断 |
+| 2026-12-10 | CLI | 全体 | モデルが git のルートをワークスペースと取り違える → #49 で全 skill に明記 |
