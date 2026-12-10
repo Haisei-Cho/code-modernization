@@ -114,7 +114,7 @@ def build_system_of(manifests: list[str]) -> str | None:
 
 
 JAVA_LEVEL = re.compile(
-    r"<(?:maven\.compiler\.(?:source|target|release)|source|target|release)>\s*(?:1\.)?(\d+)\s*<", re.I)
+    r"<(?:maven\.compiler\.(?:source|target|release)|java\.version|source|target|release)>\s*(?:1\.)?(\d+)\s*<", re.I)
 
 
 def java_level(tree: Path, manifests: list[str]) -> int:

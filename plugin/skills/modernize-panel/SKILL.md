@@ -15,7 +15,9 @@ An optional system name (letters, digits, `-`, `_`).
 ## Run it
 
 Run the plugin runtime launcher from the `bin` directory two levels above this SKILL.md (this skill's directory is
-`skills/modernize-panel/`), with the workspace root as the working directory:
+`skills/modernize-panel/`), with the workspace as the working directory: the current working directory, which may be a subfolder of a git
+repository (never switch to the repository root). Every relative path in this skill (`analysis/`, `legacy/`,
+`modernized/`, `.modernize/`) is under it:
 
 - Windows: `pwsh -NoProfile -File "<plugin>/bin/modernize.ps1" --host <host> dashboard open [system]`
   (`powershell` if no `pwsh`)

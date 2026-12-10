@@ -282,6 +282,20 @@ def _parser() -> argparse.ArgumentParser:
     ver_pack.add_argument("--module")
     _workspace_arg(ver_pack)
     ver_pack.set_defaults(handler=_verify_pack)
+    ver_serve = ver_sub.add_parser("serve", help="start the legacy or the new side in Docker on a loopback port")
+    ver_serve.add_argument("system")
+    ver_serve.add_argument("--side", choices=["legacy", "new"], required=True)
+    ver_serve.add_argument("--module", help="the built module to start (the new side)")
+    ver_serve.add_argument("--port", type=int, help="the host port (default: a free one)")
+    ver_serve.add_argument("--timeout", type=int, default=900, help="seconds to wait for the first HTTP answer")
+    ver_serve.add_argument("--no-build", action="store_true", help="legacy: reuse the WAR of the last serve")
+    _workspace_arg(ver_serve)
+    ver_serve.set_defaults(handler=_verify_serve)
+    ver_stop = ver_sub.add_parser("stop", help="stop what verify serve started")
+    ver_stop.add_argument("system")
+    ver_stop.add_argument("--side", choices=["legacy", "new"])
+    _workspace_arg(ver_stop)
+    ver_stop.set_defaults(handler=_verify_stop)
 
     sec_c = sub.add_parser("security", help="hardening: check SECURITY_FINDINGS.md and the remediation patch")
     sec_c_sub = sec_c.add_subparsers(dest="security_command", required=True)
@@ -1478,6 +1492,60 @@ def _verify_pack(args: argparse.Namespace) -> int:
             print(f"  - {reason['text']}")
     proven = all(e["verdict"] == "PROVEN" for e in data["modules"].values())
     return 0 if proven else 1
+
+
+def _verify_serve(args: argparse.Namespace) -> int:
+    from modernize import modules, serve
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, tree = found
+    root = args.workspace.resolve()
+    port = args.port or serve.free_port()
+    try:
+        if args.side == "new":
+            if not args.module:
+                _err(t(lang, "serve.need_module"))
+                return 2
+            directory = modules.directory_for(root, system, args.module)
+            if not (directory / "pom.xml").is_file():
+                _err(t(lang, "modules.no_dir", path=str(directory)))
+                return 2
+            detection = serve.detect(directory)
+            print(t(lang, "serve.starting", side=args.side, image=detection.image), flush=True)
+            command = serve.new_command(root, system, directory, detection.image or "", port)
+            started = serve.start(root, system, "new", command, port, args.timeout, {"module": args.module})
+        else:
+            detection = serve.detect(tree)
+            out = root / ".modernize" / "serve" / f"{system}-legacy"
+            if args.no_build:
+                war = serve.legacy_war(out)
+            else:
+                print(t(lang, "serve.building", image=detection.image), flush=True)
+                war = serve.build_legacy_war(root, system, tree, folder / "SERVE-legacy.log")
+            image = serve.TOMCAT.format(jdk=detection.jdk or 8)
+            print(t(lang, "serve.starting", side=args.side, image=image), flush=True)
+            command = serve.legacy_command(system, war, detection.jdk or 8, port)
+            started = serve.start(root, system, "legacy", command, port, args.timeout, {"war": war.name})
+    except serve.ServeError as error:
+        _err(t(lang, error.key, **error.values))
+        return 1
+    print(t(lang, "serve.up", side=args.side, url=started.url, container=started.container))
+    return 0
+
+
+def _verify_stop(args: argparse.Namespace) -> int:
+    from modernize import serve
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    _folder, system, lang, _tree = found
+    sides = (args.side,) if args.side else serve.SIDES
+    removed = serve.stop(args.workspace.resolve(), system, sides)
+    print(t(lang, "serve.stopped", sides=", ".join(removed) or "-"))
+    return 0
 
 
 # ---------------------------------------------------------------- security
