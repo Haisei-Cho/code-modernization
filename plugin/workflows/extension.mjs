@@ -4,7 +4,9 @@
 import { defineWorkflow, joinSession } from "@microsoft/copilot-sdk/extension";
 import * as extractRules from "./extract-rules.mjs";
 import * as hardenScan from "./harden-scan.mjs";
+import * as upliftDeltas from "./uplift-deltas.mjs";
+import * as upliftMigrate from "./uplift-migrate.mjs";
 
-const workflows = [extractRules, hardenScan].map((module) => defineWorkflow({ meta: module.meta, run: module.run }));
+const workflows = [extractRules, hardenScan, upliftDeltas, upliftMigrate].map((module) => defineWorkflow({ meta: module.meta, run: module.run }));
 
 await joinSession({ workflows });
