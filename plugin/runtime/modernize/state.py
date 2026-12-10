@@ -138,6 +138,9 @@ def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, inten
             continue
         if unsure and sid not in UNSURE_STAGES:
             break
+        if (sid not in UNSURE_STAGES and intent is not None and "security-first" in intent.must_stay_true
+                and not (folder / "SECURITY_FINDINGS.md").is_file()):
+            return NextStep(host_mod.command(host, "modernize-harden", system), "next.harden_first", {"system": system})
         if sid == "brief":
             flagged = _flagged_rules(folder)
             if flagged:
@@ -177,7 +180,9 @@ def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, inten
             phase = next(p for p in plan.phases if p.number == pending.phase)
             return NextStep(host_mod.command(host, pending.command, system, pending.module), "next.module",
                             {"system": system, "module": pending.module, "phase": f"{phase.number}「{phase.name}」"})
-        return NextStep(host_mod.command(host, "modernize-harden", system), "next.harden", {"system": system})
+        if not (folder / "SECURITY_FINDINGS.md").is_file():
+            return NextStep(host_mod.command(host, "modernize-harden", system), "next.harden", {"system": system})
+        return NextStep(host_mod.command(host, "modernize-status", system), "next.complete", {"system": system})
     return NextStep(host_mod.command(host, "modernize-brief", system), "next.brief", {"system": system})
 
 
