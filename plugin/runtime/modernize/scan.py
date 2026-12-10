@@ -1,0 +1,61 @@
+"""A quick look at a code tree: which languages, how many files and lines. Never follows links, never writes."""
+
+from __future__ import annotations
+
+import os
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+SKIP_DIRS = {".git", ".svn", ".hg", ".idea", ".vscode", "node_modules", "target", "build", "dist", "out", "bin", "obj",
+             ".gradle", ".venv", "venv", "__pycache__", ".modernize"}
+LANGUAGES = {
+    ".java": "Java", ".jsp": "JSP", ".jspf": "JSP", ".tag": "JSP", ".xml": "XML", ".properties": "Properties",
+    ".cbl": "COBOL", ".cob": "COBOL", ".cpy": "COBOL", ".jcl": "JCL", ".pli": "PL/I", ".rpg": "RPG", ".rpgle": "RPG",
+    ".cs": "C#", ".vb": "VB.NET", ".aspx": "ASP.NET", ".asp": "Classic ASP", ".cshtml": "Razor",
+    ".js": "JavaScript", ".mjs": "JavaScript", ".ts": "TypeScript", ".tsx": "TypeScript", ".jsx": "JavaScript",
+    ".py": "Python", ".rb": "Ruby", ".php": "PHP", ".pl": "Perl", ".pm": "Perl", ".go": "Go", ".rs": "Rust",
+    ".c": "C", ".h": "C", ".cpp": "C++", ".hpp": "C++", ".cc": "C++", ".kt": "Kotlin", ".scala": "Scala",
+    ".groovy": "Groovy", ".gradle": "Gradle", ".sql": "SQL", ".html": "HTML", ".htm": "HTML", ".css": "CSS",
+    ".sh": "Shell", ".bat": "Batch", ".cmd": "Batch", ".ps1": "PowerShell", ".swift": "Swift", ".m": "Objective-C",
+}
+MAX_FILES = 200_000
+LINE_READ_CAP = 4 << 20
+
+
+@dataclass(frozen=True)
+class Scan:
+    files: int
+    lines: int
+    languages: tuple[tuple[str, int, int], ...]  # (language, files, lines), most lines first
+    truncated: bool
+
+
+def scan(root: Path) -> Scan:
+    files = lines = 0
+    by_files: Counter[str] = Counter()
+    by_lines: Counter[str] = Counter()
+    truncated = False
+    for current, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not os.path.islink(os.path.join(current, d)))
+        for name in names:
+            path = os.path.join(current, name)
+            language = LANGUAGES.get(os.path.splitext(name)[1].lower())
+            if language is None or os.path.islink(path):
+                continue
+            if files >= MAX_FILES:
+                truncated = True
+                break
+            try:
+                with open(path, "rb") as stream:
+                    count = stream.read(LINE_READ_CAP).count(b"\n")
+            except OSError:
+                continue
+            files += 1
+            lines += count
+            by_files[language] += 1
+            by_lines[language] += count
+        if truncated:
+            break
+    ranked = tuple(sorted(((lang, by_files[lang], by_lines[lang]) for lang in by_files), key=lambda x: (-x[2], x[0])))
+    return Scan(files, lines, ranked, truncated)

@@ -166,6 +166,7 @@
   var app = document.getElementById('app');
   app.appendChild(h('header', null, [
     h('h1', null, [L.title + ' — ' + data.system]),
+    data.goal ? h('p', {'class': 'goal'}, [L.goal + ': ' + data.goal]) : null,
     h('p', {'class': 'muted'}, [L.generated + ': ' + data.generated])
   ]));
   app.appendChild(h('section', {'class': 'next'}, [

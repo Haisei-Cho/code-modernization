@@ -86,9 +86,9 @@ def _day(timestamp: float) -> str:
     return datetime.datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
 
 
-def collect(root: Path, system: str | None) -> dict:
+def collect(root: Path, system: str | None, host: str = "cli") -> dict:
     """Everything the page shows, as plain data (also what the tests look at)."""
-    ws = state_mod.read(root, system)
+    ws = state_mod.read(root, system, host)
     if ws.system is None:
         raise NothingToReport(t(ws.config.language, "report.error.no_system"))
     lang = ws.config.language
@@ -111,6 +111,7 @@ def collect(root: Path, system: str | None) -> dict:
     return {
         "lang": lang,
         "system": ws.system,
+        "goal": t(lang, f"goal.{ws.intent.goal}") if ws.intent else None,
         "generated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
         "stages": [
             {"id": s.id, "label": t(lang, f"stage.{s.id}"), "artifact": s.artifact, "done": s.done} for s in ws.stages
@@ -124,7 +125,7 @@ def collect(root: Path, system: str | None) -> dict:
 
 
 LABEL_KEYS = (
-    "title", "generated", "next", "reason", "copy", "copied", "steps", "done", "missing", "files", "file",
+    "title", "generated", "goal", "next", "reason", "copy", "copied", "steps", "done", "missing", "files", "file",
     "size", "modified", "notes", "empty", "no_docs",
 )
 
@@ -169,9 +170,9 @@ def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def build(root: Path, system: str | None, out: Path | None = None) -> Path:
+def build(root: Path, system: str | None, out: Path | None = None, host: str = "cli") -> Path:
     """Write the report and return its path. Raises NothingToReport when there is nothing to report on."""
-    data = collect(root, system)
+    data = collect(root, system, host)
     target = out or (root.resolve() / state_mod.ANALYSIS_DIR / data["system"] / REPORT_NAME)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=".report-", suffix=".html", dir=target.parent)
