@@ -1,0 +1,50 @@
+# MailReader end-to-end 検証チェックリスト（#9 / #24）
+
+Struts 1 の MailReader を Spring Boot 4.2 + Java 21（Thymeleaf）へ移行する transform トラックを、**Windows 上の VS Code と Copilot CLI の両方**で最初から最後まで実行します。各項目は、成果物（ファイル）と runtime の出力で確認します。
+
+## 準備
+
+- [ ] `uv run python e2e/mailreader/setup.py --build` が成功する（DAO のテスト 13 件、`struts-mailreader.war`）
+- [ ] Docker Desktop が起動している
+- [ ] CLI：`copilot --plugin-dir <repo>/plugin`（ワークフローも試す場合は `--experimental`）
+- [ ] VS Code：`chat.pluginLocations` に `<repo>/plugin` を追加
+- [ ] ワークスペース：`e2e/mailreader/workspace` を開く
+
+## 第 1 段階（#9）
+
+| # | コマンド（CLI の書き方） | 確認すること | CLI | VS Code |
+|---|---|---|---|---|
+| 1 | `/modernize-status` | 「次のコマンド: /modernize mailreader」（VS Code ではプラグイン名付き） | [ ] | [ ] |
+| 2 | `/modernize mailreader` | 質問 UI → `analysis/mailreader/INTENT.md`、`.modernize/config.json`、道筋の表示 | [ ] | [ ] |
+| 3 | `/modernize-preflight mailreader "Spring Boot 4.2 + Java 21"` | 5 つの質問、`buildenv detect` が Docker、`BUILD_CHECK.json` が成功、`PREFLIGHT.md` | [ ] | [ ] |
+| 4 | `/modernize-assess mailreader` | subagent 3 つ、`assess check` に合格した `ASSESSMENT.md`、`REPORT.html` | [ ] | [ ] |
+| 5 | ダッシュボード | セッション開始で自動起動、ステップ表示、コピーボタン、マップが読み書きで光る | [ ] | [ ] |
+
+## 第 2 段階以降（#24）
+
+| # | コマンド | 確認すること | CLI | VS Code |
+|---|---|---|---|---|
+| 6 | `/modernize-map mailreader` | 抽出スクリプト → `topology check` 合格 → `TOPOLOGY.html`（業務フローの再生） | [ ] | [ ] |
+| 7 | `/modernize-extract-rules mailreader` | 深さの質問、抽出 → `rules check` → レフェリー → `BUSINESS_RULES.md`（CLI はワークフローでも） | [ ] | [ ] |
+| 8 | `/modernize-review mailreader` | 質問 UI とダッシュボードのカードの両方で判定でき、`RULE_REVIEWS.md` に残る | [ ] | [ ] |
+| 9 | `/modernize-brief mailreader` | JSP → Thymeleaf の確認、`brief check` 合格、`--approve` で承認 | [ ] | [ ] |
+| 10 | `/modernize-transform mailreader` | ゲート → 計画の承認 → 特性テスト → 実装 → `modules test` が Docker（JDK 21）で全件成功 → Canary → `notes-check` 合格 | [ ] | [ ] |
+| 11 | `/modernize-verify mailreader <パイロット>` | テストの再実行、Canary、開発ケースと新しい入力 10 件以上の比較 → `verify pack` で判定 | [ ] | [ ] |
+| 12 | 残りのモジュール | `status` が transform → verify を交互に示し、最後に harden | [ ] | [ ] |
+| 13 | `/modernize-harden mailreader` | 指摘、パッチ、`security check` 合格（パッチはドライランで当たる） | [ ] | [ ] |
+
+## スモークテスト
+
+| # | トラック | 確認すること | 結果 |
+|---|---|---|---|
+| S1 | uplift（Java 8 → 21） | `uplift workcopy` → `catalog-check` → 旧 JDK でのベースライン記録 → パイロット → `uplift diff` | [ ] |
+| S2 | reimagine | `spec-check` → `architecture-check` → `reimagine approve` → 雛形（ワークフローか subagent） | [ ] |
+| S3 | portfolio | `/modernize-assess --portfolio <dir>` → `portfolio.html` | [ ] |
+
+## 記録
+
+各ステップで、うまくいかなかったこと（ツール名や引数の違い、hook の動作、`${PLUGIN_ROOT}` の展開、質問 UI の挙動）をここに追記し、必要なら issue にします。
+
+| 日付 | 環境 | ステップ | 内容 |
+|---|---|---|---|
+| | | | |

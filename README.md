@@ -35,13 +35,15 @@ copilot --plugin-dir <このリポジトリ>/plugin
 
 ## 使い方
 
-作業用のフォルダを開き、Copilot に次のように入力します。
+作業用のフォルダを開き、Copilot に次のように入力します（VS Code では `/code-modernization:modernize`）。
 
 ```
-/modernize-status
+/modernize <システム名> --source <コードの場所>
 ```
 
-今どこまで進んでいるかと、次に打つコマンドが日本語で表示されます。
+やりたいことを短い質問で確認したうえで、道筋と最初のコマンドが日本語で表示されます。あとは各コマンドの最後に表示される「次のコマンド」に従って進めます。迷ったら `/modernize-status`。
+
+詳しくは [利用ガイド](docs/USER_GUIDE.md) を、検証の手順は [e2e/mailreader/CHECKLIST.md](e2e/mailreader/CHECKLIST.md) を参照してください。
 
 ## リポジトリの構成
 
@@ -51,6 +53,8 @@ copilot --plugin-dir <このリポジトリ>/plugin
 | `plugin/skills/` | コマンド（`/modernize-…`）ごとの skill |
 | `plugin/bin/` | Python ランタイムの起動スクリプト（PowerShell / sh） |
 | `plugin/runtime/modernize/` | Python ランタイム（標準ライブラリのみ）。`python -m modernize <サブコマンド>` |
+| `plugin/com.github.copilot/` | custom agents と hooks |
+| `plugin/workflows/` | Copilot CLI の dynamic workflows |
 | `tests/` | pytest |
 | `docs/` | 開発用のドキュメント |
 
