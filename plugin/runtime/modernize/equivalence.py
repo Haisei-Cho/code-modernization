@@ -5,9 +5,15 @@ The verdict comes from comparing bytes, never from a model's opinion. ``cases.js
     {"cases": [{"id": "C01", "input": "F01", "title": "...", "legacy": "legacy/C01.out", "new": "new/C01.out",
                 "mask": [{"regex": "\\d{4}-\\d{2}-\\d{2}T[\\d:]+", "why": "run timestamp"}, {"bytes": "10-20", "why": "..."}],
                 "tolerance": {"rel": 1e-9, "abs": 0, "why": "..."},
+                "compare": "html",
                 "approvedDifference": "why a person accepted a difference"}],
      "approvedInputs": {"F23": "why a person accepted every difference of this input"},
-     "tolerance": {...}}
+     "tolerance": {...}, "compare": "html"}
+
+``compare`` is ``bytes`` (the default) or ``html``: after masking, both pages are parsed and compared as documents.
+Elements, attribute values and text still have to match; what a browser ignores does not count (whitespace outside
+``<pre>``/``<textarea>``, attribute order and quoting, ``<br/>`` versus ``<br>``, tag case, how an entity is written,
+comments, the doctype).
 
 Paths are relative to the cases file's folder and may not leave it. Every masked span is replaced by one fixed marker
 on both sides, so a mask never hides where a difference is. A tolerance lets only numbers written with a decimal point
@@ -22,6 +28,7 @@ import decimal
 import json
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 
 MARK = b"\x00<MASK>\x00"
@@ -112,6 +119,55 @@ def _within(a: bytes, b: bytes, tolerance) -> tuple[bool, float]:
     return True, worst
 
 
+MODES = ("bytes", "html")
+KEEP_SPACE = {"pre", "textarea", "script", "style"}
+
+
+class _Canonical(HTMLParser):
+    """One line per node: what a browser builds, not how the source was formatted."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lines: list[str] = []
+        self.keep = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        shown = " ".join(f'{name}="{value if value is not None else ""}"' for name, value in sorted(attrs))
+        self.lines.append(f"<{tag}{' ' + shown if shown else ''}>")
+        if tag in KEEP_SPACE:
+            self.keep += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag in KEEP_SPACE:
+            self.keep -= 1
+
+    def handle_endtag(self, tag: str) -> None:
+        self.lines.append(f"</{tag}>")
+        if tag in KEEP_SPACE and self.keep:
+            self.keep -= 1
+
+    def handle_data(self, data: str) -> None:
+        text = data if self.keep else " ".join(data.split())
+        if text:
+            self.lines.append("text:" + text.replace("\n", "\\n"))
+
+
+def _html(data: bytes) -> list[str]:
+    parser = _Canonical()
+    parser.feed(data.decode("utf-8", errors="replace"))
+    parser.close()
+    return parser.lines
+
+
+def _mode(raw: object, default: str) -> str:
+    if raw is None:
+        return default
+    if raw not in MODES:
+        raise CasesError("equivalence.error.compare", mode=str(raw), modes=", ".join(MODES))
+    return str(raw)
+
+
 def compare(cases_file: Path) -> dict:
     try:
         spec = json.loads(cases_file.read_text(encoding="utf-8-sig"))
@@ -123,6 +179,7 @@ def compare(cases_file: Path) -> dict:
     base = cases_file.parent
     approved_inputs = spec.get("approvedInputs") if isinstance(spec.get("approvedInputs"), dict) else {}
     default_tolerance = _tolerance(spec.get("tolerance"))
+    default_mode = _mode(spec.get("compare"), "bytes")
     outcomes: list[Outcome] = []
     for case in cases:
         if not isinstance(case, dict) or not isinstance(case.get("id"), str):
@@ -140,6 +197,14 @@ def compare(cases_file: Path) -> dict:
             outcome.empty = not sides[0] and not sides[1]
             left, right = (_apply_masks(s, case.get("mask") or []) for s in sides)
             tolerance = _tolerance(case["tolerance"]) if "tolerance" in case else default_tolerance
+            if _mode(case.get("compare"), default_mode) == "html":
+                nodes_left, nodes_right = _html(left), _html(right)
+                index = next((i for i, (x, y) in enumerate(zip(nodes_left, nodes_right)) if x != y),
+                             None if len(nodes_left) == len(nodes_right) else min(len(nodes_left), len(nodes_right)))
+                if index is not None:
+                    show = lambda nodes: nodes[index][:120] if index < len(nodes) else "(end)"  # noqa: E731
+                    outcome.detail = f"html: node {index + 1}: {show(nodes_left)} | {show(nodes_right)}"
+                left, right = ("\n".join(n).encode("utf-8") for n in (nodes_left, nodes_right))
             if left == right:
                 outcome.status = "same"
             elif tolerance is not None and (verdict := _within(left, right, tolerance))[0]:

@@ -76,7 +76,10 @@ The development cases (`analysis/<system>/equivalence/<module>/cases.json` and t
    list them in `analysis/<system>/equivalence/<module>/fresh-cases.json`
    (`{"cases": [{"id": "F01-page", "input": "F01", "title": "…", "legacy": "fresh/legacy/F01/page.html", "new": "fresh/new/F01/page.html", "mask": [...]}]}`),
    and run `verify compare` on it.
-4. Mask only what legitimately varies (session ids, timestamps, CSRF tokens) and say why in each mask's `why`; one regex
+4. For rendered pages set `"compare": "html"` at the top of the cases file: elements, attribute values and text must
+   still match, but whitespace outside `<pre>`, attribute order, `<br/>` versus `<br>`, comments and the doctype do not
+   count. Everything else stays byte for byte.
+5. Mask only what legitimately varies (session ids, timestamps, CSRF tokens) and say why in each mask's `why`; one regex
    beats many ranges. Any other difference is a finding: report it, never edit an output. A difference a person accepts
    is recorded by that person (`approvedDifference` on the case, or `approvedInputs` at the top); you never do. If the
    legacy refuses an input, find out why, leave it out and list it in `leftOut`. **If the legacy cannot run here, say so

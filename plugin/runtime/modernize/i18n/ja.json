@@ -419,6 +419,7 @@
   "equivalence.error.shape": "比較ケースは {\"cases\": [{\"id\", \"legacy\", \"new\"}]} の形にしてください。",
   "equivalence.error.tolerance_why": "許容誤差（tolerance）には理由（why）が必要です。",
   "equivalence.error.tolerance_size": "許容誤差が大きすぎます（相対 1% または絶対 1e-6 まで）。それは丸めではなく別の結果です。",
+  "equivalence.error.compare": "比較の方法「{mode}」は使えません（使えるのは {modes}）。",
   "equivalence.summary": "比較: 実行 {executed}、一致 {same}、相違 {differs}、承認済みの相違 {approved}、欠落 {missing}。結果: {path}",
   "serve.no_docker": "Docker が動いていないため、ここでは起動できません。Docker Desktop を起動してやり直すか、自分で起動して URL を教えてください（起動できなければ、証明は記録に基づくものになります）。",
   "serve.unsupported": "このビルドシステム（{build}）の起動にはまだ対応していません。自分で起動して URL を教えてください。",
