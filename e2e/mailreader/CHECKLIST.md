@@ -6,7 +6,9 @@ Struts 1 の MailReader を Spring Boot 4.2 + Java 21（Thymeleaf）へ移行す
 
 - [ ] `uv run python e2e/mailreader/setup.py --build` が成功する（DAO のテスト 13 件、`struts-mailreader.war`）
 - [ ] Docker Desktop が起動している
-- [ ] CLI：`copilot --plugin-dir <repo>/plugin`（ワークフローも試す場合は `--experimental`）
+- [ ] CLI：`copilot --plugin-dir <repo>/plugin --add-dir <repo>/plugin`（ワークフローも試す場合は `--experimental`）
+  - `--add-dir` がないと、ワークスペースの外にあるランチャーの実行が毎回確認になります（`-p` では拒否されます）
+  - `-p` で流すときは `--trust-folder` も付けます（付けないと hook が動きません）
 - [ ] VS Code：`chat.pluginLocations` に `<repo>/plugin` を追加
 - [ ] ワークスペース：`e2e/mailreader/workspace` を開く
 
