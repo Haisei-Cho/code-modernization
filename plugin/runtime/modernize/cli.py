@@ -316,6 +316,27 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(upl_checks)
     upl_checks.set_defaults(handler=_uplift_checks)
 
+    rei = sub.add_parser("reimagine", help="rebuild on a new architecture: spec, architecture, approval, services")
+    rei_sub = rei.add_subparsers(dest="reimagine_command", required=True)
+    rei_spec = rei_sub.add_parser("spec-check", help="AI_NATIVE_SPEC.md sections, an ER diagram, no credential values")
+    rei_spec.add_argument("system")
+    _workspace_arg(rei_spec)
+    rei_spec.set_defaults(handler=_reimagine_spec)
+    rei_arch = rei_sub.add_parser("architecture-check", help="REIMAGINED_ARCHITECTURE.md sections, services, every P0 rule housed")
+    rei_arch.add_argument("system")
+    _workspace_arg(rei_arch)
+    rei_arch.set_defaults(handler=_reimagine_arch)
+    rei_approve = rei_sub.add_parser("approve", help="record a person's approval of the architecture as it stands")
+    rei_approve.add_argument("system")
+    rei_approve.add_argument("--name", required=True)
+    _workspace_arg(rei_approve)
+    rei_approve.set_defaults(handler=_reimagine_approve)
+    rei_services = rei_sub.add_parser("services", help="the services, as JSON (args for the scaffold workflow) or with state")
+    rei_services.add_argument("system")
+    rei_services.add_argument("--json", action="store_true")
+    _workspace_arg(rei_services)
+    rei_services.set_defaults(handler=_reimagine_services)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -1561,3 +1582,76 @@ def _uplift_checks(args: argparse.Namespace) -> int:
         print(f"- {name}")
     print(t(lang, "uplift.checks.silent", deltas=", ".join(silent) or t(lang, "preflight.md.none")))
     return 0 if not (kept["removed"] or kept["changed"] or silent) else 1
+
+
+# ---------------------------------------------------------------- reimagine
+
+def _reimagine_report(lang: str, problems: list, ok_key: str, **values) -> int:
+    if problems:
+        for key, vals in problems:
+            _err(t(lang, key, **vals))
+        return 2
+    print(t(lang, ok_key, **values))
+    return 0
+
+
+def _reimagine_spec(args: argparse.Namespace) -> int:
+    from modernize import reimagine
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    return _reimagine_report(lang, reimagine.check_spec(folder), "reimagine.spec.ok")
+
+
+def _reimagine_arch(args: argparse.Namespace) -> int:
+    from modernize import reimagine
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    return _reimagine_report(lang, reimagine.check_architecture(folder), "reimagine.architecture.ok",
+                             count=len(reimagine.services(folder)))
+
+
+def _reimagine_approve(args: argparse.Namespace) -> int:
+    from modernize import reimagine
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    try:
+        record = reimagine.approve(folder, args.name)
+    except reimagine.ReimagineError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    print(t(lang, "reimagine.approved", name=record["name"], date=record["date"]))
+    return 0
+
+
+def _reimagine_services(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from modernize import reimagine
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, _tree = found
+    root = args.workspace.resolve()
+    if args.json:
+        print(json.dumps({"approval": reimagine.approval_state(folder), "services": reimagine.services(folder),
+                          "status": [asdict(s) for s in reimagine.service_statuses(root, system)]},
+                         ensure_ascii=False, indent=2))
+        return 0
+    print(t(lang, f"reimagine.approval.{reimagine.approval_state(folder)}"))
+    for status in reimagine.service_statuses(root, system):
+        tests = status.tests
+        print(f"- {status.name} [{status.state}] " +
+              (t(lang, "modules.tests", passed=tests["passed"], total=tests["total"],
+                 failed=tests["failures"] + tests["errors"], skipped=tests["skipped"]) if tests["total"] else "-") +
+              (f" pending: {', '.join(status.pending)}" if status.pending else ""))
+    return 0
