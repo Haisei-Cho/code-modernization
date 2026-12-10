@@ -45,6 +45,25 @@ def test_reads_and_writes_are_logged_relative_to_the_workspace(workspace):
     assert set(logged[0]) == {"t", "kind", "path"}, "only the kind, the path and the time are kept"
 
 
+PATCH = ("*** Begin Patch\n*** Add File: {root}\\analysis\\billing\\ASSESSMENT.md\n+# x\n"
+         "*** Update File: modernized/billing/B.java\n@@\n-a\n+b\n*** Delete File: modernized/billing/Old.java\n"
+         "*** End Patch\n")
+
+
+@pytest.mark.parametrize("wrap", [lambda p: p, lambda p: {"input": p}, lambda p: json.dumps({"input": p})],
+                         ids=["raw", "dict", "json"])
+def test_apply_patch_writes_are_logged_from_the_patch_headers(workspace, wrap):
+    """The Copilot CLI writes files with apply_patch, whose paths are only in the patch text."""
+    workspace.system("billing")
+    patch = PATCH.format(root=workspace.root)
+
+    hook(workspace, {"toolName": "apply_patch", "toolArgs": wrap(patch), "cwd": str(workspace.root)})
+
+    assert [(e["kind"], e["path"]) for e in events(workspace)] == [
+        ("write", "analysis/billing/ASSESSMENT.md"), ("write", "modernized/billing/B.java"),
+        ("write", "modernized/billing/Old.java")]
+
+
 @pytest.mark.parametrize("payload", [
     {"toolName": "bash", "toolArgs": {"command": "cat legacy/billing/A.java"}},
     {"toolName": "view", "toolArgs": {"path": "/somewhere/else/secret.txt"}},

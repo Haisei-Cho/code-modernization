@@ -31,15 +31,35 @@ def classify(tool: str) -> str | None:
     return None
 
 
+PATCH_HEADERS = ("*** Add File:", "*** Update File:", "*** Delete File:", "*** Move to:")
+
+
+def _patch_paths(text: str) -> list[str]:
+    """The files an apply_patch patch touches (the Copilot CLI's write tool names them only in the patch text)."""
+    found = []
+    for line in text.splitlines():
+        for header in PATCH_HEADERS:
+            if line.startswith(header):
+                path = line[len(header):].strip()
+                if path and path not in found:
+                    found.append(path)
+    return found
+
+
 def paths_from(arguments: object) -> list[str]:
-    """File paths named in a tool's arguments (a dict, or a JSON string of one)."""
+    """File paths named in a tool's arguments (a dict, a JSON string of one, or an apply_patch patch)."""
     if isinstance(arguments, str):
+        if arguments.lstrip().startswith("*** Begin Patch"):
+            return _patch_paths(arguments)
         try:
             arguments = json.loads(arguments)
         except ValueError:
             return []
     if not isinstance(arguments, dict):
         return []
+    patch = arguments.get("input")
+    if isinstance(patch, str) and patch.lstrip().startswith("*** Begin Patch"):
+        return _patch_paths(patch)
     found = []
     for key in PATH_KEYS:
         value = arguments.get(key)
