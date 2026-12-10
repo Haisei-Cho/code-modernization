@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "sh \"${PLUGIN_ROOT}/bin/modernize\" hook session-start",
+        "powershell": "pwsh -NoProfile -File \"${PLUGIN_ROOT}/bin/modernize.ps1\" hook session-start",
+        "timeoutSec": 20
+      }
+    ]
+  }
+}
