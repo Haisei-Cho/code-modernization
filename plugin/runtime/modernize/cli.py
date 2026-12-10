@@ -21,6 +21,14 @@ def _parser() -> argparse.ArgumentParser:
     status.add_argument("--workspace", type=Path, default=Path.cwd(), help="workspace root (default: current directory)")
     status.add_argument("--json", action="store_true", help="machine-readable output")
     status.set_defaults(handler=_status)
+
+    report = sub.add_parser("report", help="REPORT.html")
+    report_sub = report.add_subparsers(dest="report_command", required=True)
+    report_build = report_sub.add_parser("build", help="rebuild analysis/<system>/REPORT.html from disk")
+    report_build.add_argument("system", nargs="?", help="system name (default: config, or the only one found)")
+    report_build.add_argument("--workspace", type=Path, default=Path.cwd(), help="workspace root (default: current directory)")
+    report_build.add_argument("--out", type=Path, help="write the page here instead")
+    report_build.set_defaults(handler=_report_build)
     return parser
 
 
@@ -63,4 +71,24 @@ def _status(args: argparse.Namespace) -> int:
         lines.append(t(lang, "status.row", stage=t(lang, f"stage.{s.id}"), artifact=s.artifact, mark=mark))
     lines += ["", t(lang, "status.next", command=ws.next.command), t(lang, "status.reason", reason=reason)]
     print("\n".join(lines))
+    return 0
+
+
+def _report_build(args: argparse.Namespace) -> int:
+    from modernize import report
+
+    root: Path = args.workspace
+    if not root.is_dir():
+        sys.stderr.write(t("ja", "error.no_workspace", path=str(root)) + "\n")
+        return 2
+    lang = state_mod.config_mod.load(root.resolve()).language
+    try:
+        path = report.build(root, args.system, args.out)
+    except ValueError:
+        sys.stderr.write(t(lang, "error.invalid_system", system=args.system) + "\n")
+        return 2
+    except report.NothingToReport as reason:
+        sys.stderr.write(f"{reason}\n")
+        return 1
+    print(t(lang, "report.written", path=str(path)))
     return 0

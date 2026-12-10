@@ -5,8 +5,8 @@ description: Where does the modernization stand? Shows the stages done and the e
 
 # modernize-status
 
-Report where the modernization of a legacy system stands and the single next command. This skill only reads; it
-never modifies the workspace.
+Report where the modernization of a legacy system stands and the single next command. This skill only reads; apart from
+refreshing `analysis/<system>/REPORT.html` it never modifies the workspace.
 
 ## Arguments
 
@@ -24,6 +24,10 @@ The plugin runtime launcher lives in the `bin` directory two levels above this S
 - macOS / Linux: `sh "<plugin>/bin/modernize" status [system]`
 
 If the launcher exits with code 3, Python 3.14 or newer is missing: show its message to the user as it is and stop.
+
+Then refresh the report with the same launcher: `report build [system]`. Exit code 1 means there is no system to
+report on yet: say nothing about it. Any other failure: mention it in one line and carry on. On success, tell the user
+where `REPORT.html` is (the path the runtime printed) so they can open or share it.
 
 ## Answer
 
