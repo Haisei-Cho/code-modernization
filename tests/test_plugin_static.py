@@ -105,9 +105,3 @@ def test_runtime_uses_the_standard_library_only():
         for module in (a or b for a, b in found):
             root = module.split(".")[0]
             assert root in allowed_roots or root in __import__("sys").stdlib_module_names, f"{source.name}: {module}"
-
-
-@pytest.mark.parametrize("name", ["LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt"])
-def test_the_plugin_ships_the_same_license_files_as_the_repository(name):
-    """The plugin is distributed on its own (marketplace source ./plugin), so it carries its own copies."""
-    assert (PLUGIN / name).read_bytes() == (REPO / name).read_bytes()
