@@ -290,6 +290,32 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(sec_check)
     sec_check.set_defaults(handler=_security_check)
 
+    upl = sub.add_parser("uplift", help="same-stack uplift: working copy, delta catalog, baseline, diff, checks")
+    upl_sub = upl.add_subparsers(dest="uplift_command", required=True)
+    upl_copy = upl_sub.add_parser("workcopy", help="copy the legacy tree to modernized/<system>-uplifted once")
+    upl_copy.add_argument("system")
+    _workspace_arg(upl_copy)
+    upl_copy.set_defaults(handler=_uplift_workcopy)
+    upl_cat = upl_sub.add_parser("catalog-check", help="DELTA_CATALOG.md: categories, fixes, sites that exist")
+    upl_cat.add_argument("system")
+    _workspace_arg(upl_cat)
+    upl_cat.set_defaults(handler=_uplift_catalog)
+    upl_base = upl_sub.add_parser("baseline", help="record the old runtime's test results as the baseline")
+    upl_base.add_argument("system")
+    upl_base.add_argument("--junit", action="append", default=[], help="JUnit XML file or folder of the old run")
+    upl_base.add_argument("--target-only", default="", help="why the old runtime cannot run here")
+    _workspace_arg(upl_base)
+    upl_base.set_defaults(handler=_uplift_baseline)
+    upl_diff = upl_sub.add_parser("diff", help="a run on the new version against the baseline")
+    upl_diff.add_argument("system")
+    upl_diff.add_argument("--junit", action="append", default=[], required=True)
+    _workspace_arg(upl_diff)
+    upl_diff.set_defaults(handler=_uplift_diff)
+    upl_checks = upl_sub.add_parser("checks", help="tests kept, silent deltas pinned by a test")
+    upl_checks.add_argument("system")
+    _workspace_arg(upl_checks)
+    upl_checks.set_defaults(handler=_uplift_checks)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -1318,7 +1344,7 @@ def _modules_test(args: argparse.Namespace) -> int:
         return 2
     folder, system, lang, _tree = found
     root = args.workspace.resolve()
-    directory = modules.module_dir(root, system, args.module)
+    directory = modules.directory_for(root, system, args.module)
     if not directory.is_dir():
         _err(t(lang, "modules.no_dir", path=str(directory)))
         return 1
@@ -1350,7 +1376,7 @@ def _modules_notes(args: argparse.Namespace) -> int:
     if found is None:
         return 2
     _folder, system, lang, _tree = found
-    problems = modules.check_notes(modules.module_dir(args.workspace.resolve(), system, args.module))
+    problems = modules.check_notes(modules.directory_for(args.workspace.resolve(), system, args.module))
     if problems:
         for key, values in problems:
             _err(t(lang, key, **values))
@@ -1392,7 +1418,7 @@ def _verify_trace(args: argparse.Namespace) -> int:
     root = args.workspace.resolve()
     scoped = verify.module_rules(folder, args.module)
     cases = verify.junit_cases([(root / j).resolve() for j in args.junit])
-    evidence = verify.trace(modules.module_dir(root, system, args.module), [r for r, _ in scoped], cases)
+    evidence = verify.trace(modules.directory_for(root, system, args.module), [r for r, _ in scoped], cases)
     for rule_id, rule in scoped:
         print(f"{rule_id} {rule.get('priority')} {evidence[rule_id]}: {rule.get('name')}")
     if not scoped:
@@ -1436,3 +1462,102 @@ def _security_check(args: argparse.Namespace) -> int:
         return 1 if problems[0][0] == "security.missing" else 2
     print(t(lang, "security.ok"))
     return 0
+
+
+# ---------------------------------------------------------------- uplift
+
+def _uplift_workcopy(args: argparse.Namespace) -> int:
+    from modernize import uplift
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    _folder, system, lang, _tree = found
+    root = args.workspace.resolve()
+    try:
+        path, created = uplift.make_workcopy(root, system, config_mod.load(root).legacy_dir)
+    except uplift.UpliftError as error:
+        _err(t(lang, error.key, **error.values))
+        return 1
+    print(t(lang, "uplift.workcopy.created" if created else "uplift.workcopy.exists", path=str(path)))
+    return 0
+
+
+def _uplift_catalog(args: argparse.Namespace) -> int:
+    from modernize import uplift
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, tree = found
+    deltas, problems = uplift.check_catalog(folder, tree)
+    if problems:
+        for key, values in problems:
+            _err(t(lang, key, **values))
+        return 1 if problems[0][0] == "uplift.catalog.missing" else 2
+    counts = {c: sum(1 for d in deltas if d.category == c) for c in uplift.CATEGORIES}
+    print(t(lang, "uplift.catalog.ok", count=len(deltas), detail=", ".join(f"{k} {v}" for k, v in counts.items())))
+    return 0
+
+
+def _uplift_baseline(args: argparse.Namespace) -> int:
+    from modernize import uplift
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    root = args.workspace.resolve()
+    if not args.junit and not args.target_only:
+        _err(t(lang, "uplift.baseline.args"))
+        return 2
+    try:
+        data = uplift.record_baseline(root, folder, [(root / j).resolve() for j in args.junit], args.target_only)
+    except uplift.UpliftError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    if data["targetOnly"]:
+        print(t(lang, "uplift.baseline.target_only", why=data["targetOnly"]))
+    else:
+        print(t(lang, "uplift.baseline.recorded", count=len(data["tests"]),
+                failed=sum(1 for v in data["tests"].values() if v == "failed")))
+    return 0
+
+
+def _uplift_diff(args: argparse.Namespace) -> int:
+    from modernize import uplift, verify
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, _tree = found
+    root = args.workspace.resolve()
+    cases = verify.junit_cases([(root / j).resolve() for j in args.junit])
+    try:
+        result = uplift.diff(folder, cases)
+    except uplift.UpliftError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    print(t(lang, f"uplift.diff.{result['verdict']}", regressions=len(result["regressions"]),
+            removed=len(result["removed"]), fixed=len(result["fixed"]), new=len(result["new"]),
+            approved=len(result["approved"])))
+    for test in result["unapproved"][:20]:
+        print(f"- {test}")
+    return 0 if result["verdict"] == "matches" else 1
+
+
+def _uplift_checks(args: argparse.Namespace) -> int:
+    from modernize import uplift
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, tree = found
+    root = args.workspace.resolve()
+    kept = uplift.tests_kept(tree, uplift.workcopy(root, system))
+    silent = uplift.uncovered_silent_deltas(folder, tree, uplift.workcopy(root, system))
+    print(t(lang, "uplift.checks.tests", removed=len(kept["removed"]), changed=len(kept["changed"]), added=len(kept["added"])))
+    for name in kept["removed"] + kept["changed"]:
+        print(f"- {name}")
+    print(t(lang, "uplift.checks.silent", deltas=", ".join(silent) or t(lang, "preflight.md.none")))
+    return 0 if not (kept["removed"] or kept["changed"] or silent) else 1

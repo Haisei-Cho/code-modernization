@@ -110,6 +110,39 @@ class ModuleStatus:
     tests: dict
 
 
+def _uplift_unit(root: Path, system: str, module: str) -> Path:
+    """An uplift unit is the unit's own folder inside the working copy (the code is kept, not rewritten)."""
+    from modernize import topology as topology_mod  # noqa: PLC0415
+
+    copy = root / "modernized" / f"{system}-uplifted"
+    try:
+        topo = topology_mod.check(topology_mod.load(root / "analysis" / system))
+        location = topo.leaves.get(module, {}).get("file")
+    except topology_mod.TopologyError:
+        location = None
+    if not isinstance(location, str) or location in ("", "."):
+        return copy
+    unit = copy / location
+    return unit.parent if Path(location).suffix else unit
+
+
+def directory_for(root: Path, system: str, module: str) -> Path:
+    """Where a module of the plan is built: its own folder (rewrite), or its unit in the working copy (uplift)."""
+    plan = brief_mod.load(root / "analysis" / system)
+    phase = next((p for p in plan.phases if module in p.modules), None) if plan else None
+    if phase is not None and phase.command == "modernize-uplift":
+        return _uplift_unit(root, system, module)
+    return module_dir(root, system, module)
+
+
+def _uplift_built(root: Path, system: str, module: str) -> bool:
+    notes = root / "modernized" / f"{system}-uplifted" / "UPLIFT_NOTES.md"
+    try:
+        return re.search(rf"(?m)^\s*(?:#+|\|)?\s*`?{re.escape(module)}`?\b", notes.read_text(encoding="utf-8")) is not None
+    except OSError:
+        return False
+
+
 def statuses(root: Path, system: str) -> list[ModuleStatus]:
     folder = root / "analysis" / system
     plan = brief_mod.load(folder)
@@ -118,9 +151,14 @@ def statuses(root: Path, system: str) -> list[ModuleStatus]:
     out = []
     for phase in plan.phases:
         for module in phase.modules:
-            directory = module_dir(root, system, module)
+            uplift = phase.command == "modernize-uplift"
+            directory = _uplift_unit(root, system, module) if uplift else module_dir(root, system, module)
             tests = read_tests(directory) if directory.is_dir() else Tests()
-            state = "built" if (directory / NOTES_MD).is_file() else "in-progress" if directory.is_dir() else "not-started"
+            if uplift:
+                state = ("built" if _uplift_built(root, system, module)
+                         else "in-progress" if directory.is_dir() else "not-started")
+            else:
+                state = "built" if (directory / NOTES_MD).is_file() else "in-progress" if directory.is_dir() else "not-started"
             out.append(ModuleStatus(module, phase.number, phase.command, directory.relative_to(root).as_posix(), state,
                                     {**asdict(tests), "passed": tests.passed, "green": tests.green}))
     return out

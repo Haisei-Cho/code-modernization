@@ -215,7 +215,7 @@ def module_verdict(root: Path, system: str, module: str) -> tuple[str | None, bo
     entry = (data or {}).get("modules", {}).get(modules_mod.folder_name(module))
     if not isinstance(entry, dict) or entry.get("verdict") not in VERDICTS:
         return None, False, ""
-    changed = entry.get("stamp") != stamp(modules_mod.module_dir(root, system, module))
+    changed = entry.get("stamp") != stamp(modules_mod.directory_for(root, system, module))
     reasons = entry.get("reasons") or []
     return entry["verdict"], changed, reasons[0]["text"] if reasons and isinstance(reasons[0], dict) else ""
 
@@ -303,8 +303,11 @@ def pack(root: Path, system: str, legacy_dir: str, t, language: str, only: str |
             if result["missing"]:
                 reasons.append(("not", "verify.reason.missing_case", {"kind": t(language, f"verify.kind.{kind}"),
                                                                      "count": result["missing"]}))
-        if equivalence.get("development") is None:
+        uplift = status.command == "modernize-uplift"
+        if equivalence.get("development") is None and not uplift:
             reasons.append(("partly", "verify.reason.no_cases", {}))
+        if uplift:
+            reasons += _uplift_reasons(root, system, legacy_dir, analysis, clean["cases"])
         fresh_inputs = len((equivalence.get("fresh") or {}).get("inputs") or [])
         if fresh_inputs < FRESH_MINIMUM:
             reasons.append(("partly", "verify.reason.fresh", {"count": fresh_inputs, "minimum": FRESH_MINIMUM}))
@@ -318,7 +321,7 @@ def pack(root: Path, system: str, legacy_dir: str, t, language: str, only: str |
         p0 = [{"id": rid, "name": rule.get("name"), "evidence": evidence.get(rid, "none")}
               for rid, rule in scoped if rule.get("priority") == "P0"]
         untested = [r["id"] for r in p0 if r["evidence"] != "tested"]
-        if untested:
+        if untested and not uplift:
             reasons.append(("partly", "verify.reason.p0_untested", {"rules": ", ".join(untested)}))
 
         verdict = ("NOT PROVEN" if any(s == "not" for s, _k, _v in reasons)
@@ -346,6 +349,36 @@ def pack(root: Path, system: str, legacy_dir: str, t, language: str, only: str |
     topology_mod.write_text(analysis / VERIFICATION_JSON, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
     topology_mod.write_text(analysis / VERIFICATION_MD, render(system, data, t, language))
     return data
+
+
+def _uplift_reasons(root: Path, system: str, legacy_dir: str, analysis: Path,
+                    cases: list[tuple[str, str, str]]) -> list[tuple[str, str, dict]]:
+    """An uplift is judged against its baseline, and on whether the tests were kept and the silent deltas pinned."""
+    from modernize import uplift  # noqa: PLC0415 - uplift imports verify
+
+    reasons: list[tuple[str, str, dict]] = []
+    try:
+        result = uplift.diff(analysis, cases)
+    except uplift.UpliftError:
+        return [("not", "verify.reason.no_baseline", {})]
+    if result["unapproved"]:
+        reasons.append(("not", "verify.reason.worse", {"count": len(result["unapproved"]),
+                                                       "tests": ", ".join(result["unapproved"][:5])}))
+    if result["targetOnly"]:
+        reasons.append(("partly", "verify.reason.target_only", {"why": result["targetOnly"][:200]}))
+    elif not result["measured"]:
+        reasons.append(("partly", "verify.reason.baseline_typed", {}))
+    if result["newFailing"]:
+        reasons.append(("not", "verify.reason.new_failing", {"tests": ", ".join(result["newFailing"][:5])}))
+    kept = uplift.tests_kept(root / legacy_dir / system, uplift.workcopy(root, system))
+    if kept["removed"] or kept["changed"]:
+        reasons.append(("partly", "verify.reason.tests_changed",
+                        {"removed": len(kept["removed"]), "changed": len(kept["changed"]),
+                         "files": ", ".join((kept["removed"] + kept["changed"])[:5])}))
+    silent = uplift.uncovered_silent_deltas(analysis, root / legacy_dir / system, uplift.workcopy(root, system))
+    if silent:
+        reasons.append(("partly", "verify.reason.silent_deltas", {"deltas": ", ".join(silent)}))
+    return reasons
 
 
 def render(system: str, data: dict, t, language: str) -> str:
