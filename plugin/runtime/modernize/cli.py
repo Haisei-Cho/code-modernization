@@ -14,6 +14,7 @@ from modernize import assess as assess_mod
 from modernize import buildenv as buildenv_mod
 from modernize import config as config_mod
 from modernize import preflight as preflight_mod
+from modernize import rules as rules_mod
 from modernize import source as source_mod
 from modernize import topology as topology_mod
 from modernize import host as host_mod
@@ -158,6 +159,31 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(topo_describe)
     topo_describe.add_argument("--file", type=Path, required=True, help='JSON list of {"id", "description"}')
     topo_describe.set_defaults(handler=_topology_describe)
+
+    rul = sub.add_parser("rules", help="business rules: shards, citation check, save/merge, render")
+    rul_sub = rul.add_subparsers(dest="rules_command", required=True)
+    rul_shards = rul_sub.add_parser("shards", help="cut the code into shards for per-module extraction")
+    _system_arg(rul_shards)
+    _workspace_arg(rul_shards)
+    rul_shards.add_argument("--pattern", default="", help="only files or modules matching this pattern")
+    rul_shards.add_argument("--json", action="store_true", help="print the shard list")
+    rul_shards.set_defaults(handler=_rules_shards)
+    rul_check = rul_sub.add_parser("check", help="refuse candidate rules whose citation points nowhere or at comments")
+    rul_check.add_argument("system")
+    rul_check.add_argument("--file", type=Path, required=True, help="JSON list of candidate rule cards")
+    rul_check.add_argument("--out", type=Path, required=True, help='write {"passed": [...], "refused": [...]} here')
+    _workspace_arg(rul_check)
+    rul_check.set_defaults(handler=_rules_check)
+    rul_save = rul_sub.add_parser("save", help="save (or --merge) a run's result as rules_result.json")
+    rul_save.add_argument("system")
+    rul_save.add_argument("--file", type=Path, required=True, help="the run's result JSON")
+    rul_save.add_argument("--merge", action="store_true", help="merge into the saved result instead of replacing it")
+    _workspace_arg(rul_save)
+    rul_save.set_defaults(handler=_rules_save)
+    rul_render = rul_sub.add_parser("render", help="write BUSINESS_RULES.md and DATA_OBJECTS.md")
+    _system_arg(rul_render)
+    _workspace_arg(rul_render)
+    rul_render.set_defaults(handler=_rules_render)
 
     dash = sub.add_parser("dashboard", help="the local progress dashboard")
     dash_sub = dash.add_subparsers(dest="dashboard_command", required=True)
@@ -802,4 +828,126 @@ def _topology_describe(args: argparse.Namespace) -> int:
     print(t(lang, "topology.described", merged=len(merged), rejected=len(rejected)))
     for node_id, tokens in rejected.items():
         print(t(lang, "topology.rejected", id=node_id, tokens=", ".join(tokens)))
+    return 0
+
+
+# ---------------------------------------------------------------- rules
+
+def _read_json(lang: str, path: Path) -> object | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError:
+        _err(t(lang, "intent.error.file", path=str(path)))
+    except ValueError:
+        _err(t(lang, "intent.error.json", path=str(path)))
+    return None
+
+
+def _rules_shards(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _legacy_tree(args)
+    if found is None:
+        return 1
+    ws, tree = found
+    lang = ws.config.language
+    folder = ws.root / state_mod.ANALYSIS_DIR / ws.system
+    result = rules_mod.make_shards(tree, folder, args.pattern)
+    rules_mod.write_json(folder / rules_mod.MODULES_JSON, result.shards)
+    if args.json:
+        print(json.dumps(result.shards, ensure_ascii=False, indent=2))
+        return 0 if result.shards else 1
+    print(t(lang, "rules.shards", count=len(result.shards), lines=f"{result.lines:,}",
+            source=t(lang, f"rules.source.{result.source}"), path=str(folder / rules_mod.MODULES_JSON)))
+    if result.tiny and result.shards:
+        print(t(lang, "rules.tiny"))
+    for key, values in result.notes:
+        print(t(lang, key, **values))
+    if not result.shards:
+        print(t(lang, "rules.no_shards"))
+        return 1
+    return 0
+
+
+def _rules_check(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    cfg = config_mod.load(root)
+    lang = cfg.language
+    system = _system_or_fail(args, lang)
+    if system is None:
+        return 2
+    candidates = _read_json(lang, args.file)
+    if candidates is None:
+        return 2
+    if not isinstance(candidates, list):
+        _err(t(lang, "rules.error.list"))
+        return 2
+    tree = root / cfg.legacy_dir / system
+    passed, refused = rules_mod.check_candidates(tree, candidates)
+    rules_mod.write_json(args.out, {"passed": passed, "refused": refused})
+    print(t(lang, "rules.checked", passed=len(passed), refused=len(refused), path=str(args.out)))
+    reasons: dict[str, int] = {}
+    for rule in refused:
+        reasons[rule["refused"]] = reasons.get(rule["refused"], 0) + 1
+    for reason, count in sorted(reasons.items()):
+        print(t(lang, "rules.refused_reason", reason=reason, count=count))
+    return 0
+
+
+def _rules_save(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    cfg = config_mod.load(root)
+    lang = cfg.language
+    system = _system_or_fail(args, lang)
+    if system is None:
+        return 2
+    new = _read_json(lang, args.file)
+    if new is None:
+        return 2
+    if not isinstance(new, dict) or not isinstance(new.get("confirmedRules"), list):
+        _err(t(lang, "rules.error.result"))
+        return 2
+    passed, refused = rules_mod.check_candidates(root / cfg.legacy_dir / system, new["confirmedRules"])
+    if refused:
+        for rule in refused[:20]:
+            _err(t(lang, "rules.error.unconfirmed", name=str(rule.get("name")), reason=rule["refused"]))
+        return 2
+    folder = root / state_mod.ANALYSIS_DIR / system
+    saved = rules_mod.load_result(folder) if args.merge else None
+    result = rules_mod.merge(saved, new) if saved else new
+    rules_mod.write_json(folder / rules_mod.RESULT_JSON, result)
+    print(t(lang, "rules.saved", count=len(result["confirmedRules"]), path=str(folder / rules_mod.RESULT_JSON)))
+    return 0
+
+
+def _rules_render(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _topology_folder(args)
+    if found is None:
+        return 1
+    ws, folder = found
+    lang = ws.config.language
+    result = rules_mod.load_result(folder)
+    if result is None:
+        _err(t(lang, "rules.error.no_result", path=str(folder / rules_mod.RESULT_JSON)))
+        return 1
+    business, objects, masked = rules_mod.render(ws.system, result, t, lang)
+    topology_mod.write_text(folder / rules_mod.BUSINESS_RULES_MD, business)
+    topology_mod.write_text(folder / rules_mod.DATA_OBJECTS_MD, objects)
+    rules = rules_mod.numbered(result)
+    sme = sum(1 for _, r in rules if r.get("confidence") != "High")
+    flagged = sum(1 for _, r in rules if rules_mod.flagged(r))
+    print(t(lang, "rules.rendered", count=len(rules), p0=sum(1 for _, r in rules if r.get("priority") == "P0"),
+            sme=sme, flagged=flagged, objects=len(result.get("dataObjects") or []), path=str(folder)))
+    by_category: dict[str, int] = {}
+    for _, rule in rules:
+        by_category[rule["category"]] = by_category.get(rule["category"], 0) + 1
+    print(" / ".join(f"{k} {v}" for k, v in by_category.items()))
+    if masked:
+        print(t(lang, "rules.masked", count=masked))
     return 0

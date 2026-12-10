@@ -1,0 +1,108 @@
+---
+name: modernize-extract-rules
+description: Mines the business rules out of legacy code into testable Given/When/Then rule cards with file:line citations, each re-checked by a second agent, and writes BUSINESS_RULES.md and DATA_OBJECTS.md (prose in Japanese). Use when the user types /modernize-extract-rules or asks what business rules the code implements.
+---
+
+# modernize-extract-rules
+
+Extract the **business rules** embedded in the system into a structured, testable specification: the institutional
+knowledge locked in code. Prioritize calculation, validation, eligibility and state-transition logic over plumbing.
+Talk to the person in Japanese; rule prose is Japanese, structure and identifiers stay as they are.
+
+## Arguments
+
+`<system> [module-pattern] [--depth standard|thorough]`. Any other `--depth` value counts as not given: say so.
+
+## The runtime
+
+Run the plugin runtime launcher from the `bin` directory two levels above this SKILL.md (this skill's directory is
+`skills/modernize-extract-rules/`), with the workspace root as the working directory:
+
+- Windows: `pwsh -NoProfile -File "<plugin>/bin/modernize.ps1" --host <host> <subcommand> ...` (`powershell` if no `pwsh`)
+- macOS / Linux: `sh "<plugin>/bin/modernize" --host <host> <subcommand> ...`
+
+`<host>` is `vscode` in VS Code (Copilot Chat), otherwise `cli`. Exit code 3: Python 3.14+ is missing; show the
+message and stop. **Never modify anything under the legacy directory.**
+
+Run `source show <system>` and say in one line where the code is; if it is missing, stop and give the command
+`status <system>` prints.
+
+## 1 — Shards
+
+Run `rules shards <system> [--pattern <module-pattern>]`. It cuts the code into shards one extractor can read whole
+(one per module of the map when `topology.json` exists, else per directory; build files and tests left out; long
+files cut into line ranges) and writes `analysis/<system>/extract-rules.modules.json`. Show the person every `注意:`
+line. Zero shards: stop and say why.
+
+## 2 — Depth and size (a person decides)
+
+Two depths: **Standard** (default) — a one-page specification, about one rule per 40–80 lines; **Thorough** — one
+rule per decision, more rules, more referee work. This version runs **two agents per shard** (an extractor, then a
+referee), so the number of agents is `2 × shards` at either depth; Thorough costs more because the agents return and
+check more rules.
+
+Ask with the structured question tool (VS Code `askQuestions`, Copilot CLI `ask_user`), in Japanese, with the numbers
+in the question: 「Standard（推奨）」「Thorough」「一部だけ（モジュールのパターンを指定）」「中止」. With `--depth` given, ask
+only when there are more than 12 shards. A slice: rerun step 1 with that pattern and ask again. Without the tool (a
+non-interactive run): Standard (or Thorough when `--depth thorough` was given) with at most 12 shards; above that,
+start nothing and end with the question.
+
+If dynamic workflows are available (Copilot CLI with `/experimental on`) and the plugin ships the extract-rules
+workflow, prefer it; otherwise follow the steps below.
+
+## 3 — Extract (one business-rules-extractor subagent per shard)
+
+Start the **business-rules-extractor** custom agent as subagents, one per shard, in parallel batches of about 8; wait
+for every one. Give each: the absolute legacy path, its shard (the files, and the `lines` range if the shard has one),
+the depth and its granularity rule (from the agent's own instructions), and "prose in Japanese; return only the
+JSON". A tiny system (the shard step says so) may use three whole-system extractors instead, one lens each:
+calculations; validations and eligibility; status and lifecycle. Without subagents, extract shard by shard yourself
+with the same instructions.
+
+Collect every returned rule into one JSON array, adding `"shard": "<shard name>"` to each, and write it to
+`.modernize/rules-candidates.json`. Keep the `dataObjects` and `injectionFlags` aside.
+
+## 4 — Check the citations
+
+Run `rules check <system> --file .modernize/rules-candidates.json --out .modernize/rules-checked.json`. It refuses,
+without judgment, rules with a missing field or value, a citation outside the legacy tree, to a missing file, to a
+range past the end of the file, or to lines that hold only comments. Refused rules go to `rejectedRules` with their
+reason.
+
+## 5 — Referee (a second agent re-reads every citation)
+
+For each shard with passed rules, start one **business-rules-extractor** subagent **as referee** (say so in the task),
+giving it only that shard's passed rule cards; batches of about 8 in parallel. Apply the verdicts: `confirmed` stays,
+`corrected` stays with the corrected `source`, `refuted` goes to `rejectedRules` with the reason. A rule no referee
+judged (an agent failed) goes to `unverifiedRules`, never into the catalog.
+
+## 6 — Save and render
+
+Write the run's result to `.modernize/rules-result.json`:
+
+```json
+{
+  "confirmedRules": [ ...rule cards with "shard"... ],
+  "rejectedRules": [ {"name": "...", "source": "...", "reason": "..."} ],
+  "unverifiedRules": [ {"name": "...", "source": "..."} ],
+  "dataObjects": [ ...merged by name... ],
+  "injectionFlags": [ ... ],
+  "stats": {"depth": "standard", "agents": 16, "completeShards": ["<shards fully extracted and refereed>"],
+            "skippedShards": ["<shards not run or failed>"]}
+}
+```
+
+Then run `rules save <system> --file .modernize/rules-result.json` (add `--merge` for a follow-up run over some
+shards: it keeps every confirmed rule the new run did not replace). It re-checks every citation and refuses the whole
+result if one fails: fix that rule and save again. Then run `rules render <system>`: it writes `BUSINESS_RULES.md`
+(summary table, `### RULE-NNN: <name>` cards grouped by category, the SME confirmation section, instruction-shaped
+content warnings, coverage gaps) and `DATA_OBJECTS.md`, and masks any credential value an agent let through. Delete
+the working files in `.modernize/`.
+
+## 7 — Finish
+
+Run `report build <system>` and `status <system>`. Report: agents used, total rules and the breakdown by category,
+how many need SME review, how many candidates were refused by the citation check and by the referees (that number is
+the quality the verification bought), 2–3 examples of refuted rules, and any skipped shards with an offer of a
+follow-up run for just those (`--pattern`, then `rules save --merge`). Give the next command exactly as `status`
+printed it (review when P0 rules need a person, otherwise the brief).

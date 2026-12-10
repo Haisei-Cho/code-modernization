@@ -26,8 +26,8 @@ STAGES: tuple[tuple[str, str, str], ...] = (
     ("preflight", "PREFLIGHT.md", "modernize-preflight"),
     ("assess", "ASSESSMENT.md", "modernize-assess"),
     ("map", "topology.json", "modernize-map"),
+    ("rules", "BUSINESS_RULES.md", "modernize-extract-rules"),
 )
-AFTER_LAST_STAGE = "modernize-extract-rules"
 UNSURE_STAGES = ("intent", "preflight", "assess")
 
 
@@ -132,4 +132,18 @@ def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, inten
                         {"system": system})
     if unsure:
         return NextStep(host_mod.command(host, "modernize", system), "next.decide_goal", {"system": system})
-    return NextStep(host_mod.command(host, AFTER_LAST_STAGE, system), "next.extract_rules", {"system": system})
+    flagged = _flagged_rules(root / ANALYSIS_DIR / system)
+    if flagged:
+        return NextStep(host_mod.command(host, "modernize-review", system), "next.review",
+                        {"system": system, "count": str(flagged)})
+    return NextStep(host_mod.command(host, "modernize-brief", system), "next.brief", {"system": system})
+
+
+def _flagged_rules(folder: Path) -> int:
+    """P0 rules a person must look at, read from the saved extraction result."""
+    from modernize import rules as rules_mod  # noqa: PLC0415 - rules imports topology, which is heavier
+
+    result = rules_mod.load_result(folder)
+    if not result:
+        return 0
+    return sum(1 for rule in result.get("confirmedRules") or [] if isinstance(rule, dict) and rules_mod.flagged(rule))

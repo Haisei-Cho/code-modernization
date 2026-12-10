@@ -158,7 +158,7 @@ def test_map_stage_and_next_step(workspace):
     put(workspace, FIXTURE)
 
     data = run_cli("status", "--json", cwd=workspace.root).json()
-    assert data["stages"][-1] == {"id": "map", "artifact": "topology.json", "done": True}
+    assert {"id": "map", "artifact": "topology.json", "done": True} in data["stages"]
     assert data["next"]["command"] == "/modernize-extract-rules billing"
 
 

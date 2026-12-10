@@ -82,7 +82,8 @@ def test_state_api_matches_status(server, workspace):
     assert data["next"]["commands"] == {"vscode": "/code-modernization:modernize-preflight billing",
                                         "cli": "/modernize-preflight billing"}
     assert data["labels"]["next"] == "次のコマンド"
-    assert [s["done"] for s in data["stages"]] == [True, False, False, False]
+    assert [s["done"] for s in data["stages"]][:3] == [True, False, False]
+    assert not any(s["done"] for s in data["stages"][1:])
 
 
 def test_state_signature_changes_when_files_change(server, workspace):
