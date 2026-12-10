@@ -15,3 +15,6 @@ wheels/
 # e2e: downloaded archives and generated workspaces
 e2e/*/.cache/
 e2e/*/workspace/
+
+# pytest
+.pytest_cache/
