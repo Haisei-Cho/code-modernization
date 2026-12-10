@@ -15,6 +15,7 @@ from pathlib import Path
 
 from modernize import buildenv
 from modernize.i18n import t
+from modernize import fsutil
 
 PREFLIGHT_MD = "PREFLIGHT.md"
 QUESTIONS = ("scope", "build", "bespoke", "prior", "offLimits")
@@ -160,7 +161,7 @@ def write(folder: Path, system: str, raw: object, language: str, today: str | No
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
-        os.replace(temp, path)
+        fsutil.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise

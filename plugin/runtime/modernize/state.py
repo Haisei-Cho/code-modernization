@@ -161,6 +161,17 @@ def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, inten
     if plan and plan.phases:
         from modernize import modules  # noqa: PLC0415
 
+        from modernize import verify  # noqa: PLC0415
+
+        for built in (m for m in modules.statuses(root, system) if m.state == "built"):
+            verdict, changed, reason = verify.module_verdict(root, system, built.module)
+            if verdict is None or changed:
+                return NextStep(host_mod.command(host, "modernize-verify", system, built.module),
+                                "next.verify_changed" if changed else "next.verify",
+                                {"system": system, "module": built.module})
+            if verdict != "PROVEN":
+                return NextStep(host_mod.command(host, built.command, system, built.module), "next.fix",
+                                {"system": system, "module": built.module, "verdict": verdict, "reason": reason})
         pending = next((m for m in modules.statuses(root, system) if m.state != "built"), None)
         if pending is not None:
             phase = next(p for p in plan.phases if p.number == pending.phase)

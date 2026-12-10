@@ -18,6 +18,7 @@ import tempfile
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
+from modernize import fsutil
 
 TOPOLOGY_JSON = "topology.json"
 TOPOLOGY_HTML = "TOPOLOGY.html"
@@ -325,7 +326,7 @@ def write_text(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
-        os.replace(temp, path)
+        fsutil.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise

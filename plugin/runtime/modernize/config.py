@@ -11,6 +11,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from modernize import fsutil
 
 CONFIG_PATH = Path(".modernize") / "config.json"
 
@@ -94,7 +95,7 @@ def _write(root: Path, data: dict) -> Path:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        os.replace(temp, path)
+        fsutil.replace(temp, path)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise

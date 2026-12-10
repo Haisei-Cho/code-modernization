@@ -22,6 +22,7 @@ from pathlib import Path
 
 from modernize import state as state_mod
 from modernize.i18n import t
+from modernize import fsutil
 
 REPORT_NAME = "REPORT.html"
 FILE_CAP = 3 << 20  # bytes read from one file
@@ -35,6 +36,7 @@ TABS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("security", ("SECURITY_FINDINGS.md",)),
     ("delta", ("DELTA_CATALOG.md", "BASELINE.md", "PLAYBOOK.md")),
     ("spec", ("AI_NATIVE_SPEC.md", "REIMAGINED_ARCHITECTURE.md")),
+    ("proof", ("VERIFICATION.md",)),
 )
 OVERVIEW_DOCS = ("INTENT.md", "PREFLIGHT.md")
 
@@ -216,7 +218,7 @@ def build(root: Path, system: str | None, out: Path | None = None, host: str = "
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(render(data))
-        os.replace(temp, target)
+        fsutil.replace(temp, target)
     except BaseException:
         Path(temp).unlink(missing_ok=True)
         raise
