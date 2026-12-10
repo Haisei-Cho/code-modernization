@@ -337,6 +337,19 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(rei_services)
     rei_services.set_defaults(handler=_reimagine_services)
 
+    port = sub.add_parser("portfolio", help="many systems measured the same way: a heat-map")
+    port_sub = port.add_subparsers(dest="portfolio_command", required=True)
+    port_scan = port_sub.add_parser("scan", help="measure every subfolder of a directory; write portfolio.json/.html")
+    port_scan.add_argument("parent", type=Path)
+    _workspace_arg(port_scan)
+    port_scan.add_argument("--json", action="store_true", help="print the rows (args for the survey workflow)")
+    port_scan.set_defaults(handler=_portfolio_scan)
+    port_render = port_sub.add_parser("render", help="add the surveyors' notes and the recommendation, re-render")
+    _workspace_arg(port_render)
+    port_render.add_argument("--notes", type=Path, help='JSON list of {"system", "dependencyFreshness", "risk", "riskReason"}')
+    port_render.add_argument("--recommendation", default="", help="2-3 sentences: which system goes first and why")
+    port_render.set_defaults(handler=_portfolio_render)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -1654,4 +1667,49 @@ def _reimagine_services(args: argparse.Namespace) -> int:
               (t(lang, "modules.tests", passed=tests["passed"], total=tests["total"],
                  failed=tests["failures"] + tests["errors"], skipped=tests["skipped"]) if tests["total"] else "-") +
               (f" pending: {', '.join(status.pending)}" if status.pending else ""))
+    return 0
+
+
+# ---------------------------------------------------------------- portfolio
+
+def _portfolio_scan(args: argparse.Namespace) -> int:
+    from modernize import portfolio
+
+    if not _check_workspace(args.workspace):
+        return 2
+    lang = _language(args.workspace)
+    parent = args.parent if args.parent.is_absolute() else args.workspace / args.parent
+    if not parent.is_dir():
+        _err(t(lang, "scan.not_dir", path=str(parent)))
+        return 2
+    rows = portfolio.merge_notes(portfolio.scan(parent), [])
+    if not rows:
+        _err(t(lang, "portfolio.empty", path=str(parent)))
+        return 1
+    path = portfolio.write(args.workspace.resolve() / state_mod.ANALYSIS_DIR, rows, "", t, lang)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+    else:
+        print(t(lang, "portfolio.scanned", count=len(rows), path=str(path)))
+    return 0
+
+
+def _portfolio_render(args: argparse.Namespace) -> int:
+    from modernize import portfolio
+
+    if not _check_workspace(args.workspace):
+        return 2
+    lang = _language(args.workspace)
+    folder = args.workspace.resolve() / state_mod.ANALYSIS_DIR
+    try:
+        saved = json.loads((folder / portfolio.PORTFOLIO_JSON).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _err(t(lang, "portfolio.no_scan"))
+        return 1
+    notes = _read_json(lang, args.notes) if args.notes else []
+    if notes is None or not isinstance(notes, list):
+        return 2
+    rows = portfolio.merge_notes(saved["systems"], notes)
+    path = portfolio.write(folder, rows, args.recommendation or saved.get("recommendation", ""), t, lang)
+    print(t(lang, "portfolio.rendered", path=str(path)))
     return 0

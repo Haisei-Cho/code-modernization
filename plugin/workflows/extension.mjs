@@ -7,7 +7,8 @@ import * as hardenScan from "./harden-scan.mjs";
 import * as upliftDeltas from "./uplift-deltas.mjs";
 import * as upliftMigrate from "./uplift-migrate.mjs";
 import * as reimagineScaffold from "./reimagine-scaffold.mjs";
+import * as portfolioAssess from "./portfolio-assess.mjs";
 
-const workflows = [extractRules, hardenScan, upliftDeltas, upliftMigrate, reimagineScaffold].map((module) => defineWorkflow({ meta: module.meta, run: module.run }));
+const workflows = [extractRules, hardenScan, upliftDeltas, upliftMigrate, reimagineScaffold, portfolioAssess].map((module) => defineWorkflow({ meta: module.meta, run: module.run }));
 
 await joinSession({ workflows });
