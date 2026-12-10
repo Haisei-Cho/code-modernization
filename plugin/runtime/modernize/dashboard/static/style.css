@@ -47,3 +47,30 @@ button.copy { font-size: 0.85rem; }
 .steps .mark { display: inline-block; width: 1.5em; font-weight: 700; }
 .steps .done .mark, .steps .done .state { color: var(--ok); }
 .steps .todo .mark, .steps .todo .state { color: var(--todo); }
+
+/* map */
+:root { --domain: #eef1f4; --tile: #c9d8ea; --tile-store: #d9c9ea; --tile-job: #ead9c9; --tile-screen: #c9eadb;
+  --read: #2f81f7; --write: #e3a008; --entry: #1a7f37; --dead: #9a6700; }
+@media (prefers-color-scheme: dark) {
+  :root { --domain: #1b2029; --tile: #2c4a6b; --tile-store: #4b3a66; --tile-job: #66503a; --tile-screen: #2f5e4b;
+    --read: #58a6ff; --write: #f2cc60; --entry: #4ac26b; --dead: #d4a72c; }
+}
+#map { width: 100%; height: 360px; display: block; }
+.map-note { font-size: 0.85rem; margin: 0 0 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.85rem; margin-top: 6px; }
+.legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+.sw.read { background: var(--read); } .sw.write { background: var(--write); } .sw.tile { background: var(--tile); }
+.sw.entry { border: 2px solid var(--entry); } .sw.dead { border: 2px dashed var(--dead); }
+.domain rect { fill: var(--domain); stroke: var(--line); }
+.domain-label { font-size: 11px; font-weight: 700; fill: var(--muted); pointer-events: none; }
+.tile rect { fill: var(--tile); stroke: var(--bg); stroke-width: 1; transition: fill 0.6s; }
+.tile.kind-datastore rect { fill: var(--tile-store); } .tile.kind-job rect { fill: var(--tile-job); }
+.tile.kind-screen rect { fill: var(--tile-screen); }
+.tile.dead rect { stroke: var(--dead); stroke-dasharray: 4 2; stroke-width: 1.5; }
+.tile.entry rect { stroke: var(--entry); stroke-width: 2; }
+.tile.flash-read rect { fill: var(--read); transition: none; } .tile.flash-write rect { fill: var(--write); transition: none; }
+.tile-label { font-size: 10px; fill: var(--text); pointer-events: none; }
+.edges { display: none; }
+.activity { list-style: none; padding: 0; margin: 0; font-size: 0.9rem; }
+.activity li { padding: 2px 0; word-break: break-all; }
+.activity .kind-read { color: var(--read); font-weight: 700; } .activity .kind-write { color: var(--write); font-weight: 700; }

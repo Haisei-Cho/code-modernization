@@ -11,6 +11,7 @@
   if (HOSTS.indexOf(host) < 0) host = 'cli';
   var system = params.get('system') || store.get('modernize.system') || '';
   var lastSignature = null, lastHost = null, lastSystem = null, offline = false, data = null;
+  var estate = null, estateSignature = null, mapControl = null, lastEvent = 0, recent = [];
   var app = document.getElementById('app');
 
   function h(tag, attrs, kids) {
@@ -93,8 +94,70 @@
         h('div', {'class': 'next-command'}, [h('code', null, [data.report]), copyButton(data.report, L)])
       ]));
     }
+    app.appendChild(mapCard(L));
+    app.appendChild(activityCard(L));
     var fill = app.querySelector('.bar-fill');
     if (fill) fill.style.width = fill.getAttribute('data-pct') + '%';
+  }
+
+  function mapCard(L) {
+    var card = h('section', {'class': 'card'}, [h('h2', null, [L.map])]);
+    if (!estate || estate.mode === 'empty' || !estate.root) {
+      card.appendChild(h('p', {'class': 'muted'}, [L.map_empty]));
+      return card;
+    }
+    card.appendChild(h('p', {'class': 'map-note muted'}, [L['map_' + estate.mode] || '']));
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('id', 'map');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', L.map);
+    card.appendChild(svg);
+    mapControl = ModernizeMap.render(svg, estate, {width: 1000, height: 420, otherLabel: L.other});
+    card.appendChild(h('div', {'class': 'legend'}, [
+      h('span', null, [h('span', {'class': 'sw read'}), L.read]),
+      h('span', null, [h('span', {'class': 'sw write'}), L.write]),
+      estate.mode === 'topology' ? h('span', null, [h('span', {'class': 'sw entry'}), L.entry]) : null,
+      estate.mode === 'topology' ? h('span', null, [h('span', {'class': 'sw dead'}), L.dead]) : null
+    ]));
+    return card;
+  }
+
+  function activityCard(L) {
+    var card = h('section', {'class': 'card'}, [h('h2', null, [L.activity])]);
+    if (!recent.length) {
+      card.appendChild(h('p', {'class': 'muted'}, [L.no_activity]));
+      return card;
+    }
+    card.appendChild(h('ul', {'class': 'activity'}, recent.slice().reverse().map(function (e) {
+      var time = new Date(e.t * 1000).toLocaleTimeString();
+      return h('li', null, [h('span', {'class': 'kind-' + e.kind}, [e.kind === 'write' ? L.write : L.read]), ' ', time, ' ', h('code', null, [e.path])]);
+    })));
+    return card;
+  }
+
+  function loadMap(signature) {
+    if (signature === estateSignature) return;
+    estateSignature = signature;
+    var query = new URLSearchParams();
+    if (system) query.set('system', system);
+    fetch('/api/map?' + query.toString(), {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (next) {
+      estate = next;
+      render();
+    }).catch(function () {});
+  }
+
+  function pollActivity() {
+    var query = new URLSearchParams({after: String(lastEvent)});
+    if (system) query.set('system', system);
+    fetch('/api/activity?' + query.toString(), {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (answer) {
+      var events = answer.events || [];
+      if (!lastEvent) { lastEvent = answer.now || 0; recent = events.slice(-8); if (events.length) render(); return; }
+      if (!events.length) return;
+      events.forEach(function (e) { lastEvent = Math.max(lastEvent, e.t); recent.push(e); });
+      recent = recent.slice(-8);
+      render();
+      events.forEach(function (e) { if (mapControl && e.leaf) mapControl.flash(e.leaf, e.kind); });
+    }).catch(function () {});
   }
 
   function poll(force) {
@@ -107,6 +170,7 @@
       var changed = force || offline || next.signature !== lastSignature || host !== lastHost || system !== lastSystem;
       offline = false; lastSignature = next.signature; lastHost = host; lastSystem = system; data = next;
       if (changed) render();
+      loadMap(next.signature + '|' + (next.system || ''));
     }).catch(function () {
       if (!offline) { offline = true; render(); }
     });
@@ -114,4 +178,6 @@
 
   poll(true);
   setInterval(poll, 2000);
+  pollActivity();
+  setInterval(pollActivity, 1500);
 })();

@@ -10,7 +10,7 @@ import json
 import sys
 from pathlib import Path
 
-from modernize import dashboard
+from modernize import activity, dashboard
 from modernize import state as state_mod
 from modernize.i18n import t
 
@@ -37,7 +37,18 @@ def session_start(payload: dict) -> dict:
     return {"additionalContext": t(language, "dashboard.context", url=record["url"])}
 
 
-HANDLERS = {"session-start": session_start}
+def post_tool_use(payload: dict) -> dict:
+    """Log the files a tool read or wrote, so the dashboard map can light their tiles."""
+    root = Path(_field(payload, "cwd") or ".").resolve()
+    if not (root / ".modernize").is_dir() and not (root / state_mod.ANALYSIS_DIR).is_dir():
+        return {}
+    tool = _field(payload, "toolName", "tool_name")
+    arguments = payload.get("toolArgs", payload.get("tool_input"))
+    activity.record(root, tool, arguments)
+    return {}
+
+
+HANDLERS = {"session-start": session_start, "post-tool-use": post_tool_use}
 
 
 def run(event: str) -> int:

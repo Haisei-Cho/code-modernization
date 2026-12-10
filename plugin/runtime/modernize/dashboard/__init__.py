@@ -24,7 +24,9 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from modernize import activity as activity_mod
 from modernize import config as config_mod
+from modernize import estate as estate_mod
 from modernize import host as host_mod
 from modernize import state as state_mod
 from modernize import view
@@ -34,14 +36,18 @@ INSTANCE = Path(".modernize") / "dashboard.json"
 SESSIONS = Path(".modernize") / "dashboard-sessions.json"
 IDLE_SECONDS = 30 * 60
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/style.css": ("style.css", "text/css; charset=utf-8")}
+          "/style.css": ("style.css", "text/css; charset=utf-8"),
+          "/treemap.js": ("treemap.js", "text/javascript; charset=utf-8")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LABEL_KEYS = ("title", "workspace", "system", "goal", "steps", "done", "missing", "next", "reason", "copy", "copied",
-              "host", "report", "offline", "no_system", "choose")
+              "host", "report", "offline", "no_system", "choose", "map", "map_topology", "map_modules", "map_files",
+              "map_directories", "map_empty", "read", "write", "activity", "no_activity", "entry", "dead", "other")
 
 
 def _asset(name: str) -> bytes:
+    if name == "treemap.js":
+        return resources.files("modernize").joinpath("map", name).read_bytes()
     return resources.files(__package__).joinpath("static", name).read_bytes()
 
 
@@ -56,6 +62,7 @@ class Server(ThreadingHTTPServer):
         self.root = root
         self.token = secrets.token_urlsafe(16)
         self.last_request = time.monotonic()
+        self.estates: dict[tuple, dict] = {}
         super().__init__(("127.0.0.1", port), Handler)
 
     @property
@@ -101,6 +108,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {"app": "code-modernization", "root": str(self.server.root)})
         elif url.path == "/api/state":
             self._state(parse_qs(url.query))
+        elif url.path == "/api/map":
+            self._map(parse_qs(url.query))
+        elif url.path == "/api/activity":
+            self._activity(parse_qs(url.query))
         else:
             self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8")
 
@@ -127,6 +138,37 @@ class Handler(BaseHTTPRequestHandler):
         data["labels"] = labels(ws.config.language)
         data["signature"] = view.signature(self.server.root)
         self._json(HTTPStatus.OK, data)
+
+
+    def _estate(self, query: dict[str, list[str]]) -> tuple[dict | None, str | None]:
+        system = (query.get("system") or [None])[0] or None
+        try:
+            ws = state_mod.read(self.server.root, system)
+        except ValueError:
+            return None, None
+        if ws.system is None:
+            return None, None
+        key = (ws.system, view.signature(self.server.root))
+        if key not in self.server.estates:
+            self.server.estates.clear()
+            tree = ws.root / ws.config.legacy_dir / ws.system
+            self.server.estates[key] = estate_mod.load(ws.root / state_mod.ANALYSIS_DIR / ws.system, tree, ws.system)
+        return self.server.estates[key], f"{ws.config.legacy_dir}/{ws.system}"
+
+    def _map(self, query: dict[str, list[str]]) -> None:
+        estate, _prefix = self._estate(query)
+        self._json(HTTPStatus.OK, estate or {"mode": "empty"})
+
+    def _activity(self, query: dict[str, list[str]]) -> None:
+        try:
+            after = float((query.get("after") or ["0"])[0])
+        except ValueError:
+            after = 0.0
+        estate, prefix = self._estate(query)
+        events = activity_mod.since(self.server.root, after)
+        for event in events:
+            event["leaf"] = estate_mod.locate(estate, prefix, event.get("path", "")) if estate and prefix else None
+        self._json(HTTPStatus.OK, {"events": events, "now": time.time()})
 
 
 # ---------------------------------------------------------------- one server per workspace
