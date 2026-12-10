@@ -241,6 +241,30 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(gat_check)
     gat_check.set_defaults(handler=_gate_check)
 
+    mod = sub.add_parser("modules", help="built modules: list, pick the next, run their tests, check their notes")
+    mod_sub = mod.add_subparsers(dest="modules_command", required=True)
+    mod_list = mod_sub.add_parser("list", help="every module of the brief with its state and test results")
+    _system_arg(mod_list)
+    _workspace_arg(mod_list)
+    mod_list.add_argument("--json", action="store_true")
+    mod_list.set_defaults(handler=_modules_list)
+    mod_pick = mod_sub.add_parser("pick", help="the first module of the earliest phase of a command not built yet")
+    mod_pick.add_argument("system")
+    mod_pick.add_argument("--command", required=True, choices=["modernize-transform", "modernize-uplift", "modernize-reimagine"])
+    _workspace_arg(mod_pick)
+    mod_pick.set_defaults(handler=_modules_pick)
+    mod_test = mod_sub.add_parser("test", help="run a built module's tests (Docker or local) and read the reports")
+    mod_test.add_argument("system")
+    mod_test.add_argument("--module", required=True)
+    mod_test.add_argument("--timeout", type=int, default=1800)
+    _workspace_arg(mod_test)
+    mod_test.set_defaults(handler=_modules_test)
+    mod_notes = mod_sub.add_parser("notes-check", help="TRANSFORMATION_NOTES.md carries the evidence")
+    mod_notes.add_argument("system")
+    mod_notes.add_argument("--module", required=True)
+    _workspace_arg(mod_notes)
+    mod_notes.set_defaults(handler=_modules_notes)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -1218,3 +1242,93 @@ def _gate_check(args: argparse.Namespace) -> int:
     for key, values in result.reasons:
         _err(t(lang, key, **values))
     return 2
+
+
+# ---------------------------------------------------------------- modules
+
+def _modules_list(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from modernize import modules
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    _folder, system, lang, _tree = found
+    items = modules.statuses(args.workspace.resolve(), system)
+    if args.json:
+        print(json.dumps([asdict(m) for m in items], ensure_ascii=False, indent=2))
+        return 0
+    if not items:
+        print(t(lang, "modules.none"))
+        return 1
+    for m in items:
+        tests = m.tests
+        result = (t(lang, "modules.tests", passed=tests["passed"], total=tests["total"],
+                    failed=tests["failures"] + tests["errors"], skipped=tests["skipped"]) if tests["total"] else "-")
+        print(f"{m.phase}. {m.module} [{t(lang, 'modules.state.' + m.state)}] {result}")
+    return 0
+
+
+def _modules_pick(args: argparse.Namespace) -> int:
+    from modernize import modules
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    _folder, system, lang, _tree = found
+    picked = modules.pick(args.workspace.resolve(), system, args.command)
+    if picked is None:
+        print(t(lang, "modules.all_built", command=args.command))
+        return 1
+    print(json.dumps({"module": picked.module, "phase": picked.phase, "folder": picked.folder}, ensure_ascii=False))
+    return 0
+
+
+def _modules_test(args: argparse.Namespace) -> int:
+    from modernize import modules
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, _tree = found
+    root = args.workspace.resolve()
+    directory = modules.module_dir(root, system, args.module)
+    if not directory.is_dir():
+        _err(t(lang, "modules.no_dir", path=str(directory)))
+        return 1
+    detection = buildenv_mod.detect(directory)
+    print(t(lang, f"modules.test.start.{detection.mode}", image=detection.image or "-",
+            tool=detection.local.get("tool") or "-"), flush=True)
+    log = folder / f"TESTS-{modules.folder_name(args.module)}.log"
+    result = buildenv_mod.run_tests(directory, detection, log, args.timeout)
+    if result.reason:
+        _print_detection(lang, detection)
+        return 1
+    tests = modules.read_tests(directory)
+    print(t(lang, "modules.tests", passed=tests.passed, total=tests.total, failed=tests.failures + tests.errors,
+            skipped=tests.skipped))
+    if tests.total == 0:
+        print(t(lang, "modules.no_reports", log=str(log)))
+        return 1
+    if not result.ok or not tests.green:
+        print(t(lang, "modules.red", log=str(log)))
+        print(result.log_tail)
+        return 1
+    return 0
+
+
+def _modules_notes(args: argparse.Namespace) -> int:
+    from modernize import modules
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    _folder, system, lang, _tree = found
+    problems = modules.check_notes(modules.module_dir(args.workspace.resolve(), system, args.module))
+    if problems:
+        for key, values in problems:
+            _err(t(lang, key, **values))
+        return 2
+    print(t(lang, "notes.ok"))
+    return 0

@@ -65,7 +65,7 @@ def load(folder: Path) -> dict[str, dict]:
 
 
 @contextlib.contextmanager
-def _lock(folder: Path, timeout: float = 10.0):
+def _lock(folder: Path, timeout: float = 30.0):
     path = folder / (REVIEWS_JSON + ".lock")
     deadline = time.monotonic() + timeout
     while True:

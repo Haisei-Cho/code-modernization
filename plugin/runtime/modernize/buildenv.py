@@ -36,6 +36,14 @@ BUILD_COMMANDS: dict[str, tuple[str, ...]] = {
     "dotnet": ("dotnet", "test"),
     "npm": ("sh", "-c", "npm ci && npm test"),
 }
+# Running only the tests of a built module (in place: build output under modernized/ is expected).
+TEST_COMMANDS: dict[str, tuple[str, ...]] = {
+    "maven": ("mvn", "-B", "-ntp", "test"),
+    "gradle": ("gradle", "--no-daemon", "test"),
+    "ant": ("ant", "test"),
+    "dotnet": ("dotnet", "test", "--logger", "trx"),
+    "npm": ("sh", "-c", "npm ci && npm test"),
+}
 JAVA_BUILDS = ("maven", "gradle", "ant")
 CACHE_VOLUMES = {"maven": "/root/.m2", "gradle": "/home/gradle/.gradle", "npm": "/root/.npm", "dotnet": "/root/.nuget"}
 CACHE_VOLUME_PREFIX = "code-modernization-cache-"
@@ -285,3 +293,30 @@ def save_result(folder: Path, detection: Detection, result: Smoke) -> Path:
     payload = {"detection": asdict(detection), "smoke": asdict(result)}
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return path
+
+
+def run_tests(directory: Path, detection: Detection, log_path: Path, timeout: int = 1800) -> Smoke:
+    """Run the tests of a built module where it lives (Docker mounts it read-write; local runs in place)."""
+    system = detection.build_system
+    if detection.mode == "none" or system is None:
+        return Smoke(False, detection.mode, [], None, 0.0, "", "buildenv.smoke.no_mode")
+    build = list(TEST_COMMANDS[system])
+    started = datetime.datetime.now()
+    if detection.mode == "docker":
+        cache = CACHE_VOLUMES.get(system)
+        command = [shutil.which("docker") or "docker", "run", "--rm", "-v", f"{directory.resolve()}:/work", "-w", "/work"]
+        if cache:
+            command += ["-v", f"{CACHE_VOLUME_PREFIX}{system}:{cache}"]
+        command += [detection.image, *build]
+        code, tail = _run_logged(command, None, log_path, timeout)
+    else:
+        tool = detection.local.get("tool")
+        if detection.local.get("wrapper") and tool:
+            wrapper = directory / (f"{tool}.cmd" if os.name == "nt" and (directory / f"{tool}.cmd").exists() else tool)
+            build[0] = str(wrapper)
+        elif tool:
+            build[0] = shutil.which(tool) or tool
+        command = build
+        code, tail = _run_logged(command, directory, log_path, timeout)
+    seconds = (datetime.datetime.now() - started).total_seconds()
+    return Smoke(code == 0, detection.mode, command, code, round(seconds, 1), tail)

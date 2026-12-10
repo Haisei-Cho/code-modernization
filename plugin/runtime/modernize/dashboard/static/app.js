@@ -97,10 +97,28 @@
     }
     if (data.brief && (data.brief.state === 'unsigned' || data.brief.state === 'changed')) app.appendChild(signCard(L));
     if (window.ModernizeReview && data.system) app.appendChild(ModernizeReview.launcher(data.system, function () { poll(true); }));
+    if (data.modules && data.modules.length) app.appendChild(modulesCard(L));
     app.appendChild(mapCard(L));
     app.appendChild(activityCard(L));
     var fill = app.querySelector('.bar-fill');
     if (fill) fill.style.width = fill.getAttribute('data-pct') + '%';
+  }
+
+  /* The modules of the brief: phase, state, and the test results the runners left. */
+  function modulesCard(L) {
+    var rows = data.modules.map(function (m) {
+      var t = m.tests || {};
+      var tests = t.total ? (t.passed + ' / ' + t.total + (t.failures + t.errors ? ' ✗' + (t.failures + t.errors) : '')) : '-';
+      return h('tr', {'class': 'module-' + m.state}, [
+        h('td', null, [String(m.phase)]), h('td', null, [h('code', null, [m.module])]),
+        h('td', null, [h('span', {'class': 'chip state-' + m.state}, [L['state_' + m.state] || m.state])]),
+        h('td', {'class': t.total && !t.green ? 'red' : null}, [tests])
+      ]);
+    });
+    return h('section', {'class': 'card'}, [h('h2', null, [L.modules]), h('div', {'class': 'table'}, [h('table', null, [
+      h('thead', null, [h('tr', null, [h('th', null, [L.phase]), h('th', null, [L.modules]), h('th', null, ['']), h('th', null, [L.tests])])]),
+      h('tbody', null, rows)
+    ])])]);
   }
 
   /* The approval of the brief: a name and a scope, recorded against the brief's current text. */

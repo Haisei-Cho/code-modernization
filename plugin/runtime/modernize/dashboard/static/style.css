@@ -104,3 +104,11 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .sign { border-color: var(--accent); }
 .sign-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .sign-row input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 14em; }
+
+/* modules */
+table { border-collapse: collapse; width: 100%; }
+th, td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+.chip { font-size: 0.8rem; border-radius: 10px; padding: 0 8px; border: 1px solid var(--line); }
+.state-built { color: var(--ok); border-color: var(--ok); }
+.state-in-progress { color: var(--todo); border-color: var(--todo); }
+td.red { color: var(--warn); font-weight: 700; }

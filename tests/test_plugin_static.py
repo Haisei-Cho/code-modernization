@@ -100,6 +100,8 @@ def test_hooks_file_is_well_formed():
 def test_runtime_uses_the_standard_library_only():
     allowed_roots = {"modernize"}
     for source in (PLUGIN / "runtime").rglob("*.py"):
-        for module in re.findall(r"^\s*(?:from|import)\s+([\w.]+)", source.read_text(encoding="utf-8"), re.M):
+        text = source.read_text(encoding="utf-8")
+        found = re.findall(r"^\s*(?:import\s+([\w.]+)|from\s+([\w.]+)\s+import)", text, re.M)
+        for module in (a or b for a, b in found):
             root = module.split(".")[0]
             assert root in allowed_roots or root in __import__("sys").stdlib_module_names, f"{source.name}: {module}"
