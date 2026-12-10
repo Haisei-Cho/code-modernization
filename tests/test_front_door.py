@@ -65,7 +65,7 @@ def test_config_init_writes_every_setting(workspace):
 
     assert result.code == 0 and "作成しました" in result.out
     assert json.loads((workspace.root / ".modernize/config.json").read_text(encoding="utf-8")) == {
-        "system": "billing", "track": "auto", "panel": "auto", "xray": True, "legacyDir": "legacy", "language": "ja"}
+        "system": "billing", "track": "auto", "panel": "auto", "xray": True, "legacyDir": "legacy", "language": "ja", "build": {}}
 
 
 def test_config_init_never_overwrites_a_choice(workspace):

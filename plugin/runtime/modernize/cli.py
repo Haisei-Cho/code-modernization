@@ -10,7 +10,10 @@ import json
 import sys
 from pathlib import Path
 
+from modernize import buildenv as buildenv_mod
 from modernize import config as config_mod
+from modernize import preflight as preflight_mod
+from modernize import source as source_mod
 from modernize import host as host_mod
 from modernize import intent as intent_mod
 from modernize import scan as scan_mod
@@ -75,6 +78,39 @@ def _parser() -> argparse.ArgumentParser:
     _system_arg(road)
     _workspace_arg(road)
     road.set_defaults(handler=_road)
+
+    src = sub.add_parser("source", help="where a system's code lives (<legacyDir>/<system>)")
+    src_sub = src.add_subparsers(dest="source_command", required=True)
+    src_link = src_sub.add_parser("link", help="link <legacyDir>/<system> to the code; never copies, never replaces")
+    src_link.add_argument("system")
+    src_link.add_argument("--source", type=Path, required=True)
+    _workspace_arg(src_link)
+    src_link.set_defaults(handler=_source_link)
+    src_show = src_sub.add_parser("show", help="say where <legacyDir>/<system> points")
+    src_show.add_argument("system")
+    _workspace_arg(src_show)
+    src_show.set_defaults(handler=_source_show)
+
+    benv = sub.add_parser("buildenv", help="where builds run: Docker, the local toolchain, or what to install")
+    benv_sub = benv.add_subparsers(dest="buildenv_command", required=True)
+    benv_detect = benv_sub.add_parser("detect", help="look (never install) and record the result in the config")
+    _system_arg(benv_detect)
+    _workspace_arg(benv_detect)
+    benv_detect.add_argument("--json", action="store_true", help="machine-readable output")
+    benv_detect.set_defaults(handler=_buildenv_detect)
+    benv_smoke = benv_sub.add_parser("smoke", help="build and test a copy of the legacy code; record BUILD_CHECK.json")
+    _system_arg(benv_smoke)
+    _workspace_arg(benv_smoke)
+    benv_smoke.add_argument("--timeout", type=int, default=1800, help="seconds (default 1800)")
+    benv_smoke.set_defaults(handler=_buildenv_smoke)
+
+    pre = sub.add_parser("preflight", help="PREFLIGHT.md")
+    pre_sub = pre.add_subparsers(dest="preflight_command", required=True)
+    pre_write = pre_sub.add_parser("write", help="render PREFLIGHT.md from the findings in a JSON file")
+    pre_write.add_argument("system")
+    pre_write.add_argument("--file", type=Path, required=True)
+    _workspace_arg(pre_write)
+    pre_write.set_defaults(handler=_preflight_write)
 
     scan = sub.add_parser("scan", help="languages, files and lines of a code tree")
     scan.add_argument("path", type=Path)
@@ -287,4 +323,168 @@ def _scan(args: argparse.Namespace) -> int:
     print(t(lang, "scan.summary", files=f"{result.files:,}", lines=f"{result.lines:,}", languages=top))
     if result.truncated:
         print(t(lang, "scan.truncated"))
+    return 0
+
+
+# ---------------------------------------------------------------- source
+
+def _system_or_fail(args: argparse.Namespace, lang: str) -> str | None:
+    try:
+        return state_mod.check_system(args.system)
+    except ValueError:
+        _err(t(lang, "error.invalid_system", system=args.system))
+        return None
+
+
+def _say_location(lang: str, location: source_mod.Location) -> None:
+    if location.target is None:
+        print(t(lang, "source.plain", path=str(location.path)))
+    else:
+        key = "source.created" if location.created else "source.points"
+        print(t(lang, key, path=str(location.path), target=str(location.target)))
+
+
+def _source_link(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    cfg = config_mod.load(root)
+    system = _system_or_fail(args, cfg.language)
+    if system is None:
+        return 2
+    try:
+        location = source_mod.link(root, cfg.legacy_dir, system, args.source)
+    except source_mod.SourceError as error:
+        _err(t(cfg.language, error.key, **error.values))
+        return 2
+    _say_location(cfg.language, location)
+    return 0
+
+
+def _source_show(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    cfg = config_mod.load(root)
+    system = _system_or_fail(args, cfg.language)
+    if system is None:
+        return 2
+    location = source_mod.describe(root / cfg.legacy_dir / system)
+    if location is None:
+        _err(t(cfg.language, "source.missing", path=str(root / cfg.legacy_dir / system)))
+        return 1
+    _say_location(cfg.language, location)
+    return 0
+
+
+# ---------------------------------------------------------------- buildenv
+
+def _legacy_tree(args: argparse.Namespace) -> tuple[state_mod.WorkspaceState, Path] | None:
+    ws = _read_state(args)
+    if ws is None:
+        return None
+    if ws.system is None:
+        _err(t(ws.config.language, "report.error.no_system"))
+        return None
+    tree = ws.root / ws.config.legacy_dir / ws.system
+    if not tree.is_dir():
+        _err(t(ws.config.language, "source.missing", path=str(tree)))
+        return None
+    return ws, tree
+
+
+def _missing_key(item: dict) -> str:
+    if item["what"] == "docker":
+        return "buildenv.missing.docker_stopped" if item.get("running") else "buildenv.missing.docker"
+    if item["what"] in ("java", "build-system"):
+        return f"buildenv.missing.{item['what']}"
+    return "buildenv.missing.tool"
+
+
+def _print_detection(lang: str, detection: buildenv_mod.Detection) -> None:
+    build = detection.build_system or t(lang, "buildenv.unknown")
+    print(t(lang, "buildenv.found", build=build, manifests=", ".join(detection.manifests[:3]) or "-"))
+    if detection.jdk:
+        print(t(lang, "buildenv.jdk", jdk=detection.jdk))
+    docker = detection.docker
+    state = "running" if docker["running"] else "stopped" if docker["installed"] else "absent"
+    print(t(lang, f"buildenv.docker.{state}"))
+    if detection.local.get("tool"):
+        print(t(lang, "buildenv.local_tool", tool=detection.local["tool"], java=detection.local.get("java") or "-"))
+    print(t(lang, f"buildenv.mode.{detection.mode}", image=detection.image or "-",
+            tool=detection.local.get("tool") or "-"))
+    for item in detection.missing:
+        print(t(lang, _missing_key(item), tool=item["what"], version=item.get("version") or "",
+                hint=item.get("hint") or ""))
+
+
+def _buildenv_detect(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _legacy_tree(args)
+    if found is None:
+        return 1
+    ws, tree = found
+    detection = buildenv_mod.detect(tree)
+    config_mod.set_build(ws.root, buildenv_mod.to_config(detection))
+    if args.json:
+        from dataclasses import asdict
+
+        print(json.dumps(asdict(detection), ensure_ascii=False, indent=2))
+    else:
+        _print_detection(ws.config.language, detection)
+    return 0 if detection.mode != "none" else 1
+
+
+def _buildenv_smoke(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    found = _legacy_tree(args)
+    if found is None:
+        return 1
+    ws, tree = found
+    lang = ws.config.language
+    detection = buildenv_mod.detect(tree)
+    config_mod.set_build(ws.root, buildenv_mod.to_config(detection))
+    folder = ws.root / state_mod.ANALYSIS_DIR / ws.system
+    print(t(lang, f"buildenv.smoke.start.{detection.mode}", image=detection.image or "-",
+            tool=detection.local.get("tool") or "-"), flush=True)
+    result = buildenv_mod.smoke(tree, detection, folder / buildenv_mod.LOG_NAME, args.timeout)
+    path = buildenv_mod.save_result(folder, detection, result)
+    if result.reason:
+        _print_detection(lang, detection)
+        print(t(lang, result.reason))
+        return 1
+    if result.ok:
+        print(t(lang, "buildenv.smoke.ok", seconds=result.seconds, path=str(path)))
+        return 0
+    print(t(lang, "buildenv.smoke.failed", code=result.exit_code, log=str(folder / buildenv_mod.LOG_NAME)))
+    print(result.log_tail)
+    return 1
+
+
+# ---------------------------------------------------------------- preflight
+
+def _preflight_write(args: argparse.Namespace) -> int:
+    if not _check_workspace(args.workspace):
+        return 2
+    root = args.workspace.resolve()
+    lang = config_mod.load(root).language
+    system = _system_or_fail(args, lang)
+    if system is None:
+        return 2
+    try:
+        raw = json.loads(args.file.read_text(encoding="utf-8-sig"))
+    except OSError:
+        _err(t(lang, "intent.error.file", path=str(args.file)))
+        return 2
+    except ValueError:
+        _err(t(lang, "intent.error.json", path=str(args.file)))
+        return 2
+    try:
+        path = preflight_mod.write(root / state_mod.ANALYSIS_DIR / system, system, raw, lang)
+    except preflight_mod.PreflightError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    print(t(lang, "preflight.written", path=str(path)))
     return 0
