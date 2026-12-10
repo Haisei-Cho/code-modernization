@@ -187,6 +187,34 @@ def _parser() -> argparse.ArgumentParser:
     _workspace_arg(rul_render)
     rul_render.set_defaults(handler=_rules_render)
 
+    rev = sub.add_parser("review", help="a person's verdicts on business rules (RULE_REVIEWS.json)")
+    rev_sub = rev.add_subparsers(dest="review_command", required=True)
+    rev_list = rev_sub.add_parser("list", help="the rules to ask about")
+    _system_arg(rev_list)
+    _workspace_arg(rev_list)
+    rev_list.add_argument("--scope", default="flagged", choices=["flagged", "p0", "all"])
+    rev_list.add_argument("--include-decided", action="store_true", help="also rules that already have a verdict")
+    rev_list.add_argument("--json", action="store_true", help="machine-readable output")
+    rev_list.set_defaults(handler=_review_list)
+    rev_record = rev_sub.add_parser("record", help="record verdicts (one with --rule, or many with --file)")
+    rev_record.add_argument("system")
+    rev_record.add_argument("--rule")
+    rev_record.add_argument("--verdict", choices=["confirmed", "wrong", "discuss"])
+    rev_record.add_argument("--note", help="the reviewer's own words")
+    rev_record.add_argument("--file", type=Path, help='JSON list of {"rule", "verdict", "note"?}')
+    _workspace_arg(rev_record)
+    rev_record.set_defaults(handler=_review_record)
+    rev_undo = rev_sub.add_parser("undo", help="take a verdict back")
+    rev_undo.add_argument("system")
+    rev_undo.add_argument("--rule", required=True)
+    _workspace_arg(rev_undo)
+    rev_undo.set_defaults(handler=_review_undo)
+    rev_lines = rev_sub.add_parser("lines", help="show the cited legacy lines of a rule")
+    rev_lines.add_argument("system")
+    rev_lines.add_argument("--rule", required=True)
+    _workspace_arg(rev_lines)
+    rev_lines.set_defaults(handler=_review_lines)
+
     wf = sub.add_parser("workflows", help="the plugin's dynamic workflows for Copilot CLI")
     wf_sub = wf.add_subparsers(dest="workflows_command", required=True)
     wf_status = wf_sub.add_parser("status", help="are the workflows installed in this workspace?")
@@ -989,4 +1017,104 @@ def _workflows_install(args: argparse.Namespace) -> int:
     root = args.workspace.resolve()
     folder = workflows.install(root)
     print(t(_language(root), "workflows.installed_now", path=str(folder)))
+    return 0
+
+
+# ---------------------------------------------------------------- reviews
+
+def _review_folder(args: argparse.Namespace) -> tuple[Path, str, str, Path] | None:
+    """(analysis folder, system, language, legacy tree) for a review command."""
+    if not _check_workspace(args.workspace):
+        return None
+    ws = _read_state(args)
+    if ws is None:
+        return None
+    if ws.system is None:
+        _err(t(ws.config.language, "report.error.no_system"))
+        return None
+    return (ws.root / state_mod.ANALYSIS_DIR / ws.system, ws.system, ws.config.language,
+            ws.root / ws.config.legacy_dir / ws.system)
+
+
+def _review_list(args: argparse.Namespace) -> int:
+    from modernize import reviews
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, _tree = found
+    try:
+        cards = reviews.select(folder, args.scope, args.include_decided)
+        decided = len(reviews.load(folder))
+    except reviews.ReviewError as error:
+        _err(t(lang, error.key, **error.values))
+        return 1
+    if args.json:
+        print(json.dumps({"system": system, "scope": args.scope, "decided": decided, "cards": cards},
+                         ensure_ascii=False, indent=2))
+        return 0
+    print(t(lang, "review.listed", count=len(cards), scope=args.scope, decided=decided,
+            minutes=max(1, round(len(cards) / 10))))
+    for item in cards:
+        print(f"- {item['id']} [{item.get('priority')}/{item.get('confidence')}] {item.get('name')} ({item.get('source')})")
+    return 0
+
+
+def _review_record(args: argparse.Namespace) -> int:
+    from modernize import reviews
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, _tree = found
+    if args.file:
+        edits = _read_json(lang, args.file)
+        if not isinstance(edits, list) or not all(isinstance(e, dict) for e in edits):
+            _err(t(lang, "review.error.file"))
+            return 2
+    elif args.rule and args.verdict:
+        edits = [{"rule": args.rule, "verdict": args.verdict, "note": args.note}]
+    else:
+        _err(t(lang, "review.error.args"))
+        return 2
+    try:
+        ledger = reviews.record(folder, system, edits, t, lang)
+    except reviews.ReviewError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    print(t(lang, "review.recorded", count=len(edits), total=len(ledger), path=str(folder / reviews.REVIEWS_MD)))
+    return 0
+
+
+def _review_undo(args: argparse.Namespace) -> int:
+    from modernize import reviews
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, system, lang, _tree = found
+    try:
+        reviews.record(folder, system, [{"rule": args.rule, "verdict": None}], t, lang)
+    except reviews.ReviewError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    print(t(lang, "review.undone", rule=args.rule))
+    return 0
+
+
+def _review_lines(args: argparse.Namespace) -> int:
+    from modernize import reviews
+
+    found = _review_folder(args)
+    if found is None:
+        return 2
+    folder, _system, lang, tree = found
+    try:
+        part = reviews.excerpt(folder, tree, args.rule)
+    except reviews.ReviewError as error:
+        _err(t(lang, error.key, **error.values))
+        return 2
+    print(f"{part['file']}:{part['first']}-{part['last']}")
+    for line in part["lines"]:
+        print(f"{'>' if line['cited'] else ' '} {line['n']:>5} | {line['text']}")
     return 0

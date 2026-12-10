@@ -37,7 +37,8 @@ SESSIONS = Path(".modernize") / "dashboard-sessions.json"
 IDLE_SECONDS = 30 * 60
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8"),
-          "/treemap.js": ("treemap.js", "text/javascript; charset=utf-8")}
+          "/treemap.js": ("treemap.js", "text/javascript; charset=utf-8"),
+          "/review.js": ("review.js", "text/javascript; charset=utf-8")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 LABEL_KEYS = ("title", "workspace", "system", "goal", "steps", "done", "missing", "next", "reason", "copy", "copied",
@@ -112,6 +113,13 @@ class Handler(BaseHTTPRequestHandler):
             self._map(parse_qs(url.query))
         elif url.path == "/api/activity":
             self._activity(parse_qs(url.query))
+        elif url.path == "/api/token":
+            # Readable only by this origin: no CORS headers, and the Host check stops DNS rebinding.
+            self._json(HTTPStatus.OK, {"token": self.server.token})
+        elif url.path == "/api/review":
+            self._review_cards(parse_qs(url.query))
+        elif url.path == "/api/excerpt":
+            self._excerpt(parse_qs(url.query))
         else:
             self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8")
 
@@ -120,9 +128,12 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or self.headers.get("X-Modernize-Token") != self.server.token:
             self._send(HTTPStatus.FORBIDDEN, b"forbidden", "text/plain; charset=utf-8")
             return
-        if urlparse(self.path).path == "/api/shutdown":
+        path = urlparse(self.path).path
+        if path == "/api/shutdown":
             self._json(HTTPStatus.OK, {"stopping": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
+        elif path == "/api/review":
+            self._review_post()
         else:
             self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain; charset=utf-8")
 
@@ -169,6 +180,82 @@ class Handler(BaseHTTPRequestHandler):
         for event in events:
             event["leaf"] = estate_mod.locate(estate, prefix, event.get("path", "")) if estate and prefix else None
         self._json(HTTPStatus.OK, {"events": events, "now": time.time()})
+
+
+    def _review_target(self, system: str | None):
+        try:
+            ws = state_mod.read(self.server.root, system or None)
+        except ValueError:
+            return None
+        if ws.system is None:
+            return None
+        return ws
+
+    def _review_cards(self, query: dict[str, list[str]]) -> None:
+        from modernize import reviews
+
+        ws = self._review_target((query.get("system") or [None])[0])
+        if ws is None:
+            self._json(HTTPStatus.OK, {"cards": [], "error": "no system"})
+            return
+        scope = (query.get("scope") or ["flagged"])[0]
+        folder = ws.root / state_mod.ANALYSIS_DIR / ws.system
+        try:
+            cards = reviews.select(folder, scope, include_decided=True)
+        except reviews.ReviewError as error:
+            self._json(HTTPStatus.OK, {"cards": [], "error": t(ws.config.language, error.key, **error.values)})
+            return
+        self._json(HTTPStatus.OK, {"system": ws.system, "scope": scope, "cards": cards,
+                                   "labels": review_labels(ws.config.language)})
+
+    def _excerpt(self, query: dict[str, list[str]]) -> None:
+        from modernize import reviews
+
+        ws = self._review_target((query.get("system") or [None])[0])
+        rule = (query.get("rule") or [""])[0]
+        if ws is None:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "no system"})
+            return
+        try:
+            part = reviews.excerpt(ws.root / state_mod.ANALYSIS_DIR / ws.system,
+                                   ws.root / ws.config.legacy_dir / ws.system, rule)
+        except reviews.ReviewError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": t(ws.config.language, error.key, **error.values)})
+            return
+        self._json(HTTPStatus.OK, part)
+
+    def _review_post(self) -> None:
+        from modernize import reviews
+
+        try:
+            length = min(int(self.headers.get("Content-Length") or 0), 64_000)
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad request"})
+            return
+        ws = self._review_target(body.get("system"))
+        if ws is None:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "no system"})
+            return
+        edit = {"rule": body.get("rule"), "verdict": body.get("verdict"), "note": body.get("note")}
+        try:
+            ledger = reviews.record(ws.root / state_mod.ANALYSIS_DIR / ws.system, ws.system, [edit], t,
+                                    ws.config.language)
+        except reviews.ReviewError as error:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": t(ws.config.language, error.key, **error.values)})
+            return
+        self._json(HTTPStatus.OK, {"review": ledger.get(edit["rule"])})
+
+
+REVIEW_LABEL_KEYS = ("title", "scope_flagged", "scope_p0", "scope_all", "confirm", "wrong", "discuss", "back", "skip",
+                     "lines", "undo", "close", "note", "keys", "empty", "done", "of", "given", "when", "then", "defect",
+                     "question", "parameters", "decided", "open")
+
+
+def review_labels(language: str) -> dict[str, str]:
+    return {key: t(language, f"review.label.{key}") for key in REVIEW_LABEL_KEYS}
 
 
 # ---------------------------------------------------------------- one server per workspace

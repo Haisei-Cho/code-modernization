@@ -140,10 +140,7 @@ def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, inten
 
 
 def _flagged_rules(folder: Path) -> int:
-    """P0 rules a person must look at, read from the saved extraction result."""
-    from modernize import rules as rules_mod  # noqa: PLC0415 - rules imports topology, which is heavier
+    """P0 rules a person must look at and has not decided yet (RULE_REVIEWS.json)."""
+    from modernize import reviews  # noqa: PLC0415 - reviews imports rules and topology, which are heavier
 
-    result = rules_mod.load_result(folder)
-    if not result:
-        return 0
-    return sum(1 for rule in result.get("confirmedRules") or [] if isinstance(rule, dict) and rules_mod.flagged(rule))
+    return reviews.pending_flagged(folder)

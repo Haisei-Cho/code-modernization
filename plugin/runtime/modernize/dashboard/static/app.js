@@ -11,6 +11,7 @@
   if (HOSTS.indexOf(host) < 0) host = 'cli';
   var system = params.get('system') || store.get('modernize.system') || '';
   var lastSignature = null, lastHost = null, lastSystem = null, offline = false, data = null;
+  var openedFromUrl = false;
   var estate = null, estateSignature = null, mapControl = null, lastEvent = 0, recent = [];
   var app = document.getElementById('app');
 
@@ -94,6 +95,7 @@
         h('div', {'class': 'next-command'}, [h('code', null, [data.report]), copyButton(data.report, L)])
       ]));
     }
+    if (window.ModernizeReview && data.system) app.appendChild(ModernizeReview.launcher(data.system, function () { poll(true); }));
     app.appendChild(mapCard(L));
     app.appendChild(activityCard(L));
     var fill = app.querySelector('.bar-fill');
@@ -169,7 +171,11 @@
     }).then(function (next) {
       var changed = force || offline || next.signature !== lastSignature || host !== lastHost || system !== lastSystem;
       offline = false; lastSignature = next.signature; lastHost = host; lastSystem = system; data = next;
-      if (changed) render();
+      if (changed && !(window.ModernizeReview && ModernizeReview.isOpen())) render();
+      if (params.get('review') && window.ModernizeReview && !openedFromUrl && data.system) {
+        openedFromUrl = true;
+        ModernizeReview.open(data.system, params.get('review'), function () { poll(true); });
+      }
       loadMap(next.signature + '|' + (next.system || ''));
     }).catch(function () {
       if (!offline) { offline = true; render(); }
