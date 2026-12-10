@@ -1,7 +1,7 @@
 """Installing the plugin's dynamic workflows (Copilot CLI extensions) into a workspace.
 
-Copilot CLI loads extensions from ``.github/extensions/<name>/extension.mjs`` in a project (and from
-``~/.copilot/extensions``). This copies the plugin's workflow modules there, under one extension named
+Copilot CLI loads extensions from ``.github/extensions/<name>/extension.mjs`` at the repository root (the folder
+itself outside git; and from ``~/.copilot/extensions``). This copies the plugin's workflow modules there, under one extension named
 ``code-modernization``. The person still approves the extension's launch in Copilot; nothing runs from here.
 """
 
@@ -19,8 +19,17 @@ def files() -> list[Path]:
     return sorted(p for p in SOURCE.glob("*.mjs") if p.is_file())
 
 
+def project_root(root: Path) -> Path:
+    """Where Copilot CLI looks for project extensions: the git repository root, or the folder itself outside git."""
+    start = root.resolve()
+    for folder in (start, *start.parents):
+        if (folder / ".git").exists():
+            return folder
+    return start
+
+
 def target(root: Path) -> Path:
-    return root / ".github" / "extensions" / EXTENSION_NAME
+    return project_root(root) / ".github" / "extensions" / EXTENSION_NAME
 
 
 def _digest(paths: list[Path]) -> str:

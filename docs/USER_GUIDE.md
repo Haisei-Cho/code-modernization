@@ -147,7 +147,8 @@ modernize → preflight → assess → map → extract-rules → (review) → br
 
 Copilot CLI で experimental 機能を有効にすると（`--experimental` または `/experimental on`）、業務ルールの抽出、セキュリティの調査、uplift の差分分析と移行、reimagine の雛形作成、ポートフォリオの調査を、ワークフローで並行して実行できます。
 
-- 初回は、コマンドがワークスペースへのインストール（`.github/extensions/code-modernization/`）を確認します。Copilot が拡張機能の起動を確認したら承認してください。
+- 初回は、コマンドがインストール（リポジトリのルートの `.github/extensions/code-modernization/`。git の外ではワークスペース）を確認します。Copilot が拡張機能の起動を確認したら承認してください。
+- `-p`（非対話）で使う場合は、環境変数 `GITHUB_COPILOT_PROMPT_MODE_EXTENSIONS=true` と、起動の承認（以前のセッションで「常に許可」したもの、または `--allow-all-tools`）が必要です。
 - 使う agent の数は、実行前に示され、人が上限を承認します。上限に達すると止まり、残りは追加の実行で続けられます。
 - 中断したら `/workflows` から再開できます（完了した agent はやり直しません）。
 - VS Code や experimental なしの CLI では、同じ手順を subagent で実行します（結果の形は同じです）。

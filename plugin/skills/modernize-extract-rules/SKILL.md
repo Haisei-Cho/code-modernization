@@ -53,9 +53,10 @@ Prefer this in Copilot CLI when dynamic workflows are available (`--experimental
 or when the workflow cannot run, use Method B (steps 3–6 below).
 
 1. Run `workflows status`. If it is missing or outdated, ask the person (structured question) whether to install it:
-   it writes `.github/extensions/code-modernization/` into this workspace. On yes run `workflows install`, then tell
-   the person that Copilot asks to approve the extension's launch (and may need `/extensions` to reload). On no, use
-   Method B.
+   it writes `.github/extensions/code-modernization/` at the repository root (the workspace itself outside git; the
+   runtime prints the folder). On yes run `workflows install`, then reload extensions (the extensions reload tool, or
+   `/extensions`) so the workflow registers in this session, and tell the person that Copilot asks to approve the
+   extension's launch. On no, use Method B.
 2. The number of agents to approve is `4 × shards` (an extractor and a referee per shard, plus two judges per P0 rule,
    estimated at one P0 rule per shard); say it in the depth question of step 2 and use the answer as `maxAgents`.
 3. Run the dynamic workflow named `modernize-extract-rules` with these args (the CLI starts it when you ask it to):
