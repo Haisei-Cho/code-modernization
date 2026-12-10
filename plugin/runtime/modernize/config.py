@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 CONFIG_PATH = Path(".modernize") / "config.json"
@@ -22,6 +22,7 @@ SCHEMA: dict[str, tuple[tuple[str, ...] | type, object]] = {
     "xray": (bool, True),
     "legacyDir": (str, "legacy"),
     "language": (("ja", "en"), "ja"),
+    "build": (dict, {}),  # written by `buildenv detect`: where builds run
 }
 
 
@@ -39,6 +40,7 @@ class Config:
     xray: bool = True
     legacy_dir: str = "legacy"
     language: str = "ja"
+    build: dict = field(default_factory=dict)
 
 
 def _valid(key: str, value: object) -> bool:
@@ -65,7 +67,7 @@ def load(root: Path) -> Config:
     values = {key: raw[key] if key in raw and _valid(key, raw[key]) else default for key, (_, default) in SCHEMA.items()}
     return Config(
         system=values["system"], track=values["track"], panel=values["panel"], xray=values["xray"],
-        legacy_dir=values["legacyDir"], language=values["language"],
+        legacy_dir=values["legacyDir"], language=values["language"], build=dict(values["build"]),
     )
 
 
@@ -111,6 +113,15 @@ def init(root: Path, **values: object) -> tuple[Path, bool]:
         candidate = values.get(key, default)
         data[key] = candidate if _valid(key, candidate) else default
     return _write(root, data), created
+
+
+def set_build(root: Path, build: dict) -> Path:
+    """Record where builds run (``buildenv detect``), keeping everything else in the file."""
+    data = read_raw(root)
+    for name, (_, default) in SCHEMA.items():
+        data.setdefault(name, default)
+    data["build"] = build
+    return _write(root, data)
 
 
 def set_value(root: Path, key: str, text: str) -> Path:
