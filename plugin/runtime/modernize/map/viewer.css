@@ -1,0 +1,69 @@
+:root {
+  --bg: #f7f7f5; --panel: #ffffff; --text: #1f2328; --muted: #656d76; --line: #d8dee4; --accent: #0b6bcb;
+  --domain: #eef1f4; --tile: #c9d8ea; --tile-store: #d9c9ea; --tile-job: #ead9c9; --tile-screen: #c9eadb;
+  --entry: #1a7f37; --dead: #9a6700; --lit: #f2b705; --read: #2f81f7; --write: #e3a008;
+  --call: #57606a; --dispatch: #8250df; --edge-read: #2f81f7; --edge-write: #cf222e;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115; --panel: #171a21; --text: #e6e8eb; --muted: #9aa3ad; --line: #2d333b; --accent: #5aa7f0;
+    --domain: #1b2029; --tile: #2c4a6b; --tile-store: #4b3a66; --tile-job: #66503a; --tile-screen: #2f5e4b;
+    --entry: #4ac26b; --dead: #d4a72c; --lit: #f2cc60; --call: #9aa3ad; --dispatch: #b392f0;
+    --edge-read: #58a6ff; --edge-write: #ff7b72;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 14px/1.6 "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, -apple-system, "Segoe UI", sans-serif; }
+#layout { display: grid; grid-template-columns: 280px 1fr 320px; height: 100vh; }
+#hud, #sidebar { overflow-y: auto; padding: 12px; border-right: 1px solid var(--line); }
+#sidebar { border-right: none; border-left: 1px solid var(--line); background: var(--panel); position: relative; }
+#sidebar[hidden] { display: block; visibility: hidden; }
+#stage { min-width: 0; padding: 8px; }
+#map { width: 100%; height: 100%; display: block; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+h1 { font-size: 1.05rem; margin: 0; color: var(--accent); }
+h2 { font-size: 0.95rem; margin: 0 0 6px; }
+h3 { font-size: 0.8rem; color: var(--muted); margin: 10px 0 2px; }
+.muted { color: var(--muted); } .small { font-size: 0.8rem; }
+code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.85em; word-break: break-all; }
+input[type=search], select { width: 100%; font: inherit; color: inherit; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 3px 10px; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, .tile:focus-visible { outline: 2px solid var(--accent); }
+.results { max-height: 200px; overflow-y: auto; margin-top: 4px; }
+.result, .link { display: block; width: 100%; text-align: left; border: none; background: none; padding: 2px 4px; }
+.result:hover, .link:hover { background: var(--domain); }
+.link { color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toggles label { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; }
+.swatch { width: 16px; height: 3px; display: inline-block; border-radius: 2px; }
+.swatch.edge-call { background: var(--call); } .swatch.edge-dispatch { background: var(--dispatch); }
+.swatch.edge-read { background: var(--edge-read); } .swatch.edge-write { background: var(--edge-write); }
+.legend { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { font-size: 0.75rem; border-radius: 10px; padding: 0 8px; border: 1px solid var(--line); }
+.chip.entry { color: var(--entry); border-color: var(--entry); } .chip.dead { color: var(--dead); border-color: var(--dead); border-style: dashed; }
+.badges { margin: 6px 0; display: flex; gap: 6px; }
+.close { position: absolute; top: 8px; right: 8px; border: none; font-size: 1.2rem; }
+.desc { font-size: 0.9rem; }
+.flow li { cursor: pointer; margin: 4px 0; } .flow li.current { font-weight: 700; color: var(--accent); }
+.nav { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; }
+/* map */
+.domain rect { fill: var(--domain); stroke: var(--line); }
+.domain-label { font-size: 11px; font-weight: 700; fill: var(--muted); pointer-events: none; }
+.tile { cursor: pointer; }
+.tile rect { fill: var(--tile); stroke: var(--bg); stroke-width: 1; transition: fill 0.3s, opacity 0.3s; }
+.tile.kind-datastore rect { fill: var(--tile-store); } .tile.kind-job rect { fill: var(--tile-job); }
+.tile.kind-screen rect { fill: var(--tile-screen); }
+.tile.dead rect { stroke: var(--dead); stroke-dasharray: 4 2; stroke-width: 1.5; }
+.tile.entry rect { stroke: var(--entry); stroke-width: 2; }
+.tile.selected rect { stroke: var(--accent); stroke-width: 3; }
+.tile.lit rect { fill: var(--lit); } .tile.dim { opacity: 0.35; }
+.tile.flash-read rect { fill: var(--read); } .tile.flash-write rect { fill: var(--write); }
+.tile-label { font-size: 10px; fill: var(--text); pointer-events: none; }
+.edge { fill: none; stroke-width: 1; opacity: 0.45; pointer-events: none; }
+.edge.focus { stroke-width: 2; opacity: 0.9; }
+.edge-call { stroke: var(--call); } .edge-dispatch { stroke: var(--dispatch); stroke-dasharray: 5 3; }
+.edge-read { stroke: var(--edge-read); } .edge-write { stroke: var(--edge-write); }
+@media (max-width: 900px) { #layout { grid-template-columns: 1fr; height: auto; } #stage { height: 70vh; } }

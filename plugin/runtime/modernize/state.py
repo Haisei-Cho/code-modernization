@@ -25,8 +25,10 @@ STAGES: tuple[tuple[str, str, str], ...] = (
     ("intent", "INTENT.md", "modernize"),
     ("preflight", "PREFLIGHT.md", "modernize-preflight"),
     ("assess", "ASSESSMENT.md", "modernize-assess"),
+    ("map", "topology.json", "modernize-map"),
 )
-AFTER_LAST_STAGE = "modernize-map"
+AFTER_LAST_STAGE = "modernize-extract-rules"
+UNSURE_STAGES = ("intent", "preflight", "assess")
 
 
 @dataclass(frozen=True)
@@ -118,11 +120,16 @@ def _args(root: Path, cfg: config_mod.Config, skill: str, system: str, intent: i
 
 def _next_step(root: Path, cfg: config_mod.Config, host: str, system: str, intent: intent_mod.Intent | None,
                stages: tuple[Stage, ...]) -> NextStep:
+    # With an unsure goal, only preflight and assess run first; the assessment's recommendation settles the goal
+    # (back at the front door) before anything else.
+    unsure = intent is not None and intent.goal == "unsure"
     for (sid, _artifact, skill), stage in zip(STAGES, stages, strict=True):
-        if not stage.done:
-            return NextStep(host_mod.command(host, skill, *_args(root, cfg, skill, system, intent)), f"next.{sid}",
-                            {"system": system})
-    if intent is not None and intent.goal == "unsure":
-        # The assessment recommends a pattern; the person settles the goal with it before going further.
+        if stage.done:
+            continue
+        if unsure and sid not in UNSURE_STAGES:
+            break
+        return NextStep(host_mod.command(host, skill, *_args(root, cfg, skill, system, intent)), f"next.{sid}",
+                        {"system": system})
+    if unsure:
         return NextStep(host_mod.command(host, "modernize", system), "next.decide_goal", {"system": system})
-    return NextStep(host_mod.command(host, AFTER_LAST_STAGE, system), "next.map", {"system": system})
+    return NextStep(host_mod.command(host, AFTER_LAST_STAGE, system), "next.extract_rules", {"system": system})
