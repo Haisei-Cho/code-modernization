@@ -12,13 +12,11 @@ wheels/
 # Local agent settings
 .claude/settings.local.json
 
-# e2e: downloaded archives and generated workspaces
-e2e/*/.cache/
-e2e/*/workspace/
-
 # pytest
 .pytest_cache/
 
 # IDE settings
 .idea/
+
+# `workflows install` run inside this repository
 /.github/extensions/

@@ -186,4 +186,3 @@ uv run pytest          # Python のテスト（node があればワークフロ�
 
 - プラグイン本体：`plugin/`（skills、`com.github.copilot/agents`、`com.github.copilot/hooks`、`workflows`、`runtime/modernize`）
 - ランタイム：`python -m modernize <サブコマンド>`（`--help` で一覧）
-- 検証用シナリオ：`e2e/mailreader/`
