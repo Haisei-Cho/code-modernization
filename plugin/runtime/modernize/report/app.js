@@ -132,54 +132,104 @@
     return button;
   }
 
+  var SVG = 'http://www.w3.org/2000/svg';
+  function s(tag, attrs, kids) {
+    var el = document.createElementNS(SVG, tag), k;
+    for (k in attrs || {}) el.setAttribute(k, attrs[k]);
+    (kids || []).forEach(function (kid) { if (kid) el.appendChild(kid); });
+    return el;
+  }
+
+  function logo() {
+    return s('svg', {'class': 'logo', viewBox: '0 0 32 32', 'aria-hidden': 'true'}, [
+      s('defs', null, [s('linearGradient', {id: 'lg', x1: '0', y1: '0', x2: '1', y2: '1'}, [
+        s('stop', {offset: '0', 'stop-color': '#6366f1'}), s('stop', {offset: '1', 'stop-color': '#06b6d4'})])]),
+      s('rect', {x: '1', y: '1', width: '30', height: '30', rx: '8', fill: 'url(#lg)'}),
+      s('path', {d: 'M9 11h7M9 16h5M9 21h7', stroke: '#fff', 'stroke-opacity': '0.55', 'stroke-width': '2.2', 'stroke-linecap': 'round', fill: 'none'}),
+      s('path', {d: 'M19 11l4 5-4 5', stroke: '#fff', 'stroke-width': '2.4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none'})
+    ]);
+  }
+
+  function ring(done, total) {
+    var r = 34, c = 2 * Math.PI * r, pct = total ? done / total : 0;
+    return h('div', {'class': 'ring', role: 'img', 'aria-label': done + ' / ' + total}, [
+      s('svg', {viewBox: '0 0 84 84', 'aria-hidden': 'true'}, [
+        s('circle', {'class': 'ring-track', cx: '42', cy: '42', r: String(r)}),
+        s('circle', {'class': 'ring-fill', cx: '42', cy: '42', r: String(r), 'stroke-dasharray': (c * pct) + ' ' + c,
+                     transform: 'rotate(-90 42 42)'})
+      ]),
+      h('div', {'class': 'ring-text'}, [h('strong', null, [Math.round(pct * 100) + '%']), h('span', null, [done + ' / ' + total])])
+    ]);
+  }
+
+  function card(title, meta, kids, cls) {
+    return h('section', {'class': 'card' + (cls ? ' ' + cls : '')}, [
+      h('div', {'class': 'card-head'}, [h('h2', null, [title]), meta || null])
+    ].concat(kids));
+  }
+
   function overview(tab) {
-    var done = data.stages.filter(function (s) { return s.done; }).length;
-    var parts = [
-      h('section', {'class': 'card'}, [
-        h('h2', null, [L.steps + ' (' + done + ' / ' + data.stages.length + ')']),
-        h('ol', {'class': 'steps'}, data.stages.map(function (s) {
-          return h('li', {'class': s.done ? 'done' : 'todo'}, [h('span', {'class': 'mark'}, [s.done ? '✓' : '・']), s.label + ' ', h('code', null, [s.artifact]), ' ', h('span', {'class': 'state'}, [s.done ? L.done : L.missing])]);
+    var done = data.stages.filter(function (st) { return st.done; }).length, current = -1;
+    data.stages.some(function (st, i) { if (!st.done) { current = i; return true; } return false; });
+    var side = [
+      card(L.steps, h('span', {'class': 'count'}, [done + ' / ' + data.stages.length]), [
+        h('ol', {'class': 'stepper'}, data.stages.map(function (st, i) {
+          return h('li', {'class': st.done ? 'done' : i === current ? 'current' : 'todo'}, [
+            h('span', {'class': 'node', 'aria-hidden': 'true'}, [st.done ? '✓' : String(i + 1)]),
+            h('div', {'class': 'step-body'}, [h('div', {'class': 'step-label'}, [st.label]), h('code', null, [st.artifact])]),
+            h('span', {'class': 'pill ' + (st.done ? 'ok' : i === current ? 'accent' : 'muted')}, [st.done ? L.done : L.missing])
+          ]);
         }))
+      ]),
+      card(L.files, h('span', {'class': 'count'}, [String(data.found.length)]), [
+        data.found.length ? h('ul', {'class': 'files'}, data.found.map(function (f) {
+          return h('li', null, [h('code', null, [f.name]), h('span', {'class': 'file-meta'}, [size(f.size) + ' · ' + f.modified])]);
+        })) : h('p', {'class': 'empty'}, [L.empty])
       ])
     ];
-    tab.docs.forEach(function (d) { parts.push(doc(d)); });
-    parts.push(h('section', {'class': 'card'}, [
-      h('h2', null, [L.files]),
-      data.found.length ? h('div', {'class': 'table'}, [h('table', null, [
-        h('thead', null, [h('tr', null, [h('th', null, [L.file]), h('th', null, [L.size]), h('th', null, [L.modified])])]),
-        h('tbody', null, data.found.map(function (f) { return h('tr', null, [h('td', null, [h('code', null, [f.name])]), h('td', null, [size(f.size)]), h('td', null, [f.modified])]); }))
-      ])]) : h('p', {'class': 'muted'}, [L.empty])
-    ]));
     if (data.notes.length) {
-      parts.push(h('section', {'class': 'card notes'}, [h('h2', null, [L.notes]), h('ul', null, data.notes.map(function (n) { return h('li', null, [n]); }))]));
+      side.push(card(L.notes, null, [h('ul', {'class': 'notes-list'}, data.notes.map(function (n) { return h('li', null, [n]); }))], 'notes'));
     }
-    return parts;
+    var main = tab.docs.length ? tab.docs.map(doc) : [h('p', {'class': 'empty'}, [L.no_docs])];
+    return [h('div', {'class': 'grid'}, [h('div', {'class': 'col-main'}, main), h('div', {'class': 'col-side'}, side)])];
   }
 
   function doc(d) {
-    return h('section', {'class': 'card doc'}, [
-      h('div', {'class': 'doc-head'}, [h('code', null, [d.name]), h('span', {'class': 'muted'}, [L.modified + ': ' + d.modified])]),
+    return h('article', {'class': 'card doc'}, [
+      h('div', {'class': 'doc-head'}, [
+        h('span', {'class': 'doc-name'}, [h('span', {'class': 'doc-icon', 'aria-hidden': 'true'}, ['MD']), d.name]),
+        h('span', {'class': 'doc-date'}, [L.modified + ' ' + d.modified])]),
       h('div', {'class': 'md'}, markdown(d.text))
     ]);
   }
 
   var app = document.getElementById('app');
-  app.appendChild(h('header', null, [
-    h('h1', null, [L.title + ' — ' + data.system]),
-    data.goal ? h('p', {'class': 'goal'}, [L.goal + ': ' + data.goal]) : null,
-    h('p', {'class': 'muted'}, [L.generated + ': ' + data.generated])
+  var done = data.stages.filter(function (st) { return st.done; }).length;
+  document.body.insertBefore(h('header', {'class': 'topbar'}, [h('div', {'class': 'topbar-inner'}, [
+    h('div', {'class': 'brand'}, [logo(), h('div', null, [
+      h('div', {'class': 'brand-name'}, ['code-modernization']), h('div', {'class': 'brand-sub'}, [L.title])])]),
+    h('div', {'class': 'generated'}, [L.generated + ' ' + data.generated])
+  ])]), app);
+  app.appendChild(h('section', {'class': 'hero'}, [
+    h('div', {'class': 'hero-main'}, [
+      h('div', {'class': 'eyebrow'}, [L.title]),
+      h('h1', null, [data.system]),
+      data.goal ? h('div', {'class': 'hero-meta'}, [h('span', {'class': 'goal'}, [h('span', {'class': 'goal-key'}, [L.goal]), data.goal])]) : null
+    ]),
+    ring(done, data.stages.length)
   ]));
   app.appendChild(h('section', {'class': 'next'}, [
     h('div', {'class': 'next-label'}, [L.next]),
-    h('div', {'class': 'next-command'}, [h('code', null, [data.next.command]), copyButton(data.next.command)]),
-    h('p', null, [L.reason + ': ' + data.next.reason])
+    h('div', {'class': 'next-command'}, [h('span', {'class': 'prompt', 'aria-hidden': 'true'}, ['❯']),
+      h('code', null, [data.next.command]), copyButton(data.next.command)]),
+    h('p', {'class': 'next-reason'}, [h('span', {'class': 'reason-key'}, [L.reason]), data.next.reason])
   ]));
 
-  var nav = h('nav', {role: 'tablist'}), panels = h('div');
+  var nav = h('nav', {role: 'tablist', 'class': 'tabs'}), panels = h('div', {'class': 'panels'});
   data.tabs.forEach(function (tab, index) {
     var button = h('button', {type: 'button', role: 'tab', id: 'tab-' + tab.id, 'aria-selected': index === 0 ? 'true' : 'false'}, [tab.label]);
     var panel = h('div', {role: 'tabpanel', 'aria-labelledby': 'tab-' + tab.id, hidden: index === 0 ? null : 'hidden'},
-      tab.id === 'overview' ? overview(tab) : (tab.docs.length ? tab.docs.map(doc) : [h('p', {'class': 'muted'}, [L.no_docs])]));
+      tab.id === 'overview' ? overview(tab) : (tab.docs.length ? tab.docs.map(doc) : [h('p', {'class': 'empty'}, [L.no_docs])]));
     button.addEventListener('click', function () {
       Array.prototype.forEach.call(nav.children, function (b) { b.setAttribute('aria-selected', b === button ? 'true' : 'false'); });
       Array.prototype.forEach.call(panels.children, function (p) { if (p === panel) p.removeAttribute('hidden'); else p.setAttribute('hidden', 'hidden'); });
@@ -187,6 +237,6 @@
     nav.appendChild(button);
     panels.appendChild(panel);
   });
-  app.appendChild(nav);
+  app.appendChild(h('div', {'class': 'tabs-bar'}, [nav]));
   app.appendChild(panels);
 })();
