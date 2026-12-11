@@ -103,9 +103,9 @@
       b.addEventListener('click', function () { open(sc); });
       return b;
     }));
-    var closer = h('button', {type: 'button'}, ['0 ' + (R.close || '×')]);
+    var closer = h('button', {type: 'button', 'class': 'ghost'}, [h('kbd', null, ['0']), R.close || '×']);
     closer.addEventListener('click', close);
-    panel.appendChild(h('div', {'class': 'title-row'}, [h('h2', null, [R.title || '']), scopes, closer]));
+    panel.appendChild(h('div', {'class': 'deck-head'}, [h('h2', null, [R.title || '']), scopes, closer]));
     if (deck.error) panel.appendChild(h('p', {'class': 'offline', role: 'alert'}, [deck.error]));
     var card = deck.cards[deck.index];
     deck.keys = [];
@@ -115,9 +115,15 @@
       return;
     }
     var decided = deck.cards.filter(function (c) { return c.review; }).length;
-    panel.appendChild(h('div', {'class': 'muted'}, [(deck.index + 1) + ' / ' + deck.cards.length + ' ' + R.of + ' · ' + R.decided + ' ' + decided]));
-    panel.appendChild(h('h3', null, [card.id + ': ' + (card.name || '')]));
-    panel.appendChild(h('div', {'class': 'muted'}, [[card.category, card.priority, card.confidence].filter(Boolean).join(' · ') + ' ', h('code', null, [card.source || ''])]));
+    var bar = h('div', {'class': 'mini'}, [h('span')]);
+    bar.firstChild.style.width = (100 * decided / deck.cards.length) + '%';
+    panel.appendChild(h('div', {'class': 'deck-progress'}, [
+      h('span', null, [(deck.index + 1) + ' / ' + deck.cards.length + ' ' + R.of + ' · ' + R.decided + ' ' + decided]), bar]));
+    panel.appendChild(h('div', {'class': 'rule-id'}, [card.id]));
+    panel.appendChild(h('h3', null, [card.name || '']));
+    panel.appendChild(h('div', {'class': 'rule-meta'}, [card.category, card.priority, card.confidence].filter(Boolean).map(function (x) {
+      return h('span', {'class': 'pill muted'}, [x]);
+    }).concat([h('code', null, [card.source || ''])])));
     if (card.plainLanguage) panel.appendChild(h('p', null, [card.plainLanguage]));
     [field(R.given, card.given), field(R.when, card.when), field(R.then, card.then), field(R.parameters, card.parameters),
      field(R.defect, card.suspectedDefect), field(R.question, card.smeQuestion)].forEach(function (x) { if (x) panel.appendChild(x); });
@@ -134,7 +140,7 @@
       ['5', 'skip', function () { move(1); }], ['6', 'lines', showLines], ['7', 'undo', function () { decide(null); }]
     ];
     panel.appendChild(h('div', {'class': 'actions'}, deck.keys.map(function (a) {
-      var b = h('button', {type: 'button', 'class': 'action-' + a[1]}, [a[0] + ' ' + (R[a[1]] || a[1])]);
+      var b = h('button', {type: 'button', 'class': 'action-' + a[1]}, [h('kbd', null, [a[0]]), R[a[1]] || a[1]]);
       b.addEventListener('click', a[2]);
       return b;
     })));
@@ -163,10 +169,13 @@
       var R = deck.labels;
       if (!R || !cards.length) { section.hidden = true; return; }
       var open_ = cards.filter(function (c) { return !c.review; }).length;
-      var button = h('button', {type: 'button', 'class': 'primary'}, [R.open]);
+      var button = h('button', {type: 'button', 'class': 'primary block'}, [R.open]);
       button.addEventListener('click', function () { open('flagged'); });
-      section.appendChild(h('h2', null, [R.title]));
-      section.appendChild(h('span', {'class': 'muted'}, [R.decided + ' ' + (cards.length - open_) + ' / ' + cards.length]));
+      var bar = h('div', {'class': 'mini'}, [h('span')]);
+      bar.firstChild.style.width = (100 * (cards.length - open_) / cards.length) + '%';
+      section.appendChild(h('div', {'class': 'card-head'}, [h('h2', null, [R.title]),
+        h('span', {'class': 'count'}, [R.decided + ' ' + (cards.length - open_) + ' / ' + cards.length])]));
+      section.appendChild(bar);
       section.appendChild(button);
     });
     return section;
