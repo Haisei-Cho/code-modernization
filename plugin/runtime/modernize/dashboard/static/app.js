@@ -56,80 +56,140 @@
     return select;
   }
 
+  var SVG = 'http://www.w3.org/2000/svg';
+  function s(tag, attrs, kids) {
+    var el = document.createElementNS(SVG, tag), k;
+    for (k in attrs || {}) el.setAttribute(k, attrs[k]);
+    (kids || []).forEach(function (kid) { if (kid) el.appendChild(kid); });
+    return el;
+  }
+
+  /* Widths go through the CSSOM: the policy forbids style attributes, not this. */
+  function widthOf(el, pct) { el.style.width = Math.max(0, Math.min(100, pct)) + '%'; return el; }
+
+  function card(title, meta, kids, cls) {
+    return h('section', {'class': 'card' + (cls ? ' ' + cls : '')}, [
+      h('div', {'class': 'card-head'}, [h('h2', null, [title]), meta || null])
+    ].concat(kids));
+  }
+
+  function logo() {
+    return s('svg', {'class': 'logo', viewBox: '0 0 32 32', 'aria-hidden': 'true'}, [
+      s('defs', null, [s('linearGradient', {id: 'lg', x1: '0', y1: '0', x2: '1', y2: '1'}, [
+        s('stop', {offset: '0', 'stop-color': '#6366f1'}), s('stop', {offset: '1', 'stop-color': '#06b6d4'})])]),
+      s('rect', {x: '1', y: '1', width: '30', height: '30', rx: '8', fill: 'url(#lg)'}),
+      s('path', {d: 'M9 11h7M9 16h5M9 21h7', stroke: '#fff', 'stroke-opacity': '0.55', 'stroke-width': '2.2', 'stroke-linecap': 'round', fill: 'none'}),
+      s('path', {d: 'M19 11l4 5-4 5', stroke: '#fff', 'stroke-width': '2.4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none'})
+    ]);
+  }
+
+  function ring(done, total) {
+    var r = 34, c = 2 * Math.PI * r, pct = total ? done / total : 0;
+    return h('div', {'class': 'ring', role: 'img', 'aria-label': done + ' / ' + total}, [
+      s('svg', {viewBox: '0 0 84 84', 'aria-hidden': 'true'}, [
+        s('circle', {'class': 'ring-track', cx: '42', cy: '42', r: String(r)}),
+        s('circle', {'class': 'ring-fill', cx: '42', cy: '42', r: String(r), 'stroke-dasharray': (c * pct) + ' ' + c,
+                     transform: 'rotate(-90 42 42)'})
+      ]),
+      h('div', {'class': 'ring-text'}, [h('strong', null, [Math.round(pct * 100) + '%']), h('span', null, [done + ' / ' + total])])
+    ]);
+  }
+
   function render() {
     if (!data) return;
     var L = data.labels;
     var command = (data.next.commands && data.next.commands[host]) || data.next.command;
-    var done = data.stages.filter(function (s) { return s.done; }).length;
+    var done = data.stages.filter(function (st) { return st.done; }).length;
     app.textContent = '';
-    app.appendChild(h('header', null, [
-      h('div', {'class': 'title-row'}, [h('h1', null, [L.title]), hostToggle(L)]),
-      h('p', {'class': 'muted'}, [L.workspace + ': ' + data.workspace]),
-      offline ? h('p', {'class': 'offline', role: 'status'}, [L.offline]) : null
+    app.appendChild(h('header', {'class': 'topbar'}, [h('div', {'class': 'topbar-inner'}, [
+      h('div', {'class': 'brand'}, [logo(), h('div', null, [
+        h('div', {'class': 'brand-name'}, ['code-modernization']), h('div', {'class': 'brand-sub'}, [L.title])])]),
+      h('div', {'class': 'topbar-actions'}, [
+        offline ? null : h('span', {'class': 'live', role: 'status'}, [h('span', {'class': 'live-dot', 'aria-hidden': 'true'}), L.live]),
+        hostToggle(L)])
+    ])]));
+    var wrap = h('div', {'class': 'wrap'});
+    app.appendChild(wrap);
+    if (offline) wrap.appendChild(h('div', {'class': 'banner', role: 'alert'}, [L.offline]));
+
+    wrap.appendChild(h('section', {'class': 'hero'}, [
+      h('div', {'class': 'hero-main'}, [
+        h('div', {'class': 'eyebrow'}, [L.system]),
+        h('div', {'class': 'hero-title'}, [
+          data.system ? h('h1', null, [data.system]) : h('h1', {'class': 'placeholder'}, [L.no_system]),
+          systemPicker(L)]),
+        h('div', {'class': 'hero-meta'}, [
+          data.goalLabel ? h('span', {'class': 'goal'}, [h('span', {'class': 'goal-key'}, [L.goal]), data.goalLabel]) : null,
+          h('span', {'class': 'path', title: data.workspace}, [data.workspace])])
+      ]),
+      ring(done, data.stages.length)
     ]));
-    app.appendChild(h('section', {'class': 'card system'}, [
-      h('div', null, [h('span', {'class': 'muted'}, [L.system + ': ']), data.system ? h('strong', null, [data.system]) : h('span', null, [L.no_system])]),
-      systemPicker(L),
-      data.goalLabel ? h('div', null, [h('span', {'class': 'muted'}, [L.goal + ': ']), data.goalLabel]) : null
-    ]));
-    app.appendChild(h('section', {'class': 'next', 'aria-live': 'polite'}, [
+
+    wrap.appendChild(h('section', {'class': 'next', 'aria-live': 'polite'}, [
       h('div', {'class': 'next-label'}, [L.next]),
-      h('div', {'class': 'next-command'}, [h('code', null, [command]), copyButton(command, L)]),
-      h('p', null, [L.reason + ': ' + data.next.reason])
+      h('div', {'class': 'next-command'}, [h('span', {'class': 'prompt', 'aria-hidden': 'true'}, ['❯']),
+        h('code', null, [command]), copyButton(command, L)]),
+      h('p', {'class': 'next-reason'}, [h('span', {'class': 'reason-key'}, [L.reason]), data.next.reason])
     ]));
-    app.appendChild(h('section', {'class': 'card'}, [
-      h('h2', null, [L.steps + ' (' + done + ' / ' + data.stages.length + ')']),
-      h('div', {'class': 'bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(data.stages.length), 'aria-valuenow': String(done)},
-        [h('div', {'class': 'bar-fill', style: null, 'data-pct': String(Math.round(100 * done / Math.max(1, data.stages.length)))})]),
-      h('ol', {'class': 'steps'}, data.stages.map(function (s) {
-        return h('li', {'class': s.done ? 'done' : 'todo'}, [
-          h('span', {'class': 'mark', 'aria-hidden': 'true'}, [s.done ? '✓' : '・']),
-          h('span', {'class': 'label'}, [s.label]), ' ', h('code', null, [s.artifact]), ' ',
-          h('span', {'class': 'state'}, [s.done ? L.done : L.missing])
+
+    var main = h('div', {'class': 'col-main'});
+    var side = h('div', {'class': 'col-side'});
+    wrap.appendChild(h('div', {'class': 'grid'}, [main, side]));
+    if (data.brief && (data.brief.state === 'unsigned' || data.brief.state === 'changed')) main.appendChild(signCard(L));
+    if (data.modules && data.modules.length) main.appendChild(modulesCard(L));
+    main.appendChild(mapCard(L));
+    side.appendChild(stepsCard(L, done));
+    if (window.ModernizeReview && data.system) side.appendChild(ModernizeReview.launcher(data.system, function () { poll(true); }));
+    if (data.report) side.appendChild(card(L.report, null, [h('div', {'class': 'report'}, [h('code', null, [data.report]), copyButton(data.report, L)])]));
+    side.appendChild(activityCard(L));
+  }
+
+  function stepsCard(L, done) {
+    var current = -1;
+    data.stages.some(function (st, i) { if (!st.done) { current = i; return true; } return false; });
+    return card(L.steps, h('span', {'class': 'count'}, [done + ' / ' + data.stages.length]), [
+      h('ol', {'class': 'stepper'}, data.stages.map(function (st, i) {
+        return h('li', {'class': st.done ? 'done' : i === current ? 'current' : 'todo'}, [
+          h('span', {'class': 'node', 'aria-hidden': 'true'}, [st.done ? '✓' : String(i + 1)]),
+          h('div', {'class': 'step-body'}, [h('div', {'class': 'step-label'}, [st.label]), h('code', null, [st.artifact])]),
+          h('span', {'class': 'pill ' + (st.done ? 'ok' : i === current ? 'accent' : 'muted')}, [st.done ? L.done : L.missing])
         ]);
       }))
-    ]));
-    if (data.report) {
-      app.appendChild(h('section', {'class': 'card'}, [
-        h('h2', null, [L.report]),
-        h('div', {'class': 'next-command'}, [h('code', null, [data.report]), copyButton(data.report, L)])
-      ]));
-    }
-    if (data.brief && (data.brief.state === 'unsigned' || data.brief.state === 'changed')) app.appendChild(signCard(L));
-    if (window.ModernizeReview && data.system) app.appendChild(ModernizeReview.launcher(data.system, function () { poll(true); }));
-    if (data.modules && data.modules.length) app.appendChild(modulesCard(L));
-    app.appendChild(mapCard(L));
-    app.appendChild(activityCard(L));
-    var fill = app.querySelector('.bar-fill');
-    if (fill) fill.style.width = fill.getAttribute('data-pct') + '%';
+    ]);
   }
 
   function verdictChip(L, m) {
-    if (!m.verdict) return h('span', {'class': 'chip'}, [L.not_verified]);
-    var cls = m.verdict === 'PROVEN' ? 'proven' : m.verdict === 'NOT PROVEN' ? 'not-proven' : 'partly';
-    return h('span', null, [
-      h('span', {'class': 'chip verdict-chip ' + cls, title: m.reason || ''}, [m.verdict]),
-      m.changed ? h('span', {'class': 'chip changed'}, [L.changed_since]) : null,
-      m.reason && m.verdict !== 'PROVEN' ? h('div', {'class': 'muted small'}, [m.reason]) : null
+    if (!m.verdict) return h('span', {'class': 'pill muted'}, [L.not_verified]);
+    var cls = m.verdict === 'PROVEN' ? 'ok' : m.verdict === 'NOT PROVEN' ? 'bad' : 'warn';
+    return h('div', {'class': 'verdict-cell'}, [
+      h('span', {'class': 'pill dot ' + cls, title: m.reason || ''}, [m.verdict]),
+      m.changed ? h('span', {'class': 'pill warn outline'}, [L.changed_since]) : null,
+      m.reason && m.verdict !== 'PROVEN' ? h('div', {'class': 'reason-line'}, [m.reason]) : null
     ]);
   }
 
   /* The modules of the brief: phase, state, and the test results the runners left. */
   function modulesCard(L) {
+    var built = data.modules.filter(function (m) { return m.state === 'built'; }).length;
     var rows = data.modules.map(function (m) {
-      var t = m.tests || {};
-      var tests = t.total ? (t.passed + ' / ' + t.total + (t.failures + t.errors ? ' ✗' + (t.failures + t.errors) : '')) : '-';
+      var t = m.tests || {}, bad = (t.failures || 0) + (t.errors || 0);
+      var tests = t.total ? h('div', {'class': 'tests' + (bad ? ' red' : '')}, [
+        h('div', {'class': 'mini'}, [widthOf(h('span'), 100 * t.passed / t.total)]),
+        h('span', null, [t.passed + ' / ' + t.total + (bad ? '  ✗' + bad : '')])]) : h('span', {'class': 'dim'}, ['—']);
       return h('tr', {'class': 'module-' + m.state}, [
-        h('td', null, [String(m.phase)]), h('td', null, [h('code', null, [m.module])]),
-        h('td', null, [h('span', {'class': 'chip state-' + m.state}, [L['state_' + m.state] || m.state])]),
-        h('td', {'class': t.total && !t.green ? 'red' : null}, [tests]),
-        h('td', null, [m.state === 'built' ? verdictChip(L, m) : ''])
+        h('td', null, [h('span', {'class': 'phase'}, [String(m.phase)])]),
+        h('td', null, [h('code', null, [m.module])]),
+        h('td', null, [h('span', {'class': 'pill dot state-' + m.state}, [L['state_' + m.state] || m.state])]),
+        h('td', null, [tests]),
+        h('td', null, [m.state === 'built' ? verdictChip(L, m) : h('span', {'class': 'dim'}, ['—'])])
       ]);
     });
-    return h('section', {'class': 'card'}, [h('h2', null, [L.modules]), h('div', {'class': 'table'}, [h('table', null, [
-      h('thead', null, [h('tr', null, [h('th', null, [L.phase]), h('th', null, [L.modules]), h('th', null, ['']), h('th', null, [L.tests]), h('th', null, [L.verdict])])]),
-      h('tbody', null, rows)
-    ])])]);
+    return card(L.modules, h('span', {'class': 'count'}, [L.state_built + ' ' + built + ' / ' + data.modules.length]), [
+      h('div', {'class': 'table'}, [h('table', null, [
+        h('thead', null, [h('tr', null, [h('th', null, [L.phase]), h('th', null, [L.modules]), h('th', null, ['']),
+          h('th', null, [L.tests]), h('th', null, [L.verdict])])]),
+        h('tbody', null, rows)
+      ])])]);
   }
 
   /* The approval of the brief: a name and a scope, recorded against the brief's current text. */
@@ -160,49 +220,57 @@
         .then(function () { poll(true); })
         .catch(function (e) { message.textContent = String(e.message || e); });
     });
-    return h('section', {'class': 'card sign'}, [
-      h('h2', null, [L.sign_title]),
-      h('p', null, [data.brief.state === 'changed' ? L.sign_changed : L.sign_unsigned]),
+    return card(L.sign_title, null, [
+      h('p', {'class': 'lead'}, [data.brief.state === 'changed' ? L.sign_changed : L.sign_unsigned]),
       h('div', {'class': 'sign-row'}, [name, radios, button]),
-      h('p', {'class': 'muted small'}, [L.sign_note]),
+      h('p', {'class': 'note'}, [L.sign_note]),
       message
-    ]);
+    ], 'sign');
   }
 
   function mapCard(L) {
-    var card = h('section', {'class': 'card'}, [h('h2', null, [L.map])]);
+    var section = card(L.map, null, []);
     if (!estate || estate.mode === 'empty' || !estate.root) {
-      card.appendChild(h('p', {'class': 'muted'}, [L.map_empty]));
-      return card;
+      section.appendChild(h('p', {'class': 'empty'}, [L.map_empty]));
+      return section;
     }
-    card.appendChild(h('p', {'class': 'map-note muted'}, [L['map_' + estate.mode] || '']));
-    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    section.appendChild(h('p', {'class': 'note'}, [L['map_' + estate.mode] || '']));
+    var svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('id', 'map');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', L.map);
-    card.appendChild(svg);
+    section.appendChild(h('div', {'class': 'map-frame'}, [svg]));
     mapControl = ModernizeMap.render(svg, estate, {width: 1000, height: 420, otherLabel: L.other});
-    card.appendChild(h('div', {'class': 'legend'}, [
+    section.appendChild(h('div', {'class': 'legend'}, [
       h('span', null, [h('span', {'class': 'sw read'}), L.read]),
       h('span', null, [h('span', {'class': 'sw write'}), L.write]),
       estate.mode === 'topology' ? h('span', null, [h('span', {'class': 'sw entry'}), L.entry]) : null,
       estate.mode === 'topology' ? h('span', null, [h('span', {'class': 'sw dead'}), L.dead]) : null
     ]));
-    return card;
+    return section;
   }
 
   function activityCard(L) {
-    var card = h('section', {'class': 'card'}, [h('h2', null, [L.activity])]);
+    var section = card(L.activity, null, []);
     if (!recent.length) {
-      card.appendChild(h('p', {'class': 'muted'}, [L.no_activity]));
-      return card;
+      section.appendChild(h('p', {'class': 'empty'}, [L.no_activity]));
+      return section;
     }
-    card.appendChild(h('ul', {'class': 'activity'}, recent.slice().reverse().map(function (e) {
-      var time = new Date(e.t * 1000).toLocaleTimeString();
-      return h('li', null, [h('span', {'class': 'kind-' + e.kind}, [e.kind === 'write' ? L.write : L.read]), ' ', time, ' ', h('code', null, [e.path]),
-        e.xray ? h('span', {'class': 'xray', title: L.xray_hint}, [' x-ray']) : null]);
+    section.appendChild(h('ul', {'class': 'feed'}, recent.slice().reverse().map(function (e) {
+      var time = new Date(e.t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+      var name = e.path.split('/').pop();
+      return h('li', {'class': 'kind-' + e.kind}, [
+        h('span', {'class': 'feed-dot', 'aria-hidden': 'true'}),
+        h('div', {'class': 'feed-body'}, [
+          h('div', {'class': 'feed-top'}, [
+            h('span', {'class': 'feed-kind'}, [e.kind === 'write' ? L.write : L.read]),
+            h('span', {'class': 'feed-name', title: e.path}, [name]),
+            e.xray ? h('span', {'class': 'xray', title: L.xray_hint}, ['x-ray']) : null,
+            h('time', null, [time])]),
+          h('code', {'class': 'feed-path', title: e.path}, [e.path])])
+      ]);
     })));
-    return card;
+    return section;
   }
 
   function loadMap(signature) {

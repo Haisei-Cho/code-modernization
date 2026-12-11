@@ -461,6 +461,7 @@
   "dashboard.label.verdict": "検証",
   "dashboard.label.not_verified": "未検証",
   "dashboard.label.changed_since": "検証後に変更あり",
+  "dashboard.label.live": "接続中",
   "report.tab.proof": "証明",
   "next.harden_first": "{system} は「最初にセキュリティレビュー」が目的に含まれています。ほかの作業の前に、セキュリティを確認します。",
   "next.complete": "{system} は計画のモジュールがすべて証明され、セキュリティの確認も済みました。VERIFICATION.md への署名と、パッチの適用は人が判断します。",
