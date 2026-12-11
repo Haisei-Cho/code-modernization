@@ -106,7 +106,7 @@ def test_security_first_puts_hardening_before_the_map(workspace):
     workspace.system("billing", "INTENT.md", "PREFLIGHT.md", "ASSESSMENT.md")
     workspace.file("legacy/billing/A.java", "class A {}\n")
 
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-harden billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-harden billing"
 
     workspace.file("analysis/billing/SECURITY_FINDINGS.md", FINDINGS)
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-map billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-map billing"

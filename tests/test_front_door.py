@@ -33,8 +33,8 @@ def status(workspace, *args):
 
 # ---------------------------------------------------------------- host
 
-def test_commands_are_written_for_copilot_cli_by_default(workspace):
-    assert status(workspace)["next"]["command"] == "/modernize"
+def test_copilot_cli_commands_carry_the_plugin_name(workspace):
+    assert status(workspace)["next"]["command"] == "/code-modernization:modernize"
 
 
 def test_commands_are_written_for_vscode_with_the_plugin_name(workspace):
@@ -55,7 +55,7 @@ def test_reasons_never_hardcode_a_command(workspace):
 
     reason = status(workspace, "--host", "vscode")["next"]["reason"]
 
-    assert "/modernize" not in reason
+    assert "/modernize" not in reason and ":modernize" not in reason
 
 
 # ---------------------------------------------------------------- config
@@ -147,7 +147,7 @@ def test_status_shows_the_goal_and_the_next_command_carries_the_answers(workspac
     text = run_cli("status", cwd=workspace.root).out
 
     assert data["goal"] == "transform"
-    assert data["next"]["command"] == '/modernize-preflight billing "Spring Boot (Thymeleaf)" --source "C:/work/mailreader"'
+    assert data["next"]["command"] == '/code-modernization:modernize-preflight billing "Spring Boot (Thymeleaf)" --source "C:/work/mailreader"'
     assert "目的: 別の技術へ、少しずつ書き換える（transform）" in text
 
 
@@ -155,7 +155,7 @@ def test_source_is_not_repeated_once_the_code_is_in_place(workspace):
     write_intent(workspace, TRANSFORM)
     workspace.file("legacy/billing/Main.java", "class Main {}")
 
-    assert status(workspace)["next"]["command"] == '/modernize-preflight billing "Spring Boot (Thymeleaf)"'
+    assert status(workspace)["next"]["command"] == '/code-modernization:modernize-preflight billing "Spring Boot (Thymeleaf)"'
 
 
 def test_unsure_goes_back_to_the_front_door_after_the_assessment(workspace):
@@ -190,10 +190,10 @@ def test_transform_road_goes_through_build_verify_and_harden(workspace):
 
     assert result.code == 0
     assert [c.split()[0] for c in commands_in(result.out)] == [
-        "/modernize-preflight", "/modernize-assess", "/modernize-map", "/modernize-extract-rules", "/modernize-review",
-        "/modernize-brief", "/modernize-transform", "/modernize-verify", "/modernize-harden"]
+        "/code-modernization:modernize-preflight", "/code-modernization:modernize-assess", "/code-modernization:modernize-map", "/code-modernization:modernize-extract-rules", "/code-modernization:modernize-review",
+        "/code-modernization:modernize-brief", "/code-modernization:modernize-transform", "/code-modernization:modernize-verify", "/code-modernization:modernize-harden"]
     assert "人が判断するところ" in result.out
-    assert "**次のコマンド:** `/modernize-preflight billing" in result.out
+    assert "**次のコマンド:** `/code-modernization:modernize-preflight billing" in result.out
 
 
 def test_understand_road_stops_after_the_brief(workspace):
@@ -201,14 +201,14 @@ def test_understand_road_stops_after_the_brief(workspace):
 
     result = road(workspace)
 
-    assert commands_in(result.out)[-1] == "/modernize-brief billing"
+    assert commands_in(result.out)[-1] == "/code-modernization:modernize-brief billing"
     assert "コードは書き換えません" in result.out
 
 
 def test_unsure_road_is_preflight_and_assess_only(workspace):
     write_intent(workspace, {"goal": "unsure"})
 
-    assert commands_in(road(workspace).out) == ["/modernize-preflight billing", "/modernize-assess billing"]
+    assert commands_in(road(workspace).out) == ["/code-modernization:modernize-preflight billing", "/code-modernization:modernize-assess billing"]
 
 
 def test_security_first_puts_harden_right_after_assess(workspace):
@@ -216,8 +216,8 @@ def test_security_first_puts_harden_right_after_assess(workspace):
 
     steps = [c.split()[0] for c in commands_in(road(workspace).out)]
 
-    assert steps.index("/modernize-harden") == steps.index("/modernize-assess") + 1
-    assert steps.count("/modernize-harden") == 1
+    assert steps.index("/code-modernization:modernize-harden") == steps.index("/code-modernization:modernize-assess") + 1
+    assert steps.count("/code-modernization:modernize-harden") == 1
 
 
 def test_road_is_written_for_vscode(workspace):

@@ -39,7 +39,7 @@ message and stop. **Never modify anything under the legacy directory.** Stop any
 
 **Target toolchain.** The build must run where the plan says: `.modernize/config.json` → `build.mode` (Docker or local).
 For Spring Boot 4.2 + Java 21 in Docker, the tests run in `maven:3.9.9-eclipse-temurin-21` through `modules test`; with a
-local toolchain, `java -version` must show 21 or newer. If neither works, stop and point to `/modernize-preflight`.
+local toolchain, `java -version` must show 21 or newer. If neither works, stop and point to `/code-modernization:modernize-preflight`.
 
 **Target versions** come from the brief's target versions table; anything not supported and not decided is a question
 for the plan. A dependency with no row takes the newest compatible stable release the registry reports.
@@ -81,10 +81,10 @@ the rule ids it implements in a one-line comment. The module folder is a standal
    `modules test` again, confirm at least one test fails, restore the code, run it once more. Record
    `Canary: <the change> → <N> tests failed`. If nothing failed, strengthen the tests first.
 3. Run both on the same inputs: `verify serve <system> --side legacy` and `verify serve <system> --side new --module
-   <module>`, the inputs in `.modernize/inputs-<module>-dev.json` (the shape `/modernize-verify` describes), then
+   <module>`, the inputs in `.modernize/inputs-<module>-dev.json` (the shape `/code-modernization:modernize-verify` describes), then
    `verify record <system> --module <module> --inputs .modernize/inputs-<module>-dev.json --kind development`, and
    `verify stop <system>`. Do not fetch the pages yourself. These are the development cases; fix what differs that the
-   brief or the notes do not explain. The independent comparison is `/modernize-verify`'s job.
+   brief or the notes do not explain. The independent comparison is `/code-modernization:modernize-verify`'s job.
 
 Never edit `.modernize/config.json`: its `build` entry describes the legacy build, not the new one.
 

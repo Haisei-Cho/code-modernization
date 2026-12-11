@@ -212,4 +212,4 @@ def test_status_moves_on_to_map(workspace):
     workspace.system("billing", "INTENT.md", "PREFLIGHT.md")
     check(workspace, GOOD)
 
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-map billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-map billing"

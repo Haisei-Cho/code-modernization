@@ -341,18 +341,18 @@ def next_command(workspace):
 
 
 def test_built_modules_are_verified_then_fixed_or_followed(built):
-    assert next_command(built) == "/modernize-verify billing LogonAction"
+    assert next_command(built) == "/code-modernization:modernize-verify billing LogonAction"
 
     pack(built)
-    assert next_command(built) == "/modernize-transform billing Logon.jsp"
+    assert next_command(built) == "/code-modernization:modernize-transform billing Logon.jsp"
 
     built.file("modernized/billing/LogonAction/src/main/java/LogonService.java", "class LogonService { int changed; }\n")
-    assert next_command(built) == "/modernize-verify billing LogonAction"
+    assert next_command(built) == "/code-modernization:modernize-verify billing LogonAction"
 
     built.file("analysis/billing/equivalence/runs/clean.xml", junit([("demo.LogonServiceTest", "rule001_x", "failed")]))
     pack(built)
     data = run_cli("status", "--json", cwd=built.root).json()
-    assert data["next"]["command"] == "/modernize-transform billing LogonAction"
+    assert data["next"]["command"] == "/code-modernization:modernize-transform billing LogonAction"
     assert "NOT PROVEN" in data["next"]["reason"]
 
 

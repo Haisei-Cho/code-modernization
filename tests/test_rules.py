@@ -264,7 +264,7 @@ def test_next_step_is_review_when_p0_rules_need_a_person(workspace):
 
     data = run_cli("status", "--json", cwd=workspace.root).json()
 
-    assert data["next"]["command"] == "/modernize-review billing"
+    assert data["next"]["command"] == "/code-modernization:modernize-review billing"
     assert "1 件" in data["next"]["reason"]
 
 
@@ -273,4 +273,4 @@ def test_next_step_is_the_brief_when_nothing_is_flagged(workspace):
     workspace.file("analysis/billing/topology.json", json.dumps(FIXTURE, ensure_ascii=False))
     render(workspace, result_of(rule(), rule(name="表示", priority="P2", confidence="Low", source="src/LogonAction.java:11")))
 
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-brief billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-brief billing"

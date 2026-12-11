@@ -40,21 +40,21 @@ copilot plugin install code-modernization@code-modernization
 "chat.pluginLocations": { "<このリポジトリ>/plugin": true }
 ```
 
-VS Code ではコマンドがプラグイン名付きになります（例：`/code-modernization:modernize-status`）。プラグインが出す「次のコマンド」は、使っている環境の書き方で表示されます。
+コマンドは CLI・VS Code とも、プラグイン名付きで入力します（例：`/code-modernization:modernize-status`）。プラグインが出す「次のコマンド」も、この書き方でそのまま貼り付けられます。
 
 ---
 
 ## 3. はじめかた
 
 1. 作業用のフォルダを開きます（ここがワークスペースです）。
-2. Copilot に次のように入力します（CLI の書き方。VS Code では `/code-modernization:modernize`）：
+2. Copilot に次のように入力します：
 
    ```
-   /modernize <システム名> --source <コードの場所>
+   /code-modernization:modernize <システム名> --source <コードの場所>
    ```
 
 3. 「このコードをどうしたいですか？」などの質問に答えると、目的が `analysis/<システム>/INTENT.md` に記録され、全体の道筋と最初のコマンドが表示されます。
-4. あとは、各コマンドの最後に表示される「次のコマンド」に従って進めます。迷ったら `/modernize-status` でいつでも現在地と次のコマンドがわかります。
+4. あとは、各コマンドの最後に表示される「次のコマンド」に従って進めます。迷ったら `/code-modernization:modernize-status` でいつでも現在地と次のコマンドがわかります。
 
 `--source` はコードを**コピーしません**。`legacy/<システム>` から本当の場所へリンク（Windows ではジャンクション）を張るだけなので、巨大なリポジトリでもそのままです。
 
@@ -64,20 +64,20 @@ VS Code ではコマンドがプラグイン名付きになります（例：`/c
 
 | コマンド | 何をするか | 主な成果物 |
 |---|---|---|
-| `/modernize` | 入口。目的を聞き、道筋と最初のコマンドを示す | `INTENT.md`、`.modernize/config.json` |
-| `/modernize-status` | 現在地と次のコマンド（いつでも） | `REPORT.html` を更新 |
-| `/modernize-preflight` | 環境の確認。5 つの質問、ビルド環境の判定、旧システムのビルド証明 | `PREFLIGHT.md`、`BUILD_CHECK.json` |
-| `/modernize-assess` | アセスメント（規模・複雑度・負債・セキュリティ・推奨パターン）。`--portfolio <dir>` で複数システムの比較 | `ASSESSMENT.md`、`metrics.json`、`portfolio.html` |
-| `/modernize-map` | 構造のマップ（依存関係・データフロー・入口・業務フロー） | `topology.json`、`TOPOLOGY.html`、`*.mmd` |
-| `/modernize-extract-rules` | 業務ルールの抽出（Given/When/Then と根拠のコード行。別の agent が再確認） | `BUSINESS_RULES.md`、`DATA_OBJECTS.md` |
-| `/modernize-review` | 疑わしい業務ルールを人が判定 | `RULE_REVIEWS.json` / `.md` |
-| `/modernize-brief` | 計画（brief）の作成と承認（`--approve`） | `MODERNIZATION_BRIEF.md`、`BRIEF_APPROVAL.json` |
-| `/modernize-transform` | 別の技術への書き換え（モジュール単位、パイロットから） | `modernized/<システム>/<モジュール>/` |
-| `/modernize-uplift` | 同じ技術の新バージョンへの移行（ベースラインとの比較で証明） | `DELTA_CATALOG.md`、`BASELINE.md`、`modernized/<システム>-uplifted/` |
-| `/modernize-reimagine` | 新しいアーキテクチャで作り直し（仕様とアーキテクチャの 2 つの承認） | `AI_NATIVE_SPEC.md`、`REIMAGINED_ARCHITECTURE.md`、`modernized/<システム>-reimagined/` |
-| `/modernize-verify` | 独立した証明（テストの再実行、Canary、新旧比較）。判定はスクリプトが計算 | `VERIFICATION.md` / `.json` |
-| `/modernize-harden` | セキュリティの洗い出しと修正パッチ（適用は人が判断） | `SECURITY_FINDINGS.md`、`security_remediation.patch` |
-| `/modernize-panel` | 進捗ダッシュボードを開く | — |
+| `/code-modernization:modernize` | 入口。目的を聞き、道筋と最初のコマンドを示す | `INTENT.md`、`.modernize/config.json` |
+| `/code-modernization:modernize-status` | 現在地と次のコマンド（いつでも） | `REPORT.html` を更新 |
+| `/code-modernization:modernize-preflight` | 環境の確認。5 つの質問、ビルド環境の判定、旧システムのビルド証明 | `PREFLIGHT.md`、`BUILD_CHECK.json` |
+| `/code-modernization:modernize-assess` | アセスメント（規模・複雑度・負債・セキュリティ・推奨パターン）。`--portfolio <dir>` で複数システムの比較 | `ASSESSMENT.md`、`metrics.json`、`portfolio.html` |
+| `/code-modernization:modernize-map` | 構造のマップ（依存関係・データフロー・入口・業務フロー） | `topology.json`、`TOPOLOGY.html`、`*.mmd` |
+| `/code-modernization:modernize-extract-rules` | 業務ルールの抽出（Given/When/Then と根拠のコード行。別の agent が再確認） | `BUSINESS_RULES.md`、`DATA_OBJECTS.md` |
+| `/code-modernization:modernize-review` | 疑わしい業務ルールを人が判定 | `RULE_REVIEWS.json` / `.md` |
+| `/code-modernization:modernize-brief` | 計画（brief）の作成と承認（`--approve`） | `MODERNIZATION_BRIEF.md`、`BRIEF_APPROVAL.json` |
+| `/code-modernization:modernize-transform` | 別の技術への書き換え（モジュール単位、パイロットから） | `modernized/<システム>/<モジュール>/` |
+| `/code-modernization:modernize-uplift` | 同じ技術の新バージョンへの移行（ベースラインとの比較で証明） | `DELTA_CATALOG.md`、`BASELINE.md`、`modernized/<システム>-uplifted/` |
+| `/code-modernization:modernize-reimagine` | 新しいアーキテクチャで作り直し（仕様とアーキテクチャの 2 つの承認） | `AI_NATIVE_SPEC.md`、`REIMAGINED_ARCHITECTURE.md`、`modernized/<システム>-reimagined/` |
+| `/code-modernization:modernize-verify` | 独立した証明（テストの再実行、Canary、新旧比較）。判定はスクリプトが計算 | `VERIFICATION.md` / `.json` |
+| `/code-modernization:modernize-harden` | セキュリティの洗い出しと修正パッチ（適用は人が判断） | `SECURITY_FINDINGS.md`、`security_remediation.patch` |
+| `/code-modernization:modernize-panel` | 進捗ダッシュボードを開く | — |
 
 ### 典型的な流れ（書き換えの場合）
 
@@ -115,7 +115,7 @@ modernize → preflight → assess → map → extract-rules → (review) → br
 
 ## 6. ダッシュボード
 
-`/modernize-panel` で、ブラウザに日本語のダッシュボードが開きます（127.0.0.1 だけで動き、外からは見えません）。
+`/code-modernization:modernize-panel` で、ブラウザに日本語のダッシュボードが開きます（127.0.0.1 だけで動き、外からは見えません）。
 
 - 次のコマンド（**コピー**ボタン付き。CLI / VS Code の書き方を切り替えられます）
 - ステップの進み具合、モジュールごとの状態・テスト結果・**検証の判定**（PROVEN / PARTLY PROVEN / NOT PROVEN、「検証後に変更あり」）
@@ -123,13 +123,13 @@ modernize → preflight → assess → map → extract-rules → (review) → br
 - **いまの作業**：最近読み書きされたファイル（x-ray が添えられた読み取りには印）
 - **業務ルールのレビュー**（キー 1〜7）と、**計画の承認**
 
-設定の `panel` が `auto`（既定）なら、分析フォルダのあるワークスペースでセッションを始めたときに自動で起動し、セッションごとに 1 回だけブラウザが開きます。`command` なら `/modernize-panel` のときだけ、`off` なら起動しません。30 分見ていないと自動で止まります。
+設定の `panel` が `auto`（既定）なら、分析フォルダのあるワークスペースでセッションを始めたときに自動で起動し、セッションごとに 1 回だけブラウザが開きます。`command` なら `/code-modernization:modernize-panel` のときだけ、`off` なら起動しません。30 分見ていないと自動で止まります。
 
 ---
 
 ## 7. 設定（`.modernize/config.json`）
 
-`/modernize` の初回実行で作られます。手で編集しても、`config set <項目> <値>` でも変えられます。
+`/code-modernization:modernize` の初回実行で作られます。手で編集しても、`config set <項目> <値>` でも変えられます。
 
 | 項目 | 既定値 | 意味 |
 |---|---|---|
@@ -160,12 +160,12 @@ Copilot CLI で experimental 機能を有効にすると（`--experimental` ま�
 | 症状 | 対処 |
 |---|---|
 | 「Python 3.14 以上が見つかりません」 | Python 3.14 以上を入れて PATH に追加するか、`uv python install 3.14` |
-| ダッシュボードが自動で開かない | hook が動いていない可能性があります。`/modernize-panel` で開けます。VS Code では hooks が Preview です |
+| ダッシュボードが自動で開かない | hook が動いていない可能性があります。`/code-modernization:modernize-panel` で開けます。VS Code では hooks が Preview です |
 | x-ray が添えられない | 設定の `xray` が `true` か、hook が動いているかを確認してください。x-ray がなくても他の機能は動きます |
 | 「ビルドできる環境がありません」 | Docker Desktop を起動するか、表示された JDK / ビルドツールを入れてから preflight をやり直します（自動ではインストールしません） |
 | VS Code で表示されたコマンドが使えない | ダッシュボードで「Copilot CLI / VS Code」を切り替えるか、`/` を入力して一覧から選んでください |
 | ワークフローが使えない | Copilot CLI で experimental を有効にし、`workflows status` を確認。使えない場合は subagent の手順で同じ結果になります |
-| 判定が PARTLY / NOT PROVEN | `VERIFICATION.md` の理由を上から順に対応します。`/modernize-status` が次のコマンドを示します |
+| 判定が PARTLY / NOT PROVEN | `VERIFICATION.md` の理由を上から順に対応します。`/code-modernization:modernize-status` が次のコマンドを示します |
 
 ---
 

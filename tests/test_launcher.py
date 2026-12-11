@@ -20,7 +20,7 @@ def test_launcher_runs_status_in_japanese(launcher, workspace):
     result = run_launcher(launcher, "status", cwd=workspace.root)
 
     assert result.code == 0, result.err
-    assert "**次のコマンド:** `/modernize`" in result.out
+    assert "**次のコマンド:** `/code-modernization:modernize`" in result.out
 
 
 @pytest.mark.parametrize("launcher", LAUNCHERS, ids=IDS)
@@ -30,7 +30,7 @@ def test_launcher_passes_arguments_through(launcher, workspace):
     result = run_launcher(launcher, "status", "billing", "--json", cwd=workspace.root)
 
     assert result.code == 0, result.err
-    assert result.json()["next"]["command"] == "/modernize-preflight billing"
+    assert result.json()["next"]["command"] == "/code-modernization:modernize-preflight billing"
 
 
 def _isolated_env(fake_dir: Path, shell: str) -> dict[str, str]:

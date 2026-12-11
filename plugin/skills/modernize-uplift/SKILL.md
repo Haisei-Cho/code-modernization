@@ -53,7 +53,7 @@ Reuse `analysis/<system>/DELTA_CATALOG.md` if it exists and is newer than the so
 Write the cards exactly as that agent's format says (`### DELTA-NNN: …`, `**Category:**`, `**Sites:**`, `**Fix:**`,
 `**Blast radius:**`, `**Test before touch:**`), ranked by blast radius, the target versions table at the top. Run
 `uplift catalog-check <system>` (categories, fix kinds, every site exists in the legacy tree) until it passes. If the
-catalog says most of the code must change, stop and say this is a rewrite (`/modernize-transform`), not an uplift.
+catalog says most of the code must change, stop and say this is a rewrite (`/code-modernization:modernize-transform`), not an uplift.
 
 ## Step 3 — Baseline (the oracle), before touching code
 
@@ -99,4 +99,4 @@ independent verification of what was migrated, exactly as `status` printed it.
 ## When NOT to use this
 
 If the catalog shows the target forces most of the code to change (Python 2 to 3 with pervasive str/bytes, AngularJS to
-Angular, Struts 1 to Spring), it is a rewrite: use `/modernize-transform`.
+Angular, Struts 1 to Spring), it is a rewrite: use `/code-modernization:modernize-transform`.

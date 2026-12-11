@@ -20,7 +20,7 @@ GitHub Copilot（VS Code の Copilot Chat / Copilot CLI）で、レガシーコ�
   ④ 強化    harden（セキュリティの指摘と修正パッチ）
 ```
 
-各コマンドの最後に「次のコマンド」が表示されます。迷ったら `/modernize-status`。
+各コマンドの最後に「次のコマンド」が表示されます。迷ったら `/code-modernization:modernize-status`。
 
 ## 新旧の比べ方
 
@@ -62,28 +62,28 @@ copilot plugin install code-modernization@code-modernization
 
 ## 使い方
 
-作業用のフォルダを開き、Copilot に入力します（VS Code では `/code-modernization:modernize`）:
+作業用のフォルダを開き、Copilot に入力します（CLI・VS Code 共通）:
 
 ```
-/modernize <システム名> --source <コードの場所>
+/code-modernization:modernize <システム名> --source <コードの場所>
 ```
 
 `--source` はコードをコピーせず、`legacy/<システム名>` からリンクを張るだけです。
 
 | コマンド | 内容 |
 |---|---|
-| `/modernize` | 入口。目的を聞き、道筋と最初のコマンドを示す |
-| `/modernize-status` | 現在地と次のコマンド |
-| `/modernize-preflight` | 環境の確認と旧システムのビルド |
-| `/modernize-assess` | アセスメント（`--portfolio <dir>` で複数システムの比較） |
-| `/modernize-map` | 構造のマップ（`TOPOLOGY.html`） |
-| `/modernize-extract-rules` | 業務ルールの抽出 |
-| `/modernize-review` | 疑わしいルールを人が判定 |
-| `/modernize-brief` | 計画の作成と承認 |
-| `/modernize-transform` / `-uplift` / `-reimagine` | 移行 |
-| `/modernize-verify` | 新旧の比較と判定 |
-| `/modernize-harden` | セキュリティの指摘と修正パッチ |
-| `/modernize-panel` | 進捗ダッシュボード（ブラウザ。127.0.0.1 のみ） |
+| `/code-modernization:modernize` | 入口。目的を聞き、道筋と最初のコマンドを示す |
+| `/code-modernization:modernize-status` | 現在地と次のコマンド |
+| `/code-modernization:modernize-preflight` | 環境の確認と旧システムのビルド |
+| `/code-modernization:modernize-assess` | アセスメント（`--portfolio <dir>` で複数システムの比較） |
+| `/code-modernization:modernize-map` | 構造のマップ（`TOPOLOGY.html`） |
+| `/code-modernization:modernize-extract-rules` | 業務ルールの抽出 |
+| `/code-modernization:modernize-review` | 疑わしいルールを人が判定 |
+| `/code-modernization:modernize-brief` | 計画の作成と承認 |
+| `/code-modernization:modernize-transform` / `-uplift` / `-reimagine` | 移行 |
+| `/code-modernization:modernize-verify` | 新旧の比較と判定 |
+| `/code-modernization:modernize-harden` | セキュリティの指摘と修正パッチ |
+| `/code-modernization:modernize-panel` | 進捗ダッシュボード（ブラウザ。127.0.0.1 のみ） |
 
 詳しくは [利用ガイド](docs/USER_GUIDE.md) を参照してください。
 

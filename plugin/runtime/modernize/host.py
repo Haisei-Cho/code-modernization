@@ -1,7 +1,8 @@
 """Which Copilot the runtime is answering for, and how a command is written there.
 
-The same skill is typed differently in Copilot CLI (``/modernize-status``) and in VS Code, where plugin skills
-carry the plugin's name. Skills pass ``--host`` so every command the runtime prints can be pasted as it is.
+Copilot CLI and VS Code both run a plugin skill as ``/<plugin>:<skill>`` (``/code-modernization:modernize-status``),
+so every command the runtime prints carries the plugin's name and can be pasted as it is. Skills still pass ``--host``
+so the runtime knows where it is answering.
 """
 
 from __future__ import annotations
@@ -24,5 +25,4 @@ def resolve(value: str | None) -> str:
 
 def command(host: str, skill: str, *args: str) -> str:
     """The exact command line a person types in ``host`` to run ``skill`` with ``args``."""
-    head = f"/{PLUGIN_NAME}:{skill}" if host == "vscode" else f"/{skill}"
-    return " ".join([head, *args])
+    return " ".join([f"/{PLUGIN_NAME}:{skill}", *args])

@@ -7,7 +7,7 @@ def test_empty_workspace_points_to_the_front_door(workspace):
     result = run_cli("status", cwd=workspace.root)
 
     assert result.code == 0
-    assert "**次のコマンド:** `/modernize`" in result.out
+    assert "**次のコマンド:** `/code-modernization:modernize`" in result.out
     assert "まだ何も始まっていません" in result.out
 
 
@@ -18,7 +18,7 @@ def test_json_output_lists_stages_and_next_command(workspace):
     assert data["language"] == "ja"
     assert [s["id"] for s in data["stages"]][:5] == ["intent", "preflight", "assess", "map", "rules"]
     assert not any(s["done"] for s in data["stages"])
-    assert data["next"]["command"] == "/modernize"
+    assert data["next"]["command"] == "/code-modernization:modernize"
 
 
 def test_next_command_follows_the_first_missing_stage(workspace):
@@ -29,13 +29,13 @@ def test_next_command_follows_the_first_missing_stage(workspace):
     assert data["system"] == "billing"
     assert [s["done"] for s in data["stages"]][:2] == [True, False]
     assert not any(s["done"] for s in data["stages"][1:])
-    assert data["next"]["command"] == "/modernize-preflight billing"
+    assert data["next"]["command"] == "/code-modernization:modernize-preflight billing"
 
 
 def test_assess_is_next_after_preflight(workspace):
     workspace.system("billing", "INTENT.md", "PREFLIGHT.md")
 
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-assess billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-assess billing"
 
 
 def test_map_is_next_once_assessed(workspace):
@@ -43,7 +43,7 @@ def test_map_is_next_once_assessed(workspace):
 
     result = run_cli("status", cwd=workspace.root)
 
-    assert "`/modernize-map billing`" in result.out
+    assert "`/code-modernization:modernize-map billing`" in result.out
     assert result.out.count("完了") == 3
 
 
@@ -53,7 +53,7 @@ def test_system_found_only_under_legacy_dir(workspace):
     data = run_cli("status", "--json", cwd=workspace.root).json()
 
     assert data["systems"] == ["mailreader"]
-    assert data["next"]["command"] == "/modernize mailreader"
+    assert data["next"]["command"] == "/code-modernization:modernize mailreader"
 
 
 def test_configured_legacy_dir_is_used(workspace):
@@ -71,7 +71,7 @@ def test_several_systems_ask_which_one(workspace):
     data = run_cli("status", "--json", cwd=workspace.root).json()
 
     assert data["system"] is None
-    assert data["next"]["command"] == "/modernize-status <name>"
+    assert data["next"]["command"] == "/code-modernization:modernize-status <name>"
     assert "billing, payroll" in data["next"]["reason"]
 
 
@@ -80,7 +80,7 @@ def test_configured_system_wins_over_discovery(workspace):
     workspace.system("billing")
     workspace.system("payroll", "INTENT.md")
 
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-preflight payroll"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-preflight payroll"
 
 
 def test_explicit_system_argument(workspace):
