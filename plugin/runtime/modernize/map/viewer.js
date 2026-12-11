@@ -61,11 +61,29 @@
     flows.map(function (f, i) { return h('option', {value: String(i)}, [f.name + (f.persona ? '（' + f.persona + '）' : '')]); })));
   flowSelect.addEventListener('change', function () { flowIndex = Number(flowSelect.value); stepIndex = 0; showFlow(); });
 
-  hud.appendChild(h('section', {'class': 'panel'}, [
-    h('h1', null, [L.title]), h('div', {'class': 'muted'}, [String(topo.system || topo.root.name || '')]),
-    h('div', {'class': 'muted small'}, [L.hint])
+  function sv(tag, attrs, kids) {
+    var el = document.createElementNS('http://www.w3.org/2000/svg', tag), k;
+    for (k in attrs || {}) el.setAttribute(k, attrs[k]);
+    (kids || []).forEach(function (kid) { if (kid) el.appendChild(kid); });
+    return el;
+  }
+  var logo = sv('svg', {'class': 'logo', viewBox: '0 0 32 32', 'aria-hidden': 'true'}, [
+    sv('defs', null, [sv('linearGradient', {id: 'lg', x1: '0', y1: '0', x2: '1', y2: '1'}, [
+      sv('stop', {offset: '0', 'stop-color': '#6366f1'}), sv('stop', {offset: '1', 'stop-color': '#06b6d4'})])]),
+    sv('rect', {x: '1', y: '1', width: '30', height: '30', rx: '8', fill: 'url(#lg)'}),
+    sv('path', {d: 'M9 11h7M9 16h5M9 21h7', stroke: '#fff', 'stroke-opacity': '0.55', 'stroke-width': '2.2', 'stroke-linecap': 'round', fill: 'none'}),
+    sv('path', {d: 'M19 11l4 5-4 5', stroke: '#fff', 'stroke-width': '2.4', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'none'})
+  ]);
+  function stat(value, label) { return h('div', {'class': 'stat'}, [h('strong', null, [String(value)]), h('span', null, [label])]); }
+  hud.appendChild(h('section', {'class': 'brand'}, [
+    h('div', {'class': 'brand-row'}, [logo, h('div', null, [h('div', {'class': 'brand-name'}, ['code-modernization']),
+      h('div', {'class': 'brand-sub'}, [L.title])])]),
+    h('h1', null, [String(topo.system || topo.root.name || '')]),
+    h('div', {'class': 'stats'}, [stat((topo.edges || []).length, L.edges), stat((topo.entryPoints || []).length, L.entry),
+      stat(flows.length, L.flows)]),
+    h('p', {'class': 'hint'}, [L.hint])
   ]));
-  hud.appendChild(h('section', {'class': 'panel'}, [search, results]));
+  hud.appendChild(h('section', {'class': 'panel search'}, [search, results]));
   hud.appendChild(h('section', {'class': 'panel'}, [h('h2', null, [L.edges]), toggles,
     h('div', {'class': 'legend'}, [h('span', {'class': 'chip entry'}, ['▶ ' + L.entry]), h('span', {'class': 'chip dead'}, [L.dead])])]));
   if (flows.length) hud.appendChild(h('section', {'class': 'panel'}, [h('h2', null, [L.flows]), flowSelect]));
@@ -108,9 +126,12 @@
     if ((topo.entryPoints || []).indexOf(id) >= 0) badges.push(h('span', {'class': 'chip entry'}, ['▶ ' + L.entry]));
     if ((topo.deadEnds || []).indexOf(id) >= 0) badges.push(h('span', {'class': 'chip dead'}, [L.dead]));
     sidebar.appendChild(close);
-    sidebar.appendChild(h('h2', null, [n.name]));
-    sidebar.appendChild(h('div', {'class': 'muted small'}, [[n.kind, entry.domain && entry.domain.name, n.loc ? n.loc + ' ' + L.loc : null].filter(Boolean).join(' · ')]));
-    if (n.file) sidebar.appendChild(h('div', null, [h('code', null, [n.file])]));
+    sidebar.appendChild(h('div', {'class': 'eyebrow'}, [entry.domain ? entry.domain.name : '']));
+    sidebar.appendChild(h('h2', {'class': 'title'}, [n.name]));
+    sidebar.appendChild(h('div', {'class': 'meta'}, [n.kind, n.loc ? n.loc + ' ' + L.loc : null].filter(Boolean).map(function (x) {
+      return h('span', {'class': 'chip'}, [x]);
+    })));
+    if (n.file) sidebar.appendChild(h('div', {'class': 'file'}, [h('code', null, [n.file])]));
     if (badges.length) sidebar.appendChild(h('div', {'class': 'badges'}, badges));
     sidebar.appendChild(h('p', {'class': 'desc'}, [n.description || L.no_description]));
     connections(id).forEach(function (c) { sidebar.appendChild(c); });
@@ -127,11 +148,13 @@
     prev.disabled = stepIndex === 0; next.disabled = stepIndex >= steps.length - 1;
     prev.addEventListener('click', function () { stepIndex--; showFlow(); });
     next.addEventListener('click', function () { stepIndex++; showFlow(); });
-    sidebar.appendChild(h('h2', null, [flow.name]));
-    if (flow.persona) sidebar.appendChild(h('div', {'class': 'muted'}, [L.persona + ': ' + flow.persona]));
+    sidebar.appendChild(h('div', {'class': 'eyebrow'}, [L.flows]));
+    sidebar.appendChild(h('h2', {'class': 'title'}, [flow.name]));
+    if (flow.persona) sidebar.appendChild(h('div', {'class': 'meta'}, [h('span', {'class': 'chip'}, [L.persona + ': ' + flow.persona])]));
     if (flow.description) sidebar.appendChild(h('p', {'class': 'desc'}, [flow.description]));
     sidebar.appendChild(h('ol', {'class': 'flow'}, steps.map(function (s, i) {
-      var item = h('li', {'class': i === stepIndex ? 'current' : null}, [s.label]);
+      var item = h('li', {'class': i < stepIndex ? 'done' : i === stepIndex ? 'current' : null}, [
+        h('span', {'class': 'node', 'aria-hidden': 'true'}, [String(i + 1)]), h('span', null, [s.label])]);
       item.addEventListener('click', function () { stepIndex = i; showFlow(); });
       return item;
     })));
