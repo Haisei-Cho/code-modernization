@@ -114,12 +114,12 @@ def test_a_hostile_ledger_is_read_without_trusting_it(rules):
 
 
 def test_status_moves_from_review_to_the_brief_once_everything_flagged_is_decided(rules):
-    assert run_cli("status", "--json", cwd=rules.root).json()["next"]["command"] == "/modernize-review billing"
+    assert run_cli("status", "--json", cwd=rules.root).json()["next"]["command"] == "/code-modernization:modernize-review billing"
 
     rules.file("a.json", json.dumps([{"rule": "RULE-001", "verdict": "confirmed"}, {"rule": "RULE-002", "verdict": "discuss"}]))
     run_cli("review", "record", "billing", "--file", "a.json", cwd=rules.root)
 
-    assert run_cli("status", "--json", cwd=rules.root).json()["next"]["command"] == "/modernize-brief billing"
+    assert run_cli("status", "--json", cwd=rules.root).json()["next"]["command"] == "/code-modernization:modernize-brief billing"
 
 
 def test_parallel_writers_do_not_lose_each_others_verdicts(rules):

@@ -102,7 +102,7 @@ Run `brief check <system>` and fix everything it reports until it passes.
 
 Run `report build <system>`. Summarize the brief in Japanese (objective, phases with their commands and modules, the
 blockers and open questions) and **stop**: nothing else happens until a person approves. Tell them how: run this
-command again with `--approve`, or sign in the dashboard (`/modernize-panel`), and that approving records the brief's
+command again with `--approve`, or sign in the dashboard (`/code-modernization:modernize-panel`), and that approving records the brief's
 current text (editing it afterwards needs a new approval). 「異論なし」 is not approval.
 
 ## Approval (`--approve`)

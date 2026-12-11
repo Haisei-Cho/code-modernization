@@ -80,7 +80,7 @@ def test_state_api_matches_status(server, workspace):
     assert status == 200
     assert data["system"] == "billing"
     assert data["next"]["commands"] == {"vscode": "/code-modernization:modernize-preflight billing",
-                                        "cli": "/modernize-preflight billing"}
+                                        "cli": "/code-modernization:modernize-preflight billing"}
     assert data["labels"]["next"] == "次のコマンド"
     assert [s["done"] for s in data["stages"]][:3] == [True, False, False]
     assert not any(s["done"] for s in data["stages"][1:])
@@ -94,7 +94,7 @@ def test_state_signature_changes_when_files_change(server, workspace):
     second = json.loads(get(server + "api/state")[2])
 
     assert second["signature"] != first
-    assert second["next"]["command"] == "/modernize-assess billing"
+    assert second["next"]["command"] == "/code-modernization:modernize-assess billing"
 
 
 def test_requests_for_another_host_name_are_refused(server):

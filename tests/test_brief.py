@@ -107,7 +107,7 @@ def test_editing_the_brief_after_approval_voids_it(planned):
     state = run_cli("brief", "state", cwd=planned.root)
 
     assert state.code == 1 and "承認後に変更" in state.out
-    assert next_command(planned) == "/modernize-brief billing --approve"
+    assert next_command(planned) == "/code-modernization:modernize-brief billing --approve"
 
 
 @pytest.mark.parametrize("args", [["--name", " ", "--covers", "full"], ["--name", "x" * 81, "--covers", "full"]])
@@ -166,14 +166,14 @@ def test_a_p0_rule_under_discussion_stops_its_module_and_wrong_rules_are_named(p
 
 def test_next_steps_follow_the_brief(planned):
     (planned.root / "analysis/billing/MODERNIZATION_BRIEF.md").unlink()
-    assert next_command(planned) == "/modernize-brief billing"
+    assert next_command(planned) == "/code-modernization:modernize-brief billing"
 
     planned.file("analysis/billing/MODERNIZATION_BRIEF.md", BRIEF)
-    assert next_command(planned) == "/modernize-brief billing --approve"
+    assert next_command(planned) == "/code-modernization:modernize-brief billing --approve"
 
     run_cli("brief", "sign", "billing", "--name", "山田", "--covers", "phase1", cwd=planned.root)
     data = run_cli("status", "--json", cwd=planned.root).json()
-    assert data["next"]["command"] == "/modernize-transform billing LogonAction"
+    assert data["next"]["command"] == "/code-modernization:modernize-transform billing LogonAction"
     assert "ログオン（パイロット）" in data["next"]["reason"]
     assert {"id": "brief", "artifact": "MODERNIZATION_BRIEF.md", "done": True} in data["stages"]
 
@@ -182,7 +182,7 @@ def test_understand_stops_after_the_brief(planned):
     planned.file("analysis/billing/intent.json", json.dumps({"goal": "understand"}))
     run_cli("brief", "sign", "billing", "--name", "山田", "--covers", "full", cwd=planned.root)
 
-    assert next_command(planned) == "/modernize-status billing"
+    assert next_command(planned) == "/code-modernization:modernize-status billing"
 
 
 # ---------------------------------------------------------------- dashboard

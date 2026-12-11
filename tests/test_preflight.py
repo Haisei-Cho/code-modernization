@@ -282,4 +282,4 @@ def test_status_moves_on_to_assess_after_preflight(workspace):
     workspace.system("billing", "INTENT.md")
     write_findings(workspace, FINDINGS)
 
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-assess billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-assess billing"

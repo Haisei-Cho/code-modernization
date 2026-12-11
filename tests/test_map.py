@@ -153,20 +153,20 @@ def test_render_refuses_a_broken_topology(workspace):
 
 def test_map_stage_and_next_step(workspace):
     workspace.system("billing", "INTENT.md", "PREFLIGHT.md", "ASSESSMENT.md")
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize-map billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize-map billing"
 
     put(workspace, FIXTURE)
 
     data = run_cli("status", "--json", cwd=workspace.root).json()
     assert {"id": "map", "artifact": "topology.json", "done": True} in data["stages"]
-    assert data["next"]["command"] == "/modernize-extract-rules billing"
+    assert data["next"]["command"] == "/code-modernization:modernize-extract-rules billing"
 
 
 def test_unsure_goal_still_returns_to_the_front_door_before_the_map(workspace):
     workspace.file("analysis/billing/intent.json", json.dumps({"goal": "unsure"}))
     workspace.system("billing", "INTENT.md", "PREFLIGHT.md", "ASSESSMENT.md")
 
-    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/modernize billing"
+    assert run_cli("status", "--json", cwd=workspace.root).json()["next"]["command"] == "/code-modernization:modernize billing"
 
 
 def test_report_gets_a_map_tab(workspace):

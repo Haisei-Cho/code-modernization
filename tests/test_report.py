@@ -50,7 +50,7 @@ def test_report_shows_the_next_command_and_stages_in_japanese(workspace):
 
     assert '<html lang="ja">' in html
     assert "<title>モダナイゼーション レポート — billing</title>" in html
-    assert data["next"]["command"] == "/modernize-assess billing"
+    assert data["next"]["command"] == "/code-modernization:modernize-assess billing"
     assert "アセスメントがまだです" in data["next"]["reason"]
     assert [(s["label"], s["done"]) for s in data["stages"]][:4] == [
         ("目的の確認", True), ("事前確認（preflight）", True), ("アセスメント", False), ("構造のマップ", False)]

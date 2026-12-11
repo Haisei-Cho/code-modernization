@@ -32,7 +32,7 @@ Run `review list <system> --scope <scope> --json`. It returns the rules not deci
 their statement, Given/When/Then, citation, suspected defect and SME question, and how many are already decided. Say
 how many rules will be asked (about a minute per ten). If none is left, say so and go to step 4.
 
-Tell the person once that the same review works in the dashboard (`/modernize-panel`, then 「レビューを始める」), with
+Tell the person once that the same review works in the dashboard (`/code-modernization:modernize-panel`, then 「レビューを始める」), with
 the keys 1–7 and the cited code shown beside each card; both write the same file.
 
 ## 2 — Ask
