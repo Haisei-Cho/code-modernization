@@ -5,11 +5,22 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from . import features, flow, harden, packs, project
+from . import features, flow, harden, packs, project, proof
 from .core import CONFIG, EVIDENCE, FEATURES, Problem, inside, read, write_text
 
 PREFIX = "/code-modernization:"
 LABEL = {"baseline": "基準を固定", "migrate": "実装", "verify": "比較", "decide": "差異の判断", "done": "完了"}
+
+
+HINTS = {"tests": "commands.test と testReports を登録する", "rules": "シナリオに、確かめる規則の ID（rules）を付ける",
+         "same": "差異を直すか、理由を書いて受け入れる（`cm accept`）", "fresh": "`cm probe` で、基準に無い入力を 10 操作以上、旧と新で比べる",
+         "canary": "commands.canary を登録する（わざと壊して試験が落ちるか）", "untouched": "旧コードの変更を確認する（`cm doctor`）",
+         "baseline": "基準を取り直す（`cm baseline --restart`）"}
+
+
+def HINT_FOR(row: dict) -> list[str]:
+    checks = (row.get("proof") or {}).get("checks", [])
+    return [f"{c['name']}: {HINTS.get(c['id'], c['detail'])}" for c in checks if c["status"] != "pass"]
 
 
 def model(home: Path) -> dict:
@@ -38,8 +49,10 @@ def model(home: Path) -> dict:
     rows = []
     for f in features.active(doc):
         row = {"id": f["id"], "name": f["name"], **flow.stage(home, cfg, g, f)}
-        if row["stage"] == "done":
+        if row["stage"] in ("done", "decide"):
             row["hardening"] = harden.state(home, f["id"])
+        row["proof"] = proof.current(home, f["id"])
+        row["todo"] = HINT_FOR(row)
         rows.append(row)
     done = {r["id"] for r in rows if r["stage"] == "done"}
     order = features.order(g, doc, skip=done)
@@ -50,8 +63,14 @@ def model(home: Path) -> dict:
         nxt = {"command": f"{PREFIX}modernize-{r['stage'] if r['stage'] != 'decide' else 'verify'} {r['id']}",
                "reason": f"{r['id']} {r['name']}: {r['detail']}（新規モジュール {len(item['new'])}、再利用 {len(item['reused'])}）"}
         break
+    if nxt["command"] is None:  # everything is compared: the next work is whatever the proof still lacks
+        for r in rows:
+            if r["todo"]:
+                nxt = {"command": f"{PREFIX}modernize-verify {r['id']}", "reason": f"{r['id']} {r['name']}: 検収は済みましたが、証明に穴があります。{r['todo'][0]}"}
+                break
+    proven = [r for r in rows if (r.get("proof") or {}).get("verdict") == "PROVEN"]
     return {**base, "phase": "migrate" if order else "finished", "features": rows, "order": order, "gaps": g["gaps"], "next": nxt,
-            "counts": {"total": len(rows), "done": len(done)}}
+            "counts": {"total": len(rows), "done": len(done), "proven": len(proven)}}
 
 
 def report(home: Path, data: dict) -> Path:
@@ -61,7 +80,7 @@ def report(home: Path, data: dict) -> Path:
     packs_html = "".join(f"<li>{e(p['title'])} <small>({e(p['reason'])})</small></li>" for p in data["active"]) or "<li>有効なパックはありません</li>"
     gaps = "".join(f"<li>{e(g)}</li>" for g in data.get("gaps", [])[:30])
     counts = data.get("counts")
-    progress = f"{counts['done']} / {counts['total']} 機能が完了" if counts else "—"
+    progress = f"{counts['done']} / {counts['total']} 機能が完了（証明済み {counts.get('proven', 0)}）" if counts else "—"
     page = f"""<!doctype html><html lang="ja"><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>{e(str(data['system'] or 'code-modernization'))}</title>
 <style>body{{font:15px/1.6 system-ui,'Yu Gothic UI',sans-serif;margin:2rem auto;max-width:960px;padding:0 1rem;color:#1b1f24}}
 h1{{font-size:1.4rem}}.next{{background:#eef6ff;border-left:4px solid #2f6fdb;padding:.8rem 1rem;margin:1rem 0}}

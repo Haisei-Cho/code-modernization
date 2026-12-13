@@ -16,6 +16,7 @@ DATA = ("read", "write")
 def graph(home: Path) -> dict:
     """Merge every evidence file (detector output and validated agent reports) into one graph."""
     entries: dict[str, dict] = {}
+    rules: dict[str, dict] = {}
     edges: list[dict] = []
     gaps: list[str] = []
     seen: set[tuple] = set()
@@ -24,13 +25,15 @@ def graph(home: Path) -> dict:
         data = read(file)
         for e in data.get("entries", []):
             entries.setdefault(e["id"], e)
+        for r in data.get("rules", []):
+            rules.setdefault(r["id"], r)
         for e in data.get("edges", []):
             key = (e["from"], e["to"], e["kind"])
             if key not in seen:
                 seen.add(key)
                 edges.append(e)
         gaps += data.get("gaps", [])
-    return {"entries": entries, "edges": edges, "gaps": sorted(set(gaps))}
+    return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps))}
 
 
 def closure(g: dict, entry_ids: list[str]) -> tuple[list[str], list[str]]:

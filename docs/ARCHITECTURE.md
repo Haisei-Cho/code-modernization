@@ -31,6 +31,11 @@ GitHub Copilot CLI で、レガシーシステムを**機能単位**で新しい
 │  - flow     : 機能ごとの baseline / migrate / verify / accept、失効  │
 │  - harden   : 強化の指摘の検査と記録                                │
 │  - hook     : subagentStop の報告を検査して証拠に保存               │
+│  - proof    : 機能ごとの証明（7 つの確認から判定を計算）、probe        │
+│  - guard    : 旧コードの封印（取り込み時の内容と比べて変更を検出）       │
+│  - doctor   : 事前の点検（起動・リセット・試験・canary・権限）          │
+│  - assess   : 規模・入口・モジュール・多くから使われる箇所の概況         │
+│  - dashboard: ライブ画面（`cm serve`。2 秒ごとに更新、読み取り専用）    │
 │  - status   : 現在地の計算と REPORT.html の再生成                   │
 ├─ パック層（技術ごと。差し替え・追加できる）───────────────────┤
 │ skills/pack-<id>/ : SKILL.md + pack.json + references/ + scripts/ │
@@ -52,6 +57,7 @@ modernize-discover ② 機能一覧     資料と、コードと、動いてい�
         │ modernize-baseline ③ 旧システムでシナリオを実行し、基準を固定  │
         │ modernize-migrate  ④ 新コードを実装し、変更ファイルを登録      │
         │ modernize-verify   ⑤ 新旧を比較し、判定を計算                 │ 差異があれば [人: G3]
+        │                    ⑤' 基準に無い入力で比べ（probe）、証明を計算 │
         └─────────────────────────────────────────────────────────┘
 modernize-harden    ⑥ 完了した機能の新コードを強化し、再登録・再比較で挙動不変を確かめる
 modernize-status   いつでも  現在地・次の操作・REPORT.html
@@ -71,6 +77,11 @@ modernize-status   いつでも  現在地・次の操作・REPORT.html
 | `migration/<機能ID>/result.json` | 比較結果と判定 | `cm verify` |
 | `migration/<機能ID>/acceptance.json` | 受け入れた差異と理由（G3） | `cm accept` |
 | `migration/<機能ID>/hardening.json` | 強化の指摘と状態 | `cm harden` |
+| `migration/<機能ID>/probe.json`、`probe-scenarios.json` | 基準に無い入力での新旧の比較 | `cm probe` |
+| `migration/<機能ID>/proof.json` | 証明（7 つの確認と判定） | `cm verify` / `probe` / `accept` / `proof` |
+| `analysis/assessment.json` | 規模と構造の概況 | `cm assess` |
+| `.modernize/state/events.jsonl` | 動きの履歴（コマンド、結果、一言） | `cm`（自動）。ライブ画面が読む |
+| `.modernize/state/seal.json`、`doctor.json` | 旧コードの封印、事前点検の結果 | `cm doctor` |
 | `analysis/sources/*.json` | 資料の候補、巡回の結果、食い違い | `cm sources`、`cm features derive` |
 | `REPORT.html` | 進捗と次の操作 | `cm report` |
 
@@ -84,6 +95,10 @@ modernize-status   いつでも  現在地・次の操作・REPORT.html
 | `sources documents/crawl/all` | ② | 資料の候補の抽出、旧システムの GET 巡回 |
 | `hook subagent-stop` | ② | 宿主の hook が呼ぶ。agent の報告を自動で検査・保存 |
 | `harden <ID>` | ⑥ | 強化の指摘を、登録ファイルの実在の行と照合して記録 |
+| `doctor [--run] [--reseal]` | ① | 事前の点検と、旧コードの封印 |
+| `probe <ID>` / `proof <ID>` | ⑤ | 基準に無い入力での比較 / 証明の計算 |
+| `assess` | ② | 規模・入口・モジュールの概況 |
+| `serve [--open]` | いつでも | ライブ画面（http://127.0.0.1:8765/） |
 | `guide <段階>` | 全般 | コアとパックの指針を出力する |
 | `features derive/check/show/confirm/order` | ② | 機能一覧の導出・被覆検査・確定・順序の提案 |
 | `baseline <ID>` | ③ | 旧システムでシナリオを実行し基準を固定（`--restart` で取り直し） |
@@ -151,6 +166,22 @@ modernize-status   いつでも  現在地・次の操作・REPORT.html
 4. **更新を伴うシナリオは、リセットできるテスト環境だけで実行する。** G1 で確認し、`config` に `testOnly` を記録する。リセットとデータ観測は登録したコマンド（`reset` / `observe`）で行う。
 5. **基準は固定する。** 変更するには新しいシナリオと基準が要る。旧システム側の揺れ（drift）は、旧に 2 回当てて検出する。
 
+### 証明（機能ごと）
+
+差異が 0 でも、それは基準に入れた入力での話にすぎない。`cm` は、次の 7 つの確認を**ディスク上の証拠から**計算し、判定を出す（`migration/<ID>/proof.json`）。
+
+| # | 確認 | 満たす条件 |
+|---|---|---|
+| 1 | 新側の試験が実行された | 試験の報告（JUnit XML）の件数が 1 以上で、失敗が 0 |
+| 2 | 機能の規則が、シナリオで確かめられた | 機能に結び付く規則がすべて、いずれかのシナリオの `rules` に挙がっている |
+| 3 | 基準と同じ振る舞い | 差異が 0、または全件が理由付きで受け入れ済み |
+| 4 | 基準に無い入力で、旧と新が一致 | `cm probe` が 10 操作以上を旧と新に実行し、差異 0（旧が正解。基準は要らない） |
+| 5 | 試験が落ちうる（canary） | わざと壊すと試験が落ち、実装が元に戻った |
+| 6 | 旧コードが変更されていない | 取り込み時に記録した内容（封印）と一致 |
+| 7 | 基準が安定している | 旧に 2 回当てて揺れ 0、機能の範囲が変わっていない |
+
+判定は、**PROVEN**（すべて満たす）、**NOT PROVEN**（失敗が 1 つでもある）、**PARTLY PROVEN**（失敗はないが、満たせていない確認がある。何が足りないかを一覧する）。穴を人が「問題なし」にすることはできない。実装や基準が変われば、保存済みの証明は古いものとして表示されない。
+
 ## 7. 回帰と失効
 
 - **機能ごとの指紋（fingerprint）** = その機能の入口・必要モジュール・規則の要約。一覧全体のハッシュは使わない。機能 A の名前を直しても、機能 B の基準は失効しない。
@@ -190,7 +221,8 @@ agent が作るのは**提案**だけである。保存する前に `cm` が形�
 - 新側の試験: 終了値に加え、JUnit XML の件数（0 件は失敗）と canary（わざと壊して落ちるか、実装が元に戻ったか）
 - 機能ごとの指紋、新コード側のファイル登録による自動の失効、差異の受け入れ（理由必須）、強化（`cm harden`）、`cm status` と `REPORT.html`
 - パック: Struts 1（旧側。検出スクリプトと 5 段階の指針）、Spring Boot（新側。4 段階の指針と CSRF トークンの正規化）
-- 63 件のテスト
+- 証明（7 つの確認、probe、旧コードの封印）、事前点検（`cm doctor`）、概況（`cm assess`）、動きの履歴、ライブ画面（`cm serve`: 2 秒ごとに更新、読み取り専用、127.0.0.1 のみ。画面の script は Node で実際に描画して検査）
+- 76 件のテスト
 
 ### 既知の限界
 
@@ -199,5 +231,7 @@ agent が作るのは**提案**だけである。保存する前に `cm` が形�
 | ブラウザ観測の実機確認 | `browser_probe.py` は Playwright が必要で、テストでは差し替えて確認している（実ブラウザでの自動試験は無い） |
 | `subagentStop` hook の配置先 | プラグインのインストール先を示す変数が Copilot CLI の文書に無いため、`hooks.json` は複数の環境変数とインストール先の探索で `cm` を見つける。実機での確認が要る。hook が動かない環境では `cm evidence add` で同じ検査を手で行える |
 | 巡回 | 匿名で到達できる画面だけ。ログイン後の画面は `gaps` に出て、人が答える |
+| ライブ画面 | 2 秒ごとの取得（ポーリング）。画面の撮影や、新旧の画面の並べての比較表示は無い。実機のブラウザでの目視確認は人が行う |
+| 規則の抽出 | 規則は検出スクリプトと agent の報告から来る。規則を Given/When/Then の形で網羅的に取る専用の段階は無い |
 | 資料の形式 | md / txt / csv / tsv / xlsx。Word・PDF・Excel の古い形式は `gaps` にして agent が読む |
 | 新側のパック | Spring Boot のみ。他の技術は `create-pack` で足す |

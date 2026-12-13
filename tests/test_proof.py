@@ -1,0 +1,198 @@
+"""Proof grading, fresh-input probes, the source seal, doctor, assess, the event log and the live page."""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from cm import dashboard
+from conftest import FakeSystem, Home
+from test_flow import ready, register, routes, stage  # noqa: F401
+from test_next import junit, set_target
+
+
+def verified(home: Home):
+    home.cm("baseline", "F-001")
+    register(home)
+    assert home.cm("verify", "F-001").code == 0
+
+
+def proof_of(home: Home):
+    return home.cm("proof", "F-001").json()
+
+
+def by_id(record) -> dict:
+    return {c["name"]: c["status"] for c in record["checks"]}
+
+
+def probe_doc(home: Home, n: int, rules=()):
+    steps = [{"id": f"s{i}", "path": "/order.do?method=form"} for i in range(n)]
+    return {"scenarios": [{"id": "extra", "entries": home.entries[:1], "writes": False, "steps": steps, "rules": list(rules)}]}
+
+
+def test_a_verified_feature_is_only_partly_proven_and_each_gap_says_what_is_missing(ready: Home):
+    verified(ready)
+    out = ready.cm("proof", "F-001")
+    assert out.code == 1
+    record = out.json()
+    assert record["verdict"] == "PARTLY PROVEN"
+    status = by_id(record)
+    assert status["基準と同じ振る舞い"] == "pass" and status["基準が安定している"] == "pass" and status["旧コードが変更されていない"] == "pass"
+    assert status["試験が落ちうる（canary）"] == "gap"
+    assert next(c for c in record["checks"] if "基準に無い入力" in c["name"])["status"] == "gap"
+    row = stage(ready)
+    assert row["proof"]["verdict"] == "PARTLY PROVEN" and any("probe" in t for t in row["todo"])
+
+
+def test_every_gap_closed_makes_it_proven(ready: Home):
+    writer = "import pathlib;pathlib.Path('reports').mkdir(exist_ok=True);pathlib.Path('reports/r.xml').write_text('%s')" % junit(4)
+    set_target(ready, testReports=["reports/*.xml"], commands={"test": [sys.executable, "-c", writer], "canary": [sys.executable, "-c", "pass"]})
+    verified(ready)
+    rules = [r["id"] for f in (ready.root / "analysis/evidence").glob("detect-*.json") for r in json.loads(f.read_text(encoding="utf-8"))["rules"]]
+    ready.json_file("p.json", probe_doc(ready, 10, rules=rules))
+    out = ready.cm("probe", "F-001", "--file", str(ready.root / "p.json"))
+    assert out.code == 0, out.out + out.err
+    record = proof_of(ready)
+    gaps = [c["name"] for c in record["checks"] if c["status"] != "pass"]
+    assert record["verdict"] == "PROVEN", gaps
+    assert stage(ready)["proof"]["verdict"] == "PROVEN"
+    assert rules is not None
+
+
+def test_a_probe_with_too_few_operations_or_a_difference_does_not_prove(ready: Home, systems):
+    _, new = systems
+    verified(ready)
+    ready.json_file("p.json", probe_doc(ready, 3))
+    assert ready.cm("probe", "F-001", "--file", str(ready.root / "p.json")).code == 0
+    fresh = next(c for c in proof_of(ready)["checks"] if "基準に無い入力" in c["name"])
+    assert fresh["status"] == "gap" and "3 操作" in fresh["detail"]
+
+    new.routes[("GET", "/order.do?method=form")] = lambda s: (200, {"Content-Type": "text/html"}, "<html>different</html>")
+    ready.json_file("p.json", probe_doc(ready, 12))
+    out = ready.cm("probe", "F-001", "--file", str(ready.root / "p.json"))
+    assert out.code == 1 and out.json()["differences"]
+    assert proof_of(ready)["verdict"] == "NOT PROVEN"
+
+
+def test_probe_ids_must_not_reuse_baseline_ids_and_rules_must_exist(ready: Home):
+    verified(ready)
+    doc = probe_doc(ready, 10)
+    doc["scenarios"][0]["id"] = "cancel"
+    ready.json_file("p.json", doc)
+    assert "重なっています" in ready.cm("probe", "F-001", "--file", str(ready.root / "p.json")).err
+    doc = probe_doc(ready, 10, rules=["V-nonexistent"])
+    ready.json_file("p.json", doc)
+    assert "証拠にない規則" in ready.cm("probe", "F-001", "--file", str(ready.root / "p.json")).err
+
+
+def test_changing_the_legacy_code_makes_the_proof_fail_until_a_person_accepts_it(ready: Home):
+    verified(ready)
+    assert by_id(proof_of(ready))["旧コードが変更されていない"] == "pass"
+    ready.file("legacy/orders/src/app/LogonAction.java", "// edited by mistake\n")
+    record = proof_of(ready)
+    assert record["verdict"] == "NOT PROVEN"
+    assert by_id(record)["旧コードが変更されていない"] == "fail"
+    assert ready.cm("doctor").code == 1
+    ready.cm("doctor", "--reseal")
+    assert by_id(proof_of(ready))["旧コードが変更されていない"] == "pass"
+
+
+def test_a_change_to_the_registered_code_makes_the_saved_proof_stale(ready: Home):
+    verified(ready)
+    ready.cm("proof", "F-001")
+    assert stage(ready)["proof"] is not None
+    ready.file("modernized/orders/src/OrderController.java", "class OrderController { /* changed */ }\n")
+    assert stage(ready)["proof"] is None  # the page must not show a verdict about code that is no longer there
+
+
+def test_rules_named_by_no_scenario_are_a_gap_and_naming_them_closes_it(ready: Home):
+    ready.json_file("analysis/evidence/agent-rule.json", {"component": "old-web", "source": "t", "entries": [], "edges": [], "gaps": [], "rules": [
+        {"id": "R-1", "text": "出荷済みは取消できない", "module": ready.read("analysis/evidence/" + next(f.name for f in (ready.root / "analysis/evidence").glob("detect-*.json")))["entries"][0]["module"],
+         "path": "legacy/orders/src/app/OrderAction.java", "line": 1, "component": "old-web"}]})
+    graph_modules = {e["module"] for f in (ready.root / "analysis/evidence").glob("detect-*.json") for e in json.loads(f.read_text(encoding="utf-8"))["entries"]}
+    rule = json.loads((ready.root / "analysis/evidence/agent-rule.json").read_text(encoding="utf-8"))["rules"][0]
+    assert rule["module"] in graph_modules
+    # attach the rule to the module the feature starts from
+    module = next(e["module"] for f in (ready.root / "analysis/evidence").glob("detect-*.json") for e in json.loads(f.read_text(encoding="utf-8"))["entries"] if e["id"] == ready.entries[0])
+    data = ready.read("analysis/evidence/agent-rule.json")
+    data["rules"][0]["module"] = module
+    ready.json_file("analysis/evidence/agent-rule.json", data)
+    verified(ready)
+    rules = next(c for c in proof_of(ready)["checks"] if "規則" in c["name"])
+    assert rules["status"] == "gap" and "R-1" in rules["detail"]
+    doc = ready.read("migration/F-001/scenarios.json")
+    detected = [r["id"] for f in (ready.root / "analysis/evidence").glob("detect-*.json") for r in json.loads(f.read_text(encoding="utf-8"))["rules"]]
+    assert "V-" in "".join(detected) and "R-1" in rules["detail"]
+    doc["scenarios"][0]["rules"] = ["R-1", *detected]
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    b = ready.cm("baseline", "F-001", "--restart")
+    v = ready.cm("verify", "F-001")
+    assert (b.code, v.code) == (0, 0), (b.err, v.err)
+    detail = next(c for c in proof_of(ready)["checks"] if "規則" in c["name"])
+    assert detail["status"] == "pass", detail
+
+
+def test_doctor_reports_what_is_missing_and_seals_the_legacy_code(ready: Home):
+    out = ready.cm("doctor")
+    result = out.json()
+    ids = {c["id"] for c in result["checks"]}
+    assert "new-web-canary" in ids and "new-web-reports" in ids and "permissions" in ids and "seal" in ids
+    assert (ready.root / ".modernize/state/seal.json").is_file()
+    assert result["ok"] is True  # missing canary and reports are warnings, not failures
+    cfg = ready.read(".modernize/config.json")
+    cfg["components"][0]["url"] = "http://127.0.0.1:1"
+    ready.json_file(".modernize/config.json", cfg)
+    assert ready.cm("doctor").code == 1  # down and no start command
+
+
+def test_doctor_run_starts_resets_and_stops_each_system(ready: Home):
+    assert ready.cm("doctor", "--run").json()["ok"] is True
+
+
+def test_assess_counts_the_code_and_finds_what_many_features_share(ready: Home):
+    ready.cm("baseline", "F-001")
+    out = ready.cm("assess").json()
+    legacy = next(c for c in out["components"] if c["side"] == "legacy")
+    assert legacy["files"] > 5 and legacy["lines"] > 50 and out["entries"] >= 3
+    assert (ready.root / "analysis/assessment.json").is_file()
+
+
+def test_every_command_leaves_a_line_in_the_event_log_with_what_it_found(ready: Home):
+    ready.cm("baseline", "F-001")
+    register(ready)
+    ready.cm("verify", "F-001")
+    ready.cm("verify", "F-404")
+    log = [json.loads(line) for line in (ready.root / ".modernize/state/events.jsonl").read_text(encoding="utf-8").splitlines()]
+    by_cmd = {e["cmd"]: e for e in log if e.get("id") == "F-001"}
+    assert "基準 固定" in by_cmd["baseline"]["note"] and "PASS" in by_cmd["verify"]["note"]
+    assert any(e["code"] == 2 and e["error"] for e in log)  # a refused command is in the log, with the reason
+    assert not any(e["cmd"] == "status" for e in log)
+
+
+def test_the_live_page_serves_the_model_only_to_the_machine_itself(ready: Home):
+    verified(ready)
+    ready.cm("proof", "F-001")
+    server = dashboard.make_server(ready.root, 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        model = json.loads(urllib.request.urlopen(base + "/api/model", timeout=10).read())
+        assert model["system"] == "orders" and model["counts"]["done"] == 1
+        row = next(r for r in model["features"] if r["id"] == "F-001")
+        assert row["proof"]["verdict"] == "PARTLY PROVEN" and row["detail_ext"]["verdict"] == "PASS"
+        assert {s["id"]: s["up"] for s in model["systems"]} == {"old-web": True, "new-web": True}
+        assert model["events"] and model["events"][0]["time"] >= model["events"][-1]["time"]  # newest first
+        page = urllib.request.urlopen(base + "/", timeout=10)
+        assert b"textContent" in page.read() and "script-src" in page.headers["Content-Security-Policy"]
+        req = urllib.request.Request(base + "/api/model", headers={"Host": "evil.example"})
+        with pytest.raises(urllib.error.HTTPError) as err:
+            urllib.request.urlopen(req, timeout=10)
+        assert err.value.code == 403
+    finally:
+        server.shutdown()
+        server.server_close()

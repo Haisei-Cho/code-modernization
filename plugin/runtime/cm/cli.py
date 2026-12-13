@@ -8,8 +8,10 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import features, flow, harden, hook, packs, project, sources, status
-from .core import CONFIG, EVIDENCE, Problem, inside, read, require, save
+import time
+
+from . import assess, dashboard, doctor, features, flow, harden, hook, packs, proof, project, sources, status
+from .core import CONFIG, EVIDENCE, Problem, event, inside, read, require, save, take_notes
 
 
 def parser() -> argparse.ArgumentParser:
@@ -56,6 +58,17 @@ def parser() -> argparse.ArgumentParser:
     so.add_argument("--component")
     so.add_argument("--limit", type=int, default=200)
     so.set_defaults(handler=_sources)
+    dr = sub.add_parser("doctor", help="preflight: is this machine and this configuration ready?")
+    dr.add_argument("--run", action="store_true", help="also start each system, run reset, and stop it again")
+    dr.add_argument("--reseal", action="store_true", help="accept the legacy code as it is now (a person's decision: the change was intended)")
+    dr.set_defaults(handler=_doctor)
+    add("assess", "size, entries, modules and hotspots of the system (analysis/assessment.json)", _assess)
+    add("probe", "compare old and new on inputs that were not in the baseline (the old system is the oracle)", _probe, fid=True, file=True)
+    add("proof", "recompute a feature's proof (PROVEN / PARTLY PROVEN / NOT PROVEN) from the files", _proof, fid=True)
+    sv = sub.add_parser("serve", help="the live page: progress, proof and activity, refreshed every 2 seconds")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--open", action="store_true", help="open the page in the browser")
+    sv.set_defaults(handler=_serve)
     add("harden", "record hardening findings for a feature's new code", _harden, fid=True, file=True)
     hk = sub.add_parser("hook", help="entry point for the host's hooks")
     hk.add_argument("event", choices=["subagent-stop"])
@@ -209,7 +222,7 @@ def _verify(home, a):
 
 
 def _accept(home, a):
-    out(flow.accept(home, a.id, data(a.file)))
+    out(flow.accept(home, a.id, data(a.file), project.load(home)))
     refresh(home)
 
 
@@ -245,6 +258,41 @@ def _hook(home, a):
     return 0
 
 
+def _doctor(home, a):
+    result = doctor.run(home, project.load(home), a.run, a.reseal)
+    refresh(home)
+    out(result)
+    return 0 if result["ok"] else 1
+
+
+def _assess(home, a):
+    data = assess.assess(home, project.load(home))
+    out({k: data[k] for k in ("components", "entries", "modules", "rules", "edges", "hotspots", "shared")})
+
+
+def _probe(home, a):
+    cfg = project.load(home)
+    record = proof.probe(home, cfg, a.id, data(a.file))
+    proof.refresh(home, cfg, a.id)
+    refresh(home)
+    from .core import note
+    note(f"{a.id}: 新しい入力 {record['steps']} 操作、差異 {len(record['differences'])} 件")
+    out({"feature": a.id, "steps": record["steps"], "differences": record["differences"], "needs": proof.PROBE_MIN})
+    return 0 if not record["differences"] else 1
+
+
+def _proof(home, a):
+    record = proof.refresh(home, project.load(home), a.id)
+    require(record, f"{a.id}: 比較結果がありません。先に `cm verify` を実行してください。")
+    refresh(home)
+    out({"feature": a.id, "verdict": record["verdict"], "checks": [{k: c[k] for k in ("name", "status", "detail")} for c in record["checks"]]})
+    return 0 if record["verdict"] == "PROVEN" else 1
+
+
+def _serve(home, a):
+    dashboard.serve(home, a.port, a.open)
+
+
 def _status(home, a):
     model = status.model(home)
     if a.json:
@@ -260,12 +308,24 @@ def _report(home, a):
     print(status.report(home, status.model(home)))
 
 
+QUIET = {"status", "report", "packs", "guide", "serve", "hook"}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     home = Path(args.home).resolve()
+    started = time.monotonic()
+    code, error = 0, None
     try:
         require(home.is_dir(), f"Home Repo のフォルダがありません: {home}")
-        return args.handler(home, args) or 0
+        code = args.handler(home, args) or 0
     except Problem as exc:
         print(str(exc), file=sys.stderr)
-        return 2
+        code, error = 2, str(exc)
+    if args.cmd not in QUIET and home.is_dir() and inside(home, CONFIG).exists():
+        sub = getattr(args, "op", None)
+        event(home, cmd=args.cmd + (f" {sub}" if sub else ""), id=getattr(args, "id", None), code=code,
+              ms=int((time.monotonic() - started) * 1000), note=take_notes() or None, error=error)
+    else:
+        take_notes()
+    return code

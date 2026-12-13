@@ -14,6 +14,8 @@ CONFIG = Path(".modernize/config.json")
 EVIDENCE = Path("analysis/evidence")
 FEATURES = Path("analysis/features.json")
 MIGRATION = Path("migration")
+STATE = Path(".modernize/state")
+EVENTS = STATE / "events.jsonl"
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # Directories that never hold a system's own code. Build output names (build, target, vendor ...) are deliberately
 # not here: they are real source directories in many systems, and skipping them hides code silently.
@@ -111,3 +113,44 @@ def is_resource(name: str) -> bool:
 def qualify(ref: str, prefix: str) -> str:
     """Prefix the path part of ``path#symbol`` with the component path (resources stay as they are)."""
     return ref if is_resource(ref) or not prefix else f"{prefix}/{ref}"
+
+
+_NOTE: list[str] = []
+
+
+def note(text: str) -> None:
+    """One line about what the running command just found, shown in the event log (the command's own words)."""
+    _NOTE.append(text)
+
+
+def take_notes() -> str:
+    text = " / ".join(_NOTE)
+    _NOTE.clear()
+    return text
+
+
+def event(home: Path, **data) -> None:
+    """Append one line to the event log (what ran, how it ended). The log feeds the live page; it can never fail a command."""
+    try:
+        path = home / EVENTS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > 1_000_000:  # keep the newest half
+            lines = path.read_text(encoding="utf-8").splitlines()
+            path.write_text(chr(10).join(lines[len(lines) // 2:]) + chr(10), encoding="utf-8", newline=chr(10))
+        with open(path, "a", encoding="utf-8", newline=chr(10)) as f:
+            f.write(json.dumps({"time": now(), **data}, ensure_ascii=False) + chr(10))
+    except OSError:
+        pass
+
+
+def events(home: Path, limit: int = 50) -> list[dict]:
+    path = home / EVENTS
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows

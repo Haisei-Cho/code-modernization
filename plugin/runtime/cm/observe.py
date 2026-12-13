@@ -40,7 +40,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def validate_scenarios(cfg: dict, feature: dict, doc: dict) -> list[dict]:
+def validate_scenarios(cfg: dict, feature: dict, doc: dict, require_all: bool = True) -> list[dict]:
     """Shape and safety of ``scenarios.json``. Every entry of the feature must be exercised."""
     project.no_secrets(doc, "scenarios")
     items = doc.get("scenarios") if isinstance(doc, dict) else None
@@ -90,7 +90,8 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict) -> list[dict]:
                 require(not actions or s["writes"], f"{s['id']}/{step['id']}: ブラウザ操作は更新の可能性があるため writes: true にしてください。")
         for rule in s.get("normalize", []):
             require(valid_rule(rule), f"{s['id']}: normalize の規則が不正です。")
-    require(covered == set(feature["entries"]), f"すべての入口にシナリオが必要です。足りない入口: {sorted(set(feature['entries']) - covered)}")
+        require(isinstance(s.get("rules", []), list) and all(isinstance(r, str) for r in s.get("rules", [])), f"{s['id']}: rules は規則 ID の配列です。")
+    require(not require_all or covered == set(feature["entries"]), f"すべての入口にシナリオが必要です。足りない入口: {sorted(set(feature['entries']) - covered)}")
     return items
 
 

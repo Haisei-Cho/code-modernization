@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from . import features, observe, packs, project, quality
-from .core import MIGRATION, Problem, digest, identifier, inside, linked, now, read, require, save
+from . import features, guard, observe, packs, project, quality
+from .core import MIGRATION, Problem, digest, identifier, inside, linked, note, now, read, require, save
 
 BASELINE, IMPLEMENTATION, RESULT, ACCEPTANCE, SCENARIOS = ("baseline.json", "implementation.json", "result.json",
                                                          "acceptance.json", "scenarios.json")
@@ -24,10 +24,20 @@ def feature(home: Path, fid: str) -> dict:
     return found
 
 
+def check_rules(home: Path, items: list[dict]) -> None:
+    """A scenario may name the rules it checks; every name must be a rule that the evidence knows."""
+    known = features.graph(home)["rules"]
+    for s in items:
+        unknown = [r for r in s.get("rules", []) if r not in known]
+        require(not unknown, f"{s['id']}: 証拠にない規則 ID です: {unknown[:3]}")
+
+
 def scenarios(home: Path, cfg: dict, f: dict) -> tuple[list[dict], dict]:
     doc = read(folder(home, f["id"]) / SCENARIOS)
     require(doc is not None, f"{f['id']}: migration/{f['id']}/scenarios.json がありません。シナリオを作成してください。")
-    return observe.validate_scenarios(cfg, f, doc), doc
+    items = observe.validate_scenarios(cfg, f, doc)
+    check_rules(home, items)
+    return items, doc
 
 
 def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
@@ -42,6 +52,7 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     require(restart or not (old and old.get("usable") and old["fingerprint"] == fp and old["scenarios"] == digest(doc)),
             "基準は固定済みです。やり直すには --restart を付けてください（新しい基準になり、以前の比較結果は失効します）。")
     active = packs.resolve(home, cfg)
+    guard.seal(home, cfg)  # from here on, a change to the legacy code is detected
     run = uuid.uuid4().hex[:8]
     obs_dir = base / "observed"
     with observe.running(home, cfg, "legacy"):
@@ -51,6 +62,7 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     record = {"feature": fid, "fingerprint": fp, "scenarios": digest(doc), "observed": first, "drift": drift,
               "usable": not drift, "time": now()}
     save(base / BASELINE, record)
+    note(f"{fid}: 基準 " + ("固定" if record["usable"] else f"揺れ {len(drift)} 件（使えません）") + f"、シナリオ {len(items)}")
     return record
 
 
@@ -119,10 +131,13 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
               "warnings": warnings, "observed": after, "differences": diffs, "verdict": "PASS" if not diffs else "DIFFERENCES",
               "time": now()}
     save(base / RESULT, result)
+    note(f"{fid}: {result['verdict']}、差異 {len(diffs)} 件、試験 {sum(r.get('tests', 0) for r in tests.values() if isinstance(r, dict))} 件")
+    from . import proof
+    proof.refresh(home, cfg, fid)
     return result
 
 
-def accept(home: Path, fid: str, decisions: list[dict]) -> dict:
+def accept(home: Path, fid: str, decisions: list[dict], cfg: dict | None = None) -> dict:
     """Gate G3: every difference is either fixed (then verify again) or accepted here with a reason."""
     base = folder(home, fid)
     result = read(base / RESULT)
@@ -133,6 +148,10 @@ def accept(home: Path, fid: str, decisions: list[dict]) -> dict:
             "すべての差異について、同じ順序で path と reason（受け入れる理由）を記録してください。")
     record = {"feature": fid, "result": digest(result), "exceptions": decisions, "time": now()}
     save(base / ACCEPTANCE, record)
+    note(f"{fid}: 差異 {len(decisions)} 件を受け入れ")
+    if cfg:
+        from . import proof
+        proof.refresh(home, cfg, fid)
     return record
 
 
