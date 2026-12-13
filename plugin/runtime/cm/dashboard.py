@@ -105,7 +105,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             path = urllib.parse.urlsplit(self.path).path
             origin = self.headers.get("Origin")
             same = origin is None or (urllib.parse.urlsplit(origin).hostname in LOCAL_HOSTS | {"::1"} and urllib.parse.urlsplit(origin).port == self.server.server_port)
-            ok = (self._local() and same and path in ("/api/intake/check", "/api/intake/apply")
+            ok = (self._local() and same and path in ("/api/intake/check", "/api/intake/apply", "/api/intake/preview")
                   and (self.headers.get("Content-Type") or "").split(";")[0].strip() == "application/json"
                   and hmac.compare_digest(self.headers.get("X-CM-Token") or "", token))
             if not ok:
@@ -118,6 +118,8 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 with write_lock:
                     if path.endswith("/check"):
                         return self._json(200, intake.check(home, form))
+                    if path.endswith("/preview"):
+                        return self._json(200, intake.preview(home, form))
                     result = intake.apply(home, form)
                     memo["at"] = 0.0
                 core.event(home, cmd="intake", code=0, note=f"設定を保存しました（{result['system']}）")
@@ -207,6 +209,15 @@ ul{margin:.2rem 0;padding-left:1.2rem}li{margin:.15rem 0}.kv{display:grid;grid-t
 input:not([type=checkbox]),textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:.35rem .5rem;width:100%}
 .sub{border:1px dashed var(--line);border-radius:8px;padding:.5rem .8rem;margin:.5rem 0}.hit{padding:.2rem 0}.ck{padding:.15rem 0}.res{padding:.5rem .7rem;border-radius:6px;margin:.5rem 0}.res.ok{background:var(--okbg);color:var(--ok)}.res.bad{background:var(--badbg);color:var(--bad)}
 button.primary{background:var(--info);color:#fff;border-color:var(--info);padding:.35rem .9rem}
+.wiz{display:grid;gap:1rem;grid-template-columns:230px 1fr;align-items:start}@media(max-width:760px){.wiz{grid-template-columns:1fr}}
+.st{list-style:none;margin:.2rem 0 .8rem;padding:0}.st li{display:flex;gap:.6rem;align-items:center;padding:.5rem .5rem;border-radius:8px;cursor:pointer;color:var(--mute)}
+.st li:hover{background:var(--bg)}.st li b{width:1.6rem;height:1.6rem;border-radius:50%;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:.8rem;flex:none}
+.st li small{display:block;font-size:.72rem}.st li.now{color:var(--ink);background:var(--infobg)}.st li.now b{border-color:var(--info);color:var(--info)}
+.st li.done b{background:var(--ok);border-color:var(--ok);color:#fff}.st li.todo b{border-color:var(--warn);color:var(--warn)}
+.panel{border:1px solid var(--line);border-radius:10px;padding:.7rem 1rem .9rem;margin:.9rem 0}.panel h3{font-size:.85rem;margin:.1rem 0 .4rem}
+.line{display:grid;grid-template-columns:1fr 2fr auto;gap:.6rem;align-items:end}.hits{display:grid;gap:.25rem}.hit{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.chips{display:flex;gap:.4rem;flex-wrap:wrap;margin:.5rem 0}.navbar{display:flex;justify-content:space-between;margin-top:1.2rem;padding-top:.8rem;border-top:1px solid var(--line)}
+.res.info{background:var(--infobg);color:var(--info)}button.ghost{border-color:transparent;color:var(--mute)}.actions{margin-top:.8rem}#pv{max-height:22rem}
 </style>
 <div class="banner" id="banner">サーバーに接続できません。`cm serve` が止まっていないか確認してください。</div>
 <header><h1 id="sys">code-modernization</h1><div class="goal" id="goal"></div><div class="live"><span class="dot" id="dot"></span><span id="stamp">接続中…</span></div></header>
@@ -285,65 +296,92 @@ async function tick(){
   $('stamp').textContent='更新 '+time(m.generatedAt)+'（2 秒ごと）'}
  catch(e){$('banner').style.display='block';$('dot').className='dot off';$('stamp').textContent='切断'}
 }
-let tab='dash',IN=null,TOKEN='',FORM=null,RESULT=null,autoShown=false;
+let tab='dash',IN=null,TOKEN='',FORM=null,RESULT=null,PREVIEW='',STEP=0,SEEN=new Set([0]),autoShown=false,DRAFT=null;
+const DRAFT_KEY='cm-intake-draft',NL=String.fromCharCode(10);
+const STEPS=[
+ {t:'範囲',h:'どこからどこへ移すか',ok:f=>!!f.system&&f.components.some(c=>c.side==='legacy'&&c.path)&&f.components.some(c=>c.side==='target'&&c.path)},
+ {t:'技術',h:'旧と新の技術',ok:f=>f.components.length>0&&f.components.every(c=>c.stack)},
+ {t:'実行環境',h:'動かし方・データベース・ログイン',ok:f=>f.components.some(c=>c.side==='legacy'&&c.url)},
+ {t:'規範',h:'移行の決まりごと',opt:true,ok:f=>!!f.constraints},
+ {t:'確認',h:'点検して保存',ok:()=>!!RESULT&&!!RESULT.system}];
+const NORMS=['文字コード: ','日付・時刻の形式とタイムゾーン: ','金額の精度: ','触ってはいけない範囲: ','使ってはいけない技術: ','画面を作り直してよいか: ','命名規則・コメントの言語: ','試験で求める網羅の程度: '];
 function show(t){tab=t;$('dash').style.display=t==='dash'?'':'none';$('intakeView').style.display=t==='intake'?'':'none';
  $('tab-dash').className=t==='dash'?'on':'';$('tab-intake').className=t==='intake'?'on':'';if(t==='intake'&&!IN)loadIntake()}
-async function loadIntake(){try{const r=await fetch('/api/intake',{cache:'no-store'});IN=await r.json();TOKEN=IN.token;FORM=IN.form;drawIntake()}catch(e){IN=null}}
-function inp(obj,key,label,ph,area,help){const i=el(area?'textarea':'input',{placeholder:ph||'',rows:area?'3':'1'});i.value=obj[key]||'';i.oninput=()=>{obj[key]=i.value};
+async function loadIntake(){try{const r=await fetch('/api/intake',{cache:'no-store'});IN=await r.json();TOKEN=IN.token;FORM=IN.form;
+  try{const d=localStorage.getItem(DRAFT_KEY);DRAFT=!IN.exists&&d?JSON.parse(d):null}catch(e){DRAFT=null}drawIntake()}catch(e){IN=null}}
+function touch(){if(IN&&!IN.exists){try{localStorage.setItem(DRAFT_KEY,JSON.stringify(FORM))}catch(e){}}RESULT=RESULT&&RESULT.system?RESULT:null;drawStepper()}
+function inp(obj,key,label,ph,area,help){const i=el(area?'textarea':'input',{placeholder:ph||'',rows:area?'4':'1'});i.value=obj[key]||'';i.oninput=()=>{obj[key]=i.value;touch()};
  return el('label',{class:'fld'},el('span',null,label),i,help?el('small',null,help):null)}
-function chk(obj,key,label){const i=el('input',{type:'checkbox'});i.checked=!!obj[key];i.onchange=()=>{obj[key]=i.checked};return el('label',{class:'fld chk'},i,' ',label)}
-function compCard(c,side){
- const legacy=side==='legacy';
- const card=el('div',{class:'sub'},
-  el('div',{class:'two'},inp(c,'id','名前（英数字）','old-web'),inp(c,'path',legacy?'旧コードの場所（この作業フォルダからの相対）':'新コードの場所','legacy/old-web')),
-  el('div',{class:'two'},inp(c,'stack','技術とバージョン','言語・フレームワーク・版'),inp(c,'url',legacy?'動いている旧システムの URL（ベースのみ）':'新システムを動かす URL','http://localhost:8080')),
-  el('div',{class:'two'},inp(c,'start','起動コマンド（任意）','コマンドと引数。空白を含む部分は "" で囲む'),inp(c,'reset','データのリセットコマンド（テスト環境のみ）','')),
-  legacy?el('div',null,chk(c,'testOnly','この URL はテスト環境で、更新してよい'),inp(c,'entryPaths','巡回の入口 path（任意・1 行 1 件）','/ で始まる path',true)):
-         el('div',{class:'two'},inp(c,'test','試験コマンド','コマンドと引数'),inp(c,'testReports','試験の報告ファイル（glob、1 行 1 件）','',true)),
-  el('button',{onclick:()=>{FORM.components=FORM.components.filter(x=>x!==c);drawIntake()}},'この行を削除'));
- return card}
-function fillSide(path,side){const c=FORM.components.find(x=>x.side===side&&!x.path)||(()=>{const n={id:side==='legacy'?'old-'+FORM.components.length:'new-'+FORM.components.length,side,path:'',stack:'',url:'',testOnly:false,start:'',reset:'',test:'',testReports:'',entryPaths:''};FORM.components.push(n);return n})();c.path=path;drawIntake()}
-function drawIntake(){
- const v=$('intakeView'),f=FORM,sc=IN.scan,box=el('div',{class:'stack'});
- box.append(el('div',{class:'card'},el('h2',null,'取り込み（関門 G1）— 最初に 1 回'),
-  el('div',null,'旧コード・設計書・動いている旧システムの URL・新コードの場所を入力します。保存すると、設定と AGENTS.md（CLAUDE.md から参照）を作ります。'),
-  el('div',{class:'mute'},'パスワードや鍵は入力しません。データベースとログインは、値ではなく環境変数の名前だけを書きます。'+(IN.exists?'（既に設定があります。変更して保存できます。手書きの AGENTS.md の文章は残ります）':''))));
- const hits=el('div');
- if(sc.repos.length||sc.documents.length){
-  hits.append(el('h2',null,'作業フォルダで見つかったもの'));
-  for(const r of sc.repos)hits.append(el('div',{class:'hit'},el('code',null,r.path),' ',el('span',{class:'mute'},(r.git?'Git ':'')+r.markers.join(' ')),' ',
-   el('button',{onclick:()=>fillSide(r.path,'legacy')},'旧に使う'),' ',el('button',{onclick:()=>fillSide(r.path,'target')},'新に使う')));
-  for(const d of sc.documents)hits.append(el('div',{class:'hit'},el('code',null,d.path),' ',el('span',{class:'mute'},d.count+' 件の資料'),' ',
-   el('button',{onclick:()=>{const a=f.documents.split(String.fromCharCode(10)).filter(Boolean);if(!a.includes(d.path))a.push(d.path);f.documents=a.join(String.fromCharCode(10));drawIntake()}},'設計資料に追加')))}
- else hits.append(el('div',{class:'mute'},'リポジトリや資料はまだ見つかっていません。場所は手で入力できます。'));
- box.append(el('div',{class:'card'},hits));
- box.append(el('div',{class:'card'},el('h2',null,'システム'),el('div',{class:'two'},inp(f,'system','システム名（英数字・ハイフン）','my-system'),inp(f,'goal','移行の目的','例: 旧技術から新技術へ。画面の挙動は変えない'))));
+function chk(obj,key,label,help){const i=el('input',{type:'checkbox'});i.checked=!!obj[key];i.onchange=()=>{obj[key]=i.checked;touch()};return el('label',{class:'fld chk'},i,el('span',null,label),help?el('small',null,help):null)}
+function newComp(side){const n=FORM.components.filter(x=>x.side===side).length+1;return {id:(side==='legacy'?'old-':'new-')+n,side,path:'',stack:'',url:'',testOnly:false,start:'',reset:'',test:'',testReports:'',entryPaths:''}}
+function fillSide(path,side){const c=FORM.components.find(x=>x.side===side&&!x.path)||(()=>{const n=newComp(side);FORM.components.push(n);return n})();c.path=path;touch();drawIntake()}
+function sideName(s){return s==='legacy'?'旧':'新'}
+function goStep(n){STEP=n;SEEN.add(n);drawIntake();if(n===STEPS.length-1)verify()}
+function drawStepper(){const s=$('stepper');if(!s)return;s.replaceChildren(...STEPS.map((x,i)=>{
+  const done=SEEN.has(i)&&i!==STEP&&x.ok(FORM),warn=SEEN.has(i)&&i!==STEP&&!x.ok(FORM)&&!x.opt;
+  return el('li',{class:(i===STEP?'now ':'')+(done?'done':warn?'todo':''),onclick:()=>goStep(i)},el('b',null,done?'✓':String(i+1)),el('span',null,el('div',null,x.t),el('small',null,x.h)))}))}
+function nav(){const last=STEP===STEPS.length-1;
+ return el('div',{class:'navbar'},STEP>0?el('button',{onclick:()=>goStep(STEP-1)},'← 戻る'):el('span'),last?el('span'):el('button',{class:'primary',onclick:()=>goStep(STEP+1)},'次へ：'+STEPS[STEP+1].t+' →'))}
+function scanHits(){const sc=IN.scan,hits=el('div',{class:'hits'});
+ for(const r of sc.repos)hits.append(el('div',{class:'hit'},el('code',null,r.path),el('span',{class:'mute'},(r.git?'Git ':'')+r.markers.join(' ')),
+   el('button',{onclick:()=>fillSide(r.path,'legacy')},'旧に使う'),el('button',{onclick:()=>fillSide(r.path,'target')},'新に使う')));
+ for(const d of sc.documents)hits.append(el('div',{class:'hit'},el('code',null,d.path),el('span',{class:'mute'},d.count+' 件の資料'),
+   el('button',{onclick:()=>{const a=FORM.documents.split(NL).filter(Boolean);if(!a.includes(d.path))a.push(d.path);FORM.documents=a.join(NL);touch();drawIntake()}},'設計資料に追加')));
+ return (sc.repos.length||sc.documents.length)?el('div',{class:'panel'},el('h3',null,'作業フォルダで見つかったもの'),hits):el('div',{class:'mute'},'リポジトリや資料はまだ見つかっていません。場所は手で入力できます。')}
+function stepScope(){const f=FORM,box=el('div');
+ box.append(scanHits(),el('div',{class:'two'},inp(f,'system','システム名（英数字・ハイフン）','my-system'),inp(f,'goal','移行の目的','例: 旧技術から新技術へ。画面の挙動は変えない')));
  for(const side of ['legacy','target']){
-  const sec=el('div',{class:'card'},el('h2',null,side==='legacy'?'旧システム（読み取り専用）':'新システム（移行先）'));
-  for(const c of f.components.filter(x=>x.side===side))sec.append(compCard(c,side));
-  sec.append(el('button',{onclick:()=>{f.components.push({id:(side==='legacy'?'old-':'new-')+(f.components.length+1),side,path:'',stack:'',url:'',testOnly:false,start:'',reset:'',test:'',testReports:'',entryPaths:''});drawIntake()}},'＋ '+(side==='legacy'?'旧':'新')+'コンポーネントを追加'));
-  box.append(sec)}
- box.append(el('div',{class:'card'},el('h2',null,'設計書・制約'),
-  inp(f,'documents','設計書・資料の場所（1 行 1 件。無ければ空）','documents/基本設計書',true,'無い場合は、コードと実動作から機能を推定します。'),
-  inp(f,'constraints','制約・規約（1 行 1 件）','触ってはいけない範囲、命名規則、使えない技術、文字コード、日付・金額の扱いなど',true)));
- box.append(el('div',{class:'card'},el('h2',null,'データベースとログイン（環境変数の名前だけ）'),
-  el('div',{class:'two'},inp(f.database,'kind','データベースの種類','種類・版'),inp(f.database,'url','接続先を入れた環境変数名','DB_URL')),
-  el('div',{class:'two'},inp(f.database,'user','ユーザーの環境変数名','DB_USER'),inp(f.database,'password','パスワードの環境変数名','DB_PASSWORD')),
-  el('div',{class:'two'},inp(f.login,'user','試験用ログイン ID の環境変数名','APP_USER'),inp(f.login,'password','試験用パスワードの環境変数名','APP_PASSWORD'))));
- const out=el('div',{id:'intakeOut'});
- box.append(el('div',{class:'card'},el('button',{class:'primary',onclick:()=>run('check')},'点検する（ファイルは書きません）'),' ',el('button',{class:'primary',onclick:()=>run('apply')},'保存して AGENTS.md を作る'),out));
- v.replaceChildren(box);drawResult()}
-function drawResult(){const out=$('intakeOut');if(!out||!RESULT)return;out.replaceChildren();
+  const sec=el('div',{class:'panel'},el('h3',null,side==='legacy'?'旧システム（読み取り専用。変更しません）':'新システム（移行先）'));
+  for(const c of f.components.filter(x=>x.side===side))sec.append(el('div',{class:'line'},inp(c,'id','名前','old-web'),inp(c,'path','場所（この作業フォルダからの相対）','legacy/old-web'),
+    el('button',{class:'ghost',title:'この行を削除',onclick:()=>{FORM.components=FORM.components.filter(x=>x!==c);touch();drawIntake()}},'削除')));
+  sec.append(el('button',{onclick:()=>{f.components.push(newComp(side));touch();drawIntake()}},'＋ '+sideName(side)+'の場所を追加'));box.append(sec)}
+ box.append(inp(f,'documents','設計書・資料の場所（1 行 1 件）','documents/基本設計書',true,'無ければ空で構いません。その場合は、コードと実際の動きから機能を推定します。'));return box}
+function stepStack(){const box=el('div');box.append(el('div',{class:'mute'},'言語・フレームワーク・版を書きます。新側が未定なら「未定」と書き、調査のあとで決められます。'));
+ for(const c of FORM.components)box.append(el('div',{class:'panel'},el('h3',null,c.id+'（'+sideName(c.side)+'） ',el('code',null,c.path||'場所が未入力')),inp(c,'stack','技術とバージョン',c.side==='legacy'?'例: 使っている言語・フレームワーク・版':'例: 移行先の言語・フレームワーク・版')));return box}
+function stepRun(){const f=FORM,box=el('div');
+ for(const c of f.components){const legacy=c.side==='legacy';
+  box.append(el('div',{class:'panel'},el('h3',null,c.id+'（'+sideName(c.side)+'）'),
+   el('div',{class:'two'},inp(c,'url',legacy?'動いている旧システムの URL（ベースのみ）':'新システムを動かす URL','http://localhost:8080'),inp(c,'start','起動コマンド（任意）','コマンドと引数。空白を含む部分は "" で囲む')),
+   legacy?el('div',null,chk(c,'testOnly','この URL はテスト環境で、更新してよい','更新を伴う機能の基準を取るには必須です。'),
+     el('div',{class:'two'},inp(c,'reset','データのリセットコマンド（テスト環境のみ）',''),inp(c,'entryPaths','巡回の入口 path（任意・1 行 1 件）','/ で始まる path',true))):
+     el('div',{class:'two'},inp(c,'test','試験コマンド','コマンドと引数'),inp(c,'reset','データのリセットコマンド（試験用）','')),
+   legacy?null:inp(c,'testReports','試験の報告ファイル（glob、1 行 1 件）','target/surefire-reports/*.xml',true)))}
+ box.append(el('div',{class:'panel'},el('h3',null,'データベース（環境変数の名前だけ。値は書きません）'),
+  el('div',{class:'two'},inp(f.database,'kind','種類','種類・版'),inp(f.database,'url','接続先を入れた環境変数名','DB_URL')),
+  el('div',{class:'two'},inp(f.database,'user','ユーザーの環境変数名','DB_USER'),inp(f.database,'password','パスワードの環境変数名','DB_PASSWORD'))),
+  el('div',{class:'panel'},el('h3',null,'試験用ログイン（環境変数の名前だけ）'),
+  el('div',{class:'two'},inp(f.login,'user','ログイン ID の環境変数名','APP_USER'),inp(f.login,'password','パスワードの環境変数名','APP_PASSWORD'))));return box}
+function stepNorms(){const f=FORM,box=el('div');
+ box.append(el('div',{class:'mute'},'移行中ずっと守る決まりごとを 1 行ずつ書きます。下の見出しを押すと、その行が足されます。'),
+  el('div',{class:'chips'},NORMS.map(n=>el('button',{onclick:()=>{f.constraints=(f.constraints?f.constraints+NL:'')+n;touch();drawIntake()}},'＋ '+n.replace(': ','')))),
+  inp(f,'constraints','制約・規約（1 行 1 件）','',true));return box}
+function stepConfirm(){const box=el('div'),out=el('div',{id:'intakeOut'});
+ box.append(el('div',{class:'mute'},'入力を点検し、保存すると何が書かれるかを確かめます。点検では、ファイルは書きません。'),out,
+  el('div',{class:'panel'},el('h3',null,'AGENTS.md に入る内容（プレビュー）'),el('pre',{id:'pv'},PREVIEW||'作成中…')),
+  el('div',{class:'actions'},el('button',{onclick:verify},'もう一度点検する'),' ',el('button',{class:'primary',onclick:()=>run('apply')},'保存して AGENTS.md を作る')));return box}
+function drawIntake(){
+ const v=$('intakeView');if(!IN)return;
+ const body=[stepScope,stepStack,stepRun,stepNorms,stepConfirm][STEP]();
+ const head=[];
+ if(DRAFT){head.push(el('div',{class:'res info'},'前回、保存せずに閉じた入力があります。 ',el('button',{onclick:()=>{FORM=DRAFT;DRAFT=null;drawIntake()}},'復元する'),' ',el('button',{onclick:()=>{DRAFT=null;try{localStorage.removeItem(DRAFT_KEY)}catch(e){}drawIntake()}},'捨てる')))}
+ if(IN.exists)head.push(el('div',{class:'res info'},'既に設定があります。変更して保存できます（手書きの AGENTS.md の文章は残ります）。'));
+ v.replaceChildren(el('div',{class:'wiz'},el('aside',{class:'card'},el('h2',null,'取り込み（関門 G1）'),el('ol',{id:'stepper',class:'st'}),
+   el('small',{class:'mute'},'パスワードや鍵は入力しません。データベースとログインは、環境変数の名前だけを書きます。')),
+  el('section',{class:'card'},...head,el('h2',null,'ステップ '+(STEP+1)+' / '+STEPS.length+'：'+STEPS[STEP].h),body,nav())));
+ drawStepper();drawResult()}
+function drawResult(){const out=$('intakeOut'),pv=$('pv');if(pv&&PREVIEW)pv.textContent=PREVIEW;if(!out||!RESULT)return;out.replaceChildren();
  if(RESULT.error)out.append(el('div',{class:'res bad'},RESULT.error));
  for(const k of RESULT.checks||[])out.append(el('div',{class:'ck'},chip({ok:'OK',warn:'注意',fail:'要対応',info:'情報'}[k.level],k.level==='ok'?'ok':k.level==='fail'?'fail':k.level==='warn'?'warn':'info'),' ',k.text));
  if(RESULT.system){out.append(el('div',{class:'res ok'},'保存しました: '+RESULT.files.join('、')+'（有効なパック: '+(RESULT.activePacks.join('、')||'なし')+'）'));
   out.append(el('div',null,'次の操作: ',el('code',null,'/code-modernization:modernize-discover'),' ',el('button',{onclick:()=>navigator.clipboard&&navigator.clipboard.writeText('/code-modernization:modernize-discover')},'コピー')));
   for(const [id,qs] of Object.entries(RESULT.morePacksQuestions||{}))if(qs.length)out.append(el('div',null,el('b',null,id+' の追加の質問'),el('ul',null,qs.map(q=>el('li',null,q)))))}}
-async function run(kind){RESULT={checks:[{level:'info',text:'実行中…'}]};drawResult();
- try{const r=await fetch('/api/intake/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-CM-Token':TOKEN},body:JSON.stringify(FORM)});RESULT=await r.json();
-  if(kind==='apply'&&!RESULT.error){IN.exists=true;lastV='';tick()}}catch(e){RESULT={error:'送信できませんでした。cm serve が動いているか確認してください。'}}
+async function post(kind){const r=await fetch('/api/intake/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-CM-Token':TOKEN},body:JSON.stringify(FORM)});return r.json()}
+async function verify(){RESULT={checks:[{level:'info',text:'点検中…'}]};PREVIEW='';drawResult();
+ try{RESULT=await post('check');const p=await post('preview');PREVIEW=p.agents||p.error||''}catch(e){RESULT={error:'送信できませんでした。cm serve が動いているか確認してください。'}}
  drawResult()}
-
+async function run(kind){RESULT={checks:[{level:'info',text:'実行中…'}]};drawResult();
+ try{RESULT=await post(kind);if(kind==='apply'&&!RESULT.error){IN.exists=true;try{localStorage.removeItem(DRAFT_KEY)}catch(e){}lastV='';tick()}}catch(e){RESULT={error:'送信できませんでした。cm serve が動いているか確認してください。'}}
+ drawResult();drawStepper()}
 tick();setInterval(tick,2000);
 </script></html>
 """

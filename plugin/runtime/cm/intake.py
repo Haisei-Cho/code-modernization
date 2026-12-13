@@ -173,6 +173,13 @@ def check(home: Path, form: dict) -> dict:
     return {"ok": not any(x["level"] == "fail" for x in out), "checks": out}
 
 
+def preview(home: Path, form: dict) -> dict:
+    """The AGENTS.md block the saved form would produce (nothing is written)."""
+    cfg = {"version": 1, "components": [], **to_answers(home, form, read(inside(home, CONFIG)))}
+    project.validate(home, cfg)
+    return {"agents": project.guide_block(cfg, []), "files": ["AGENTS.md", ".gitignore", str(CONFIG)]}
+
+
 def apply(home: Path, form: dict) -> dict:
     """Write the configuration and AGENTS.md (the person's own text outside the managed block stays)."""
     old = read(inside(home, CONFIG))

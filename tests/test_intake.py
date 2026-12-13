@@ -126,6 +126,8 @@ def test_only_the_page_with_its_token_and_a_local_origin_can_write(home: Path):
         assert not (home / ".modernize/config.json").exists()
         code, check = post(base, "/api/intake/check", form(), token, Origin=base)
         assert code == 200 and check["ok"]
+        code, shown = post(base, "/api/intake/preview", form(), token, Origin=base)
+        assert code == 200 and "DB_PASSWORD" in shown["agents"] and not (home / "AGENTS.md").exists()
         code, done = post(base, "/api/intake/apply", form(), token, Origin=base)
         assert code == 200 and done["system"] == "shop" and (home / "AGENTS.md").is_file()
         code, bad = post(base, "/api/intake/apply", form(system="other"), token)

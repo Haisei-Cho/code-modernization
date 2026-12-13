@@ -13,7 +13,7 @@ const intake = {token:'T0K', exists:false, scan:{repos:[{path:'legacy/web',git:t
 const sent = [];
 globalThis.fetch = async (url, opt) => {
   if (opt && opt.method === 'POST') { sent.push({url, token: opt.headers['X-CM-Token'], body: JSON.parse(opt.body)});
-    return { json: async () => url.endsWith('/check') ? {ok:true,checks:[{level:'ok',text:'legacy/web/ があります'},{level:'warn',text:'new-web: 起動コマンドが見つかりません'}]}
+    return { json: async () => url.endsWith('/preview') ? {agents:'# shop'+String.fromCharCode(10)+'旧コードは変更しない'} : url.endsWith('/check') ? {ok:true,checks:[{level:'ok',text:'legacy/web/ があります'},{level:'warn',text:'new-web: 起動コマンドが見つかりません'}]}
       : {system:'shop',files:['AGENTS.md'],activePacks:['p1'],morePacksQuestions:{p1:['質問 1']}} }; }
   if (url === '/api/intake') return { json: async () => intake };
   return { text: async () => JSON.stringify({system:null,features:[],counts:{total:0,done:0,proven:0},next:{command:'/x modernize',reason:'r'},version:'v',generatedAt:'2026-12-14T01:00:00+00:00',events:[],systems:[]}) };
@@ -22,17 +22,20 @@ globalThis.setInterval = () => 0;
 const find = (n, pred) => pred(n) ? n : n.children.map(c => find(c, pred)).find(Boolean);
 const src = fs.readFileSync(jsPath, 'utf8');
 const driver = `
- const sleep=()=>new Promise(r=>setTimeout(r,5));
+ const sleep=()=>new Promise(r=>setTimeout(r,20));
  await tick();await sleep();
  const first=$('intakeView').textContent;
  const autoOpen=$('intakeView').style.display;
- await sleep();
- const hit=find($('intakeView'),n=>n.tag==='button'&&n.textContent==='旧に使う');
- hit.onclick();
- FORM.system='shop';FORM.components[0].start='run-old "a b"';
+ find($('intakeView'),n=>n.tag==='button'&&n.textContent==='旧に使う').onclick();
+ FORM.system='shop';
  const afterFill=FORM.components[0].path;
- await run('check');const checked=$('intakeOut').textContent;
+ goStep(1);const stack=$('intakeView').textContent;
+ FORM.components[0].stack='old';FORM.components[1].stack='new';
+ goStep(2);const runStep=$('intakeView').textContent;
+ goStep(3);find($('intakeView'),n=>n.tag==='button'&&n.textContent.startsWith('＋ 文字コード')).onclick();const constraints=FORM.constraints;
+ goStep(4);await sleep();await sleep();
+ const checked=$('intakeOut').textContent,preview=$('pv').textContent,steps=$('stepper').textContent;
  await run('apply');const applied=$('intakeOut').textContent;
- return {first,autoOpen,afterFill,checked,applied};`;
+ return {first,autoOpen,afterFill,stack,runStep,constraints,checked,preview,steps,applied};`;
 const result = await new Function('find', 'return (async()=>{' + src + ';' + driver + '})()')(find);
 console.log(JSON.stringify({...result, sent}, null, 1));
