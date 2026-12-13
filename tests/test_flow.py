@@ -102,7 +102,7 @@ def test_every_entry_needs_a_scenario_and_updates_need_a_resettable_test_environ
     doc = ready.read("migration/F-001/scenarios.json")
     doc["scenarios"][0]["entries"] = doc["scenarios"][0]["entries"][:1]
     ready.json_file("migration/F-001/scenarios.json", doc)
-    assert "足りない入口" in ready.cm("baseline", "F-001").err
+    assert "シナリオのない入口" in ready.cm("baseline", "F-001").err
 
     cfg = ready.read(".modernize/config.json")
     cfg["components"][0]["testOnly"] = False

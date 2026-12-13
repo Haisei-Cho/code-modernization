@@ -37,7 +37,7 @@ def test_the_page_script_draws_the_model_and_never_as_markup(tmp_path: Path):
     assert drawn["prog"] == "1 / 2 機能" and "modernize-verify F-001" in drawn["next"]
     assert "<img src=x onerror=alert(1)>" in drawn["rows"] and "PARTLY PROVEN" in drawn["rows"]  # text, not an element
     assert "差異の判断" in drawn["rows"] and "second" in drawn["rows"] and "F-002" in drawn["waitingNote"] and drawn["waiting"] == "1 件"
-    assert "取り込み" in drawn["flow"] and "機能の調査" in drawn["flow"] and "証明" in drawn["flow"]
+    assert "初期設定" in drawn["flow"] and "機能の調査" in drawn["flow"] and "証明" in drawn["flow"]
     assert "old-web" in drawn["systems"] and "応答中" in drawn["systems"] and "canary 未登録" in drawn["notes"]
 
 
@@ -55,11 +55,11 @@ def test_the_intake_wizard_opens_by_itself_walks_the_five_steps_and_posts_with_i
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
-    assert "legacy/web" in got["first"] and "旧に使う" in got["first"] and "ステップ 1 / 5" in got["first"]
+    assert "legacy/web" in got["first"] and "旧システムに設定" in got["first"] and "ステップ 1 / 5" in got["first"]
     assert got["autoOpen"] == "" and got["afterFill"] == "legacy/web"           # no configuration yet: the wizard is what you see
-    assert "技術とバージョン" in got["stack"] and "環境変数の名前だけ" in got["runStep"]
+    assert "技術とバージョン" in got["stack"] and "環境変数名のみ" in got["runStep"]
     assert got["constraints"] == "文字コード: "
-    assert "legacy/web/ があります" in got["checked"] and "起動コマンドが見つかりません" in got["checked"] and "旧コードは変更しない" in got["preview"]
+    assert "legacy/web/ が見つかりました" in got["checked"] and "起動コマンドが見つかりません" in got["checked"] and "旧コードは変更しない" in got["preview"]
     assert "範囲" in got["steps"] and "確認" in got["steps"]
     assert "保存しました" in got["applied"] and "modernize-discover" in got["applied"] and "質問 1" in got["applied"]
     assert [s["url"] for s in got["sent"]] == ["/api/intake/check", "/api/intake/preview", "/api/intake/apply"] and {s["token"] for s in got["sent"]} == {"T0K"}

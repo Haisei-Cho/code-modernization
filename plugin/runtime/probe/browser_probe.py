@@ -19,7 +19,7 @@ def main() -> int:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        print("Playwright が見つかりません。`pip install playwright` と `playwright install chromium` を実行してください。", file=sys.stderr)
+        print("Playwright がインストールされていません。`pip install playwright` と `playwright install chromium` を実行してください。", file=sys.stderr)
         return 1
     out: dict[str, dict] = {}
     with sync_playwright() as pw:

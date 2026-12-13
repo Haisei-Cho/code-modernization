@@ -21,12 +21,12 @@ KEYS = {"schema", "id", "version", "side", "title", "detect", "phases", "questio
 
 def _manifest(folder: Path, builtin: bool) -> dict:
     path, guide = folder / "pack.json", folder / "SKILL.md"
-    require(guide.is_file() and not core.linked(path) and not core.linked(guide), f"パックが不正です（SKILL.md が必要）: {folder.name}")
+    require(guide.is_file() and not core.linked(path) and not core.linked(guide), f"パックが不正です（SKILL.md がありません）: {folder.name}")
     data = read(path)
-    require(isinstance(data, dict) and data.get("schema") == 1, f"{folder.name}: pack.json の schema は 1 です。")
-    require(set(data) <= KEYS, f"{folder.name}: 未定義の項目 {sorted(set(data) - KEYS)}")
+    require(isinstance(data, dict) and data.get("schema") == 1, f"{folder.name}: pack.json の schema は 1 にしてください。")
+    require(set(data) <= KEYS, f"{folder.name}: 未定義のキーがあります: {sorted(set(data) - KEYS)}")
     require(folder.name == "pack-" + identifier(data.get("id")), f"{folder.name}: フォルダ名は pack-{data['id']} にしてください。")
-    require(isinstance(data.get("version"), str) and re.fullmatch(r"\d+\.\d+\.\d+", data["version"]), f"{data['id']}: version が不正です。")
+    require(isinstance(data.get("version"), str) and re.fullmatch(r"\d+\.\d+\.\d+", data["version"]), f"{data['id']}: version の形式が不正です（例: 1.0.0）。")
     require(data.get("side") in ("legacy", "target", "combination") and data.get("title"), f"{data['id']}: side / title が不正です。")
     return {**data, "builtin": builtin, "folder": folder}
 
@@ -73,15 +73,15 @@ def check(home: Path) -> list[str]:
         name, folder = pack["id"], pack["folder"]
         for phase, rel in (pack.get("phases") or {}).items():
             if phase not in PHASES:
-                problems.append(f"{name}: 未定義の段階 {phase}")
+                problems.append(f"{name}: 未定義の段階があります: {phase}")
             elif not (folder / rel).is_file():
-                problems.append(f"{name}: 指針ファイルがありません: {rel}")
+                problems.append(f"{name}: ガイドのファイルがありません: {rel}")
         detect = pack.get("detect", {})
         if not isinstance(detect, dict) or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in detect.values()):
             problems.append(f"{name}: detect の形式が不正です。")
         for rule in pack.get("normalize", []):
             if not valid_rule(rule):
-                problems.append(f"{name}: normalize の規則が不正です: {rule.get('name', rule) if isinstance(rule, dict) else rule}")
+                problems.append(f"{name}: 不正な正規化ルールがあります: {rule.get('name', rule) if isinstance(rule, dict) else rule}")
         tool = (pack.get("tools") or {}).get("detect")
         if tool and not (folder / tool).is_file():
             problems.append(f"{name}: 検出スクリプトがありません: {tool}")
@@ -89,7 +89,7 @@ def check(home: Path) -> list[str]:
             problems.append(f"{name}: combination には requires が必要です。")
         for req in pack.get("requires", []):
             if req not in found:
-                problems.append(f"{name}: requires のパックがありません: {req}")
+                problems.append(f"{name}: requires に指定されたパックがありません: {req}")
     return problems
 
 
@@ -125,7 +125,7 @@ def resolve(home: Path, cfg: dict) -> list[dict]:
                 active.setdefault(pack["id"], {**pack, "components": [], "reason": reason})["components"].append(comp["id"])
     for pack in available.values():
         if pack["side"] == "combination" and all(r in active for r in pack.get("requires", [])):
-            active.setdefault(pack["id"], {**pack, "components": [], "reason": "要件のパックが揃っています"})
+            active.setdefault(pack["id"], {**pack, "components": [], "reason": "requires のパックがすべて有効です"})
     return sorted(active.values(), key=lambda p: p["id"])
 
 
@@ -136,7 +136,7 @@ def can_run(cfg: dict, pack: dict) -> bool:
 def run_detect(home: Path, cfg: dict, pack: dict, comp: dict) -> dict:
     """Run a pack's read-only detector on one component and return its validated, Home-relative result."""
     tool = (pack.get("tools") or {}).get("detect")
-    require(tool and can_run(cfg, pack), f"{pack['id']}: 検出スクリプトは実行できません（同梱でなく、trustedPacks にもありません）。")
+    require(tool and can_run(cfg, pack), f"{pack['id']}: 検出スクリプトを実行できません（同梱のパックではなく、trustedPacks にも登録されていません）。")
     root = inside(home, comp["path"])
     try:
         proc = subprocess.run([sys.executable, "-I", "-X", "utf8", str(pack["folder"] / tool), str(root)],
@@ -147,17 +147,17 @@ def run_detect(home: Path, cfg: dict, pack: dict, comp: dict) -> dict:
     try:
         data = json.loads(proc.stdout)
     except ValueError as exc:
-        raise Problem(f"{pack['id']}: 検出の出力が JSON ではありません。") from exc
+        raise Problem(f"{pack['id']}: 検出スクリプトの出力が JSON ではありません。") from exc
     return normalise(home, comp, data, source=f"pack:{pack['id']}")
 
 
 def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
     """Validate a detector's or an agent's findings and make every path Home-relative. Evidence must point at real lines."""
-    require(isinstance(data, dict), "検出結果はオブジェクトです。")
+    require(isinstance(data, dict), "検出結果は JSON オブジェクトにしてください。")
     prefix = comp["path"].strip("/")
     out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "gaps": []}
     gaps = data.get("gaps", [])
-    require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列です。")
+    require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
     out["gaps"] = gaps
     for kind in ("entries", "rules"):
         for item in data.get(kind, []):
@@ -171,6 +171,6 @@ def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
             out[kind].append({**item, "path": f"{prefix}/{item['path']}", "module": core.qualify(item["module"], prefix), "component": comp["id"]})
     for edge in data.get("edges", []):
         require(isinstance(edge, dict) and edge.get("kind") in EDGE_KINDS and all(isinstance(edge.get(k), str) and edge[k] for k in ("from", "to")),
-                f"依存辺の形式が不正です（種類: {sorted(EDGE_KINDS)}）。")
+                f"依存関係（edges）の形式が不正です（kind は {sorted(EDGE_KINDS)} のいずれか）。")
         out["edges"].append({"from": core.qualify(edge["from"], prefix), "to": core.qualify(edge["to"], prefix), "kind": edge["kind"]})
     return out

@@ -107,7 +107,7 @@ def main(root: Path) -> dict:
                 continue
             tree = parse(raw)
             if tree is None:
-                gaps.append(f"{rel(p)}: XML を解析できません（実体定義を含む、または不正）。目で確認してください。")
+                gaps.append(f"{rel(p)}: XML を解析できません（実体定義を含むか、形式が不正です）。手作業で確認してください。")
             elif tree.tag == "web-app":
                 webs.append((rel(p), tree))
             elif tree.tag == "struts-config":
@@ -151,7 +151,7 @@ def main(root: Path) -> dict:
     for cfg_path, (tree, raw) in sorted(configs.items()):
         prefix, patterns = mounts.get(cfg_path, ("", []))
         if cfg_path not in mounts:
-            gaps.append(f"{cfg_path}: web.xml の ActionServlet から参照されていません。URL は推定です。")
+            gaps.append(f"{cfg_path}: web.xml の ActionServlet から参照されていません。URL は推定値です。")
         forms = {f.get("name"): f for f in tree.findall("form-beans/form-bean")}
         globals_ = forwards(tree.find("global-forwards")) if tree.find("global-forwards") is not None else {}
         for a in tree.findall("action-mappings/action"):
@@ -160,15 +160,15 @@ def main(root: Path) -> dict:
                 continue
             at = line_of(raw, r"<action\s[^>]*path\s*=\s*[\"']" + re.escape(path) + r"[\"']")
             if "*" in path:
-                gaps.append(f"{cfg_path}:{at} {path}: ワイルドカードのマッピングです。実際の URL は実システムで確認してください。")
+                gaps.append(f"{cfg_path}:{at} {path}: ワイルドカードのマッピングです。実際の URL は動いているシステムで確認してください。")
             handler = java.get(a.get("type") or "")
             src = java_src.get(handler, "") if handler else ""
             if a.get("type") and not handler:
-                gaps.append(f"{cfg_path}:{at} {path}: Action {a.get('type')} のソースが見つかりません（外部ライブラリの可能性）。")
+                gaps.append(f"{cfg_path}:{at} {path}: Action {a.get('type')} のソースが見つかりません（外部ライブラリの可能性があります）。")
             variant = next((v for v in DISPATCH if re.search(r"\bextends\s+(?:[\w.]+\.)?" + v + r"\b", src)), "")
             param = a.get("parameter")
             if param and src and not variant:
-                gaps.append(f"{cfg_path}:{at} {path}: parameter={param} ですが標準の DispatchAction ではありません。分岐の仕組みを読んでください。")
+                gaps.append(f"{cfg_path}:{at} {path}: parameter={param} ですが、標準の DispatchAction ではありません。分岐の仕組みをソースで確認してください。")
             methods = [(m[1], src.count("\n", 0, m.start()) + 1) for m in re.finditer(
                 r"\bpublic\s+(?:final\s+)?(?:[\w.]+\.)?ActionForward\s+(\w+)\s*\(\s*(?:final\s+)?(?:[\w.]+\.)?ActionMapping\b", src)
                 if m[1] not in NOT_OPERATIONS] if variant == "DispatchAction" or variant == "LookupDispatchAction" else []
@@ -179,7 +179,7 @@ def main(root: Path) -> dict:
                 gaps.append(f"{cfg_path}:{at} {path}: {variant} の操作メソッドを特定できません。")
             form = forms.get(a.get("name"))
             if a.get("name") and form is None:
-                gaps.append(f"{cfg_path}:{at} {path}: フォーム {a.get('name')} が form-beans にありません。")
+                gaps.append(f"{cfg_path}:{at} {path}: フォーム {a.get('name')} が form-beans に定義されていません。")
             local = forwards(a)
             used = set(re.findall(r"findForward\s*\(\s*\"([^\"]+)\"", src))
             label = url(prefix, patterns, path)
@@ -233,15 +233,15 @@ def main(root: Path) -> dict:
         if hits:
             edges += [{"from": module, "to": m, "kind": "forward"} for m in hits]
         else:
-            gaps.append(f"{cfg_path}:{at} {path}: 遷移先 {d} に対応する action が同じ設定にありません（別の設定・別の servlet・外部の可能性）。")
+            gaps.append(f"{cfg_path}:{at} {path}: 遷移先 {d} に対応する action が同じ設定ファイルにありません（別の設定ファイル、別の servlet、外部のいずれかの可能性があります）。")
 
     for p, src in java_src.items():
         for note, pattern in NOTES.items():
             m = re.search(pattern, src)
             if m:
-                gaps.append(f"注意: {rel(p)}:{src.count(chr(10), 0, m.start()) + 1} {note}。該当する場面は、シナリオで再送・失効・戻るを確認してください。")
+                gaps.append(f"注意: {rel(p)}:{src.count(chr(10), 0, m.start()) + 1} {note}。該当する画面では、再送信・失効・ブラウザの「戻る」操作をシナリオで確認してください。")
     if not configs:
-        gaps.append("struts-config.xml が見つかりません。Struts 1 のプロジェクトか確認してください。")
+        gaps.append("struts-config.xml が見つかりません。Struts 1 のプロジェクトかどうか確認してください。")
     seen = set()
     unique = [e for e in edges if not ((k := (e["from"], e["to"], e["kind"])) in seen or seen.add(k))]
     return {"entries": entries, "edges": unique, "rules": list({r["id"]: r for r in rules}.values()), "gaps": sorted(set(gaps))}

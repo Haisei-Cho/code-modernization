@@ -42,9 +42,9 @@ def test_a_verified_feature_is_only_partly_proven_and_each_gap_says_what_is_miss
     record = out.json()
     assert record["verdict"] == "PARTLY PROVEN"
     status = by_id(record)
-    assert status["基準と同じ振る舞い"] == "pass" and status["基準が安定している"] == "pass" and status["旧コードが変更されていない"] == "pass"
-    assert status["試験が落ちうる（canary）"] == "gap"
-    assert next(c for c in record["checks"] if "基準に無い入力" in c["name"])["status"] == "gap"
+    assert status["ベースラインと同じ振る舞い"] == "pass" and status["ベースラインが安定している"] == "pass" and status["旧コードが変更されていない"] == "pass"
+    assert status["テストが失敗を検出できる（canary）"] == "gap"
+    assert next(c for c in record["checks"] if "ベースラインにない入力" in c["name"])["status"] == "gap"
     row = stage(ready)
     assert row["proof"]["verdict"] == "PARTLY PROVEN" and any("probe" in t for t in row["todo"])
 
@@ -69,8 +69,8 @@ def test_a_probe_with_too_few_operations_or_a_difference_does_not_prove(ready: H
     verified(ready)
     ready.json_file("p.json", probe_doc(ready, 3))
     assert ready.cm("probe", "F-001", "--file", str(ready.root / "p.json")).code == 0
-    fresh = next(c for c in proof_of(ready)["checks"] if "基準に無い入力" in c["name"])
-    assert fresh["status"] == "gap" and "3 操作" in fresh["detail"]
+    fresh = next(c for c in proof_of(ready)["checks"] if "ベースラインにない入力" in c["name"])
+    assert fresh["status"] == "gap" and "3 ステップ" in fresh["detail"]
 
     new.routes[("GET", "/order.do?method=form")] = lambda s: (200, {"Content-Type": "text/html"}, "<html>different</html>")
     ready.json_file("p.json", probe_doc(ready, 12))
@@ -87,7 +87,7 @@ def test_probe_ids_must_not_reuse_baseline_ids_and_rules_must_exist(ready: Home)
     assert "重なっています" in ready.cm("probe", "F-001", "--file", str(ready.root / "p.json")).err
     doc = probe_doc(ready, 10, rules=["V-nonexistent"])
     ready.json_file("p.json", doc)
-    assert "証拠にない規則" in ready.cm("probe", "F-001", "--file", str(ready.root / "p.json")).err
+    assert "証拠にない業務ルール" in ready.cm("probe", "F-001", "--file", str(ready.root / "p.json")).err
 
 
 def test_changing_the_legacy_code_makes_the_proof_fail_until_a_person_accepts_it(ready: Home):
@@ -123,7 +123,7 @@ def test_rules_named_by_no_scenario_are_a_gap_and_naming_them_closes_it(ready: H
     data["rules"][0]["module"] = module
     ready.json_file("analysis/evidence/agent-rule.json", data)
     verified(ready)
-    rules = next(c for c in proof_of(ready)["checks"] if "規則" in c["name"])
+    rules = next(c for c in proof_of(ready)["checks"] if "業務ルール" in c["name"])
     assert rules["status"] == "gap" and "R-1" in rules["detail"]
     doc = ready.read("migration/F-001/scenarios.json")
     detected = [r["id"] for f in (ready.root / "analysis/evidence").glob("detect-*.json") for r in json.loads(f.read_text(encoding="utf-8"))["rules"]]
@@ -133,7 +133,7 @@ def test_rules_named_by_no_scenario_are_a_gap_and_naming_them_closes_it(ready: H
     b = ready.cm("baseline", "F-001", "--restart")
     v = ready.cm("verify", "F-001")
     assert (b.code, v.code) == (0, 0), (b.err, v.err)
-    detail = next(c for c in proof_of(ready)["checks"] if "規則" in c["name"])
+    detail = next(c for c in proof_of(ready)["checks"] if "業務ルール" in c["name"])
     assert detail["status"] == "pass", detail
 
 
@@ -169,7 +169,7 @@ def test_every_command_leaves_a_line_in_the_event_log_with_what_it_found(ready: 
     ready.cm("verify", "F-404")
     log = [json.loads(line) for line in (ready.root / ".modernize/state/events.jsonl").read_text(encoding="utf-8").splitlines()]
     by_cmd = {e["cmd"]: e for e in log if e.get("id") == "F-001"}
-    assert "基準 固定" in by_cmd["baseline"]["note"] and "PASS" in by_cmd["verify"]["note"]
+    assert "ベースライン確定" in by_cmd["baseline"]["note"] and "PASS" in by_cmd["verify"]["note"]
     assert any(e["code"] == 2 and e["error"] for e in log)  # a refused command is in the log, with the reason
     assert not any(e["cmd"] == "status" for e in log)
 

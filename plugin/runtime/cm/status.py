@@ -9,13 +9,13 @@ from . import features, flow, harden, packs, project, proof
 from .core import CONFIG, EVIDENCE, FEATURES, Problem, inside, read, write_text
 
 PREFIX = "/code-modernization:"
-LABEL = {"baseline": "基準を固定", "migrate": "実装", "verify": "比較", "decide": "差異の判断", "done": "完了"}
+LABEL = {"baseline": "ベースライン確定", "migrate": "実装", "verify": "比較", "decide": "差異の判断", "done": "完了"}
 
 
-HINTS = {"tests": "commands.test と testReports を登録する", "rules": "シナリオに、確かめる規則の ID（rules）を付ける",
-         "same": "差異を直すか、理由を書いて受け入れる（`cm accept`）", "fresh": "`cm probe` で、基準に無い入力を 10 操作以上、旧と新で比べる",
-         "canary": "commands.canary を登録する（わざと壊して試験が落ちるか）", "untouched": "旧コードの変更を確認する（`cm doctor`）",
-         "baseline": "基準を取り直す（`cm baseline --restart`）"}
+HINTS = {"tests": "commands.test と testReports を登録してください", "rules": "シナリオに、確認する業務ルールの ID（rules）を付けてください",
+         "same": "差異を修正するか、理由を記録して受け入れてください（`cm accept`）", "fresh": "`cm probe` で、ベースラインにない入力を 10 ステップ以上、旧と新で比較してください",
+         "canary": "commands.canary を登録してください（実装を意図的に壊し、テストが失敗するかを確認します）", "untouched": "旧コードの変更を確認してください（`cm doctor`）",
+         "baseline": "ベースラインを取り直してください（`cm baseline --restart`）"}
 
 
 def HINT_FOR(row: dict) -> list[str]:
@@ -34,16 +34,16 @@ def row_command(row: dict) -> str | None:
 def model(home: Path) -> dict:
     if not inside(home, CONFIG).exists():
         return {"system": None, "phase": "intake", "features": [], "active": [],
-                "next": {"command": PREFIX + "modernize", "reason": "最初に、旧コード・設計書・旧システムの URL・新コードの場所を伝えてください。"}}
+                "next": {"command": PREFIX + "modernize", "reason": "まず初期設定として、旧コード・設計書・旧システムの URL・新コードの場所を教えてください。"}}
     cfg = project.load(home)
     active = [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in packs.resolve(home, cfg)]
     base = {"system": cfg["system"], "active": active, "features": []}
     evidence = inside(home, EVIDENCE)
     if not (evidence.is_dir() and any(evidence.glob("*.json"))):
         return {**base, "phase": "discover", "next": {"command": PREFIX + "modernize-discover",
-                "reason": "機能一覧のもとになる、旧コードの入口の調査がまだです。"}}
+                "reason": "旧コードの入口をまだ調査していません。機能一覧はこの調査結果をもとに作成します。"}}
     if not inside(home, FEATURES).exists():
-        return {**base, "phase": "discover", "next": {"command": PREFIX + "modernize-discover", "reason": "機能一覧が未作成です。"}}
+        return {**base, "phase": "discover", "next": {"command": PREFIX + "modernize-discover", "reason": "機能一覧がまだ作成されていません。"}}
     doc = features.load(home)
     g = features.graph(home)
     problems = features.check(home, doc)
@@ -51,7 +51,7 @@ def model(home: Path) -> dict:
     proposed = [f for f in doc["features"] if f["status"] == "proposed"]
     if problems or proposed:
         reason = (f"機能一覧に問題があります（{len(problems)} 件）: {problems[0]}" if problems
-                  else f"確認が必要な機能が {len(review)} 件、未確定が {len(proposed)} 件あります（関門 G2）。")
+                  else f"確認が必要な機能が {len(review)} 件、未確定の機能が {len(proposed)} 件あります（確認ポイント G2）。")
         return {**base, "phase": "discover", "gaps": g["gaps"], "review": [f["id"] for f in review],
                 "next": {"command": PREFIX + "modernize-discover", "reason": reason}}
     rows = []
@@ -75,7 +75,7 @@ def model(home: Path) -> dict:
     if nxt["command"] is None:  # everything is compared: the next work is whatever the proof still lacks
         for r in rows:
             if r["todo"]:
-                nxt = {"command": f"{PREFIX}modernize-verify {r['id']}", "reason": f"{r['id']} {r['name']}: 検収は済みましたが、証明に穴があります。{r['todo'][0]}"}
+                nxt = {"command": f"{PREFIX}modernize-verify {r['id']}", "reason": f"{r['id']} {r['name']}: 検収は完了していますが、証明に不足があります。{r['todo'][0]}"}
                 break
     proven = [r for r in rows if (r.get("proof") or {}).get("verdict") == "PROVEN"]
     return {**base, "phase": "migrate" if order else "finished", "features": rows, "order": order, "gaps": g["gaps"], "next": nxt,
@@ -85,7 +85,7 @@ def model(home: Path) -> dict:
 def report(home: Path, data: dict) -> Path:
     e = html.escape
     rows = "".join(f"<tr class='{r['stage']}'><td>{e(r['id'])}</td><td>{e(r['name'])}</td><td>{e(LABEL[r['stage']])}</td><td>{e(r['detail'])}</td><td>{e(r['hardening']['detail']) if r.get('hardening') else ''}</td></tr>"
-                   for r in data["features"]) or "<tr><td colspan='5'>機能一覧は未確定です</td></tr>"
+                   for r in data["features"]) or "<tr><td colspan='5'>機能一覧はまだ確定していません</td></tr>"
     packs_html = "".join(f"<li>{e(p['title'])} <small>({e(p['reason'])})</small></li>" for p in data["active"]) or "<li>有効なパックはありません</li>"
     gaps = "".join(f"<li>{e(g)}</li>" for g in data.get("gaps", [])[:30])
     counts = data.get("counts")
@@ -98,9 +98,9 @@ td,th{{border-bottom:1px solid #e3e6ea;padding:.4rem .6rem;text-align:left}}tr.d
 tr.decide td:nth-child(3){{color:#b54708;font-weight:600}}small{{color:#6a737d}}</style>
 <h1>{e(str(data['system'] or '未設定'))} — {e(progress)}</h1>
 <div class="next"><b>次の操作</b><br><code>{e(data['next']['command'] or '—')}</code><br>{e(data['next']['reason'])}</div>
-<h2>機能</h2><table><tr><th>ID</th><th>機能</th><th>段階</th><th>状況</th><th>強化</th></tr>{rows}</table>
+<h2>機能</h2><table><tr><th>ID</th><th>機能</th><th>段階</th><th>状況</th><th>セキュリティ強化</th></tr>{rows}</table>
 <h2>有効なパック</h2><ul>{packs_html}</ul>
-{"<h2>未解決の点（調査の gaps）</h2><ul>" + gaps + "</ul>" if gaps else ""}</html>"""
+{"<h2>未解決の事項（調査の gaps）</h2><ul>" + gaps + "</ul>" if gaps else ""}</html>"""
     path = inside(home, "REPORT.html")
     write_text(path, page)
     return path

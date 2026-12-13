@@ -52,6 +52,6 @@ def subagent_stop(home: Path, payload: dict) -> str | None:
         save(inside(home, EVIDENCE / f"agent-{uuid.uuid4().hex[:10]}.json"), result)
     except Problem as exc:
         _log(home, {"agent": agent, "accepted": False, "reason": str(exc)})
-        return f"調査報告を拒否しました（{agent}）: {exc} 報告を直して `cm evidence add` で出し直してください。"
+        return f"調査報告を拒否しました（{agent}）: {exc} 報告を修正して `cm evidence add` で登録し直してください。"
     _log(home, {"agent": agent, "accepted": True, "entries": len(result["entries"]), "edges": len(result["edges"])})
-    return f"調査報告を証拠として保存しました（{agent}）: 入口 {len(result['entries'])}、依存 {len(result['edges'])}。"
+    return f"調査報告を証拠として保存しました（{agent}）: 入口 {len(result['entries'])} 件、依存関係 {len(result['edges'])} 件。"

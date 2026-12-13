@@ -37,5 +37,5 @@ if (Get-Command uv -CommandType Application -ErrorAction SilentlyContinue) {
     }
 }
 
-[Console]::Error.WriteLine('code-modernization: Python 3.14 以上が見つかりません（python / py -3 / python3 / python3.1x / uv を確認しました）。https://www.python.org/downloads/ からインストールし、PATH に追加してから再実行してください。uv を使っている場合は `uv python install 3.14` でも使えるようになります。')
+[Console]::Error.WriteLine('code-modernization: Python 3.14 以上が見つかりません（python / py -3 / python3 / python3.1x / uv を確認しました）。https://www.python.org/downloads/ からインストールし、PATH に追加してから再実行してください。uv を使っている場合は `uv python install 3.14` でもインストールできます。')
 exit 3

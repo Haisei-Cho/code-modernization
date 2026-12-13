@@ -122,7 +122,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                         return self._json(200, intake.preview(home, form))
                     result = intake.apply(home, form)
                     memo["at"] = 0.0
-                core.event(home, cmd="intake", code=0, note=f"設定を保存しました（{result['system']}）")
+                core.event(home, cmd="intake", code=0, note=f"初期設定を保存しました（{result['system']}）")
                 return self._json(200, result)
             except (core.Problem, ValueError) as exc:
                 return self._json(400, {"error": str(exc)})
@@ -161,7 +161,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
 def serve(home: Path, port: int = 8765, open_browser: bool = False) -> None:
     server = make_server(home, port)
     url = f"http://127.0.0.1:{server.server_port}/"
-    print(f"ライブ画面: {url}（Ctrl+C で止めます）", flush=True)
+    print(f"ライブ画面: {url}（Ctrl+C で停止します）", flush=True)
     core.event(home, cmd="serve", note=url)
     if open_browser:
         webbrowser.open(url)
@@ -233,9 +233,9 @@ button.primary{background:var(--info);color:#fff;border-color:var(--info);paddin
 .sys{display:grid;grid-template-columns:auto 1fr auto;gap:.1rem .5rem;align-items:center;padding:.3rem 0}.sys b{white-space:nowrap}.sys .url{grid-column:2 / -1;word-break:break-all}
 .tiles{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}.cmd code{flex:1 1 16rem}.legend{row-gap:.2rem}
 </style>
-<div class="banner" id="banner">サーバーに接続できません。`cm serve` が止まっていないか確認してください。</div>
+<div class="banner" id="banner">サーバーに接続できません。`cm serve` が起動しているか確認してください。</div>
 <header><h1 id="sys">code-modernization</h1><div class="goal" id="goal"></div><div class="live"><span class="dot" id="dot"></span><span id="stamp">接続中…</span></div></header>
-<nav class="tabs"><button id="tab-dash" class="on" onclick="show('dash')">ダッシュボード</button><button id="tab-intake" onclick="show('intake')">取り込み・設定</button></nav>
+<nav class="tabs"><button id="tab-dash" class="on" onclick="show('dash')">ダッシュボード</button><button id="tab-intake" onclick="show('intake')">初期設定</button></nav>
 <main id="intakeView" style="display:none"></main>
 <main id="dash">
  <div class="flow" id="flow"></div>
@@ -244,21 +244,21 @@ button.primary{background:var(--info);color:#fff;border-color:var(--info);paddin
   <div class="tiles">
    <div class="tile"><h2>完了した機能</h2><div class="big" id="prog">—</div><div class="bar" id="bar"></div>
     <div class="legend"><span><b class="b-proven"></b>証明済み</span><span><b class="b-done"></b>検収済み</span><span><b class="b-wip"></b>作業中</span></div></div>
-   <div class="tile"><h2>あなたの判断を待つ</h2><div class="big" id="waiting">—</div><div class="mute" id="waitingNote"></div></div>
+   <div class="tile"><h2>判断待ち</h2><div class="big" id="waiting">—</div><div class="mute" id="waitingNote"></div></div>
    <div class="tile"><h2>環境</h2><div id="systems"></div><div id="seal" style="margin-top:.4rem"></div></div>
   </div>
  </div>
- <div class="card"><h2>機能ボード（カードを押すと詳細）</h2><div class="board" id="rows"></div></div>
+ <div class="card"><h2>機能ボード（カードをクリックすると詳細を表示）</h2><div class="board" id="rows"></div></div>
  <div class="row">
-  <div class="card"><h2>動き（新しい順）</h2><div id="events"></div></div>
-  <div class="card"><h2>概況</h2><div id="assess"></div></div>
-  <div class="card"><h2>注意</h2><div id="notes"></div></div>
+  <div class="card"><h2>操作履歴（新しい順）</h2><div id="events"></div></div>
+  <div class="card"><h2>システム概要</h2><div id="assess"></div></div>
+  <div class="card"><h2>注意事項</h2><div id="notes"></div></div>
  </div>
 </main>
 <aside id="drawer" class="drawer"></aside>
 <script>
 const $=id=>document.getElementById(id);
-const STAGES=['baseline','migrate','verify','done'], LABEL={baseline:'基準',migrate:'実装',verify:'比較',decide:'差異の判断',done:'完了'};
+const STAGES=['baseline','migrate','verify','done'], LABEL={baseline:'ベースライン',migrate:'実装',verify:'比較',decide:'差異の判断',done:'完了'};
 const open=new Set();let last='',lastV='';
 function el(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k==='class')e.className=props[k];else if(k==='onclick')e.onclick=props[k];else e.setAttribute(k,props[k])}
  for(const x of kids.flat()){if(x==null)continue;e.append(x.nodeType?x:document.createTextNode(String(x)))}return e}
@@ -267,12 +267,12 @@ function verdictChip(v){if(!v)return chip('未検証','none');return v==='PROVEN
 function pipe(stage){const i=stage==='decide'?2:STAGES.indexOf(stage);return el('div',{class:'pipe',title:LABEL[stage]||stage},STAGES.map((s,k)=>el('span',{class:stage==='done'?'fin':k<i?'on':k===i?'now':''})))}
 function time(t){return t?t.slice(11,19):''}
 let sel=null;
-const COLS=[['baseline','基準を固定'],['migrate','実装'],['verify','比較'],['decide','差異の判断'],['done','完了']];
-function copyBtn(cmd,label){return el('button',{title:cmd,onclick:ev=>{ev.stopPropagation();navigator.clipboard&&navigator.clipboard.writeText(cmd);ev.target.textContent='コピー済み'}},label||'コピー')}
+const COLS=[['baseline','ベースライン取得'],['migrate','実装'],['verify','比較'],['decide','差異の判断'],['done','完了']];
+function copyBtn(cmd,label){return el('button',{title:cmd,onclick:ev=>{ev.stopPropagation();navigator.clipboard&&navigator.clipboard.writeText(cmd);ev.target.textContent='コピーしました'}},label||'コピー')}
 function flowStrip(m){
  const fs=m.features||[],c=m.counts||{total:0,done:0,proven:0},started=fs.filter(f=>f.stage!=='baseline').length;
- const steps=[['取り込み','設定と AGENTS.md',!!m.system,false],['機能の調査','入口と機能一覧',fs.length>0,!!m.system&&!fs.length],
-  ['基準と実装','旧の観測と新の実装',c.total>0&&started===c.total,fs.length>0&&started<c.total],['比較','新旧の一致',c.total>0&&c.done===c.total,c.total>0&&started===c.total&&c.done<c.total],
+ const steps=[['初期設定','設定と AGENTS.md の作成',!!m.system,false],['機能の調査','入口と機能一覧の洗い出し',fs.length>0,!!m.system&&!fs.length],
+  ['ベースラインと実装','旧システムの観測と新システムの実装',c.total>0&&started===c.total,fs.length>0&&started<c.total],['比較','新旧の一致を確認',c.total>0&&c.done===c.total,c.total>0&&started===c.total&&c.done<c.total],
   ['証明','PROVEN',c.total>0&&c.proven===c.total,c.total>0&&c.done===c.total&&c.proven<c.total]];
  return steps.map((s,i)=>el('div',{class:'fs '+(s[2]?'ok':s[3]?'now':'')},el('b',null,s[2]?'✓':String(i+1)),el('span',null,el('div',null,s[0]),el('small',null,s[1]))))}
 function card(f){
@@ -296,57 +296,57 @@ function render(m){
  $('bar').replaceChildren(el('i',{class:'b-proven',style:`width:${pr/T*100}%`}),el('i',{class:'b-done',style:`width:${dn/T*100}%`}),el('i',{class:'b-wip',style:`width:${wip/T*100}%`}));
  const waiting=(m.features||[]).filter(f=>f.stage==='decide'),review=(m.review||[]).length;
  $('waiting').textContent=waiting.length+review?String(waiting.length+review)+' 件':'なし';
- $('waitingNote').textContent=waiting.length?`差異の判断（関門 G3）: ${waiting.map(f=>f.id).join('、')}`:review?'機能一覧の確認（関門 G2）':'いま人の判断が要るものはありません。';
+ $('waitingNote').textContent=waiting.length?`差異の判断（確認ポイント G3）: ${waiting.map(f=>f.id).join('、')}`:review?'機能一覧の確認（確認ポイント G2）':'現在、判断が必要な項目はありません。';
  const nx=m.next||{};
  $('next').replaceChildren(nx.command?el('div',{class:'cmd'},el('code',null,nx.command),copyBtn(nx.command)):el('div',null,'—'),el('div',{class:'mute',style:'margin-top:.5rem'},nx.reason||''),
-  el('div',{class:'mute small',style:'margin-top:.4rem'},'コマンドを、Copilot CLI（または Claude Code）に貼って実行します。'));
- $('systems').replaceChildren(...(m.systems||[]).map(s=>el('div',{class:'sys'},el('span',{class:'dot'+(s.up?'':' off')}),el('b',null,s.id),chip(s.up?'応答中':'停止中（必要なとき cm が起動）',s.up?'ok':'mute'),el('span',{class:'mute small url'},(s.side==='legacy'?'旧 ':'新 ')+s.url))));
- const seal=m.seal;$('seal').replaceChildren(seal==='intact'?chip('旧コード: 取り込み時から変更なし','ok'):seal==='changed'?chip('旧コードに変更あり！','fail'):chip('旧コードの記録なし（cm doctor）','gap'));
+  el('div',{class:'mute small',style:'margin-top:.4rem'},'このコマンドを Copilot CLI（または Claude Code）に貼り付けて実行してください。'));
+ $('systems').replaceChildren(...(m.systems||[]).map(s=>el('div',{class:'sys'},el('span',{class:'dot'+(s.up?'':' off')}),el('b',null,s.id),chip(s.up?'応答中':'停止中（必要時に cm が起動）',s.up?'ok':'mute'),el('span',{class:'mute small url'},(s.side==='legacy'?'旧 ':'新 ')+s.url))));
+ const seal=m.seal;$('seal').replaceChildren(seal==='intact'?chip('旧コード: 記録時から変更なし','ok'):seal==='changed'?chip('旧コードが変更されています','fail'):chip('旧コード未記録（cm doctor で記録）','gap'));
  const board=$('rows');board.replaceChildren();
- if(!(m.features||[]).length)board.append(el('div',{class:'mute'},'機能一覧はまだありません。次の操作から始めてください。'));
+ if(!(m.features||[]).length)board.append(el('div',{class:'mute'},'機能一覧はまだありません。「次の操作」のコマンドから始めてください。'));
  else for(const [key,label] of COLS){const fs=m.features.filter(f=>f.stage===key);
   board.append(el('div',{class:'col'+(key==='decide'&&fs.length?' alert':'')},el('div',{class:'ch'},label,el('span',{class:'n'},String(fs.length))),...(fs.length?fs.map(card):[el('div',{class:'mute small'},'—')])))}
  drawer(m);
  $('events').replaceChildren(...(m.events||[]).slice(0,20).map(e=>el('div',{class:'ev'},el('span',{class:'mute'},time(e.time)),el('span',null,chip(e.cmd+(e.id?' '+e.id:''),e.code>0?'fail':'info')),el('span',null,e.note||e.error||(e.code>0?'終了コード '+e.code:'完了')))));
- if(!(m.events||[]).length)$('events').textContent='まだ動きがありません。';
+ if(!(m.events||[]).length)$('events').textContent='操作履歴はまだありません。';
  $('assess').replaceChildren(assessView(m.assessment));
  const notes=[];(m.gaps||[]).forEach(g=>notes.push(['gap',g]));((m.doctor||{}).checks||[]).filter(k=>k.level!=='ok').forEach(k=>notes.push([k.level,k.text]));
  $('notes').replaceChildren(notes.length?el('ul',null,notes.slice(0,12).map(n=>el('li',null,chip(n[0]==='fail'?'要対応':n[0]==='warn'?'注意':'確認','warn'==n[0]?'warn':n[0]==='fail'?'fail':'gap'),' ',n[1]))):'なし');
 }
 function assessView(a){
- if(!a)return el('div',{class:'mute'},'`cm assess` で概況を作れます。');
+ if(!a)return el('div',{class:'mute'},'`cm assess` を実行すると、ここにシステムの概要が表示されます。');
  const kv=el('div',{class:'kv'});
  for(const k of a.components)kv.append(el('b',null,k.id),el('span',null,`${k.files} ファイル / ${k.lines.toLocaleString()} 行（${k.languages.slice(0,3).map(l=>l.ext+' '+l.lines).join('、')}）`));
- kv.append(el('b',null,'入口'),el('span',null,a.entries),el('b',null,'モジュール'),el('span',null,`${a.modules}（依存 ${a.edges}）`),el('b',null,'規則'),el('span',null,a.rules),el('b',null,'共有'),el('span',null,a.shared.length+' 件'));
+ kv.append(el('b',null,'入口'),el('span',null,a.entries),el('b',null,'モジュール'),el('span',null,`${a.modules}（依存関係 ${a.edges}）`),el('b',null,'業務ルール'),el('span',null,a.rules),el('b',null,'共有モジュール'),el('span',null,a.shared.length+' 件'));
  const box=el('div',null,kv);
- if(a.hotspots.length)box.append(el('div',{class:'mute',style:'margin-top:.5rem'},'多くから使われる: '+a.hotspots.slice(0,3).map(h=>h.module.split('/').pop()+'×'+h.dependents).join('、')));
+ if(a.hotspots.length)box.append(el('div',{class:'mute',style:'margin-top:.5rem'},'利用元の多いモジュール: '+a.hotspots.slice(0,3).map(h=>h.module.split('/').pop()+'×'+h.dependents).join('、')));
  return box}
 function detail(f){
  const d=f.detail_ext||{},wrap=el('div',{class:'detail'});
- if(f.proof){wrap.append(el('h3',null,'証明の内訳（'+f.proof.verdict+'）'),el('div',{class:'checks'},f.proof.checks.map(k=>el('div',null,chip(k.status==='pass'?'OK':k.status==='gap'?'穴':'NG',k.status),el('div',null,el('b',null,k.name),el('div',{class:'mute'},k.detail))))))}
- else wrap.append(el('h3',null,'証明'),el('div',{class:'mute'},'まだ比較（cm verify）がありません。'));
- if(f.todo&&f.todo.length)wrap.append(el('h3',null,'次にやること'),el('ul',null,f.todo.map(t=>el('li',null,t))));
+ if(f.proof){wrap.append(el('h3',null,'証明の内訳（'+f.proof.verdict+'）'),el('div',{class:'checks'},f.proof.checks.map(k=>el('div',null,chip(k.status==='pass'?'OK':k.status==='gap'?'不足':'NG',k.status),el('div',null,el('b',null,k.name),el('div',{class:'mute'},k.detail))))))}
+ else wrap.append(el('h3',null,'証明'),el('div',{class:'mute'},'比較（cm verify）はまだ実行されていません。'));
+ if(f.todo&&f.todo.length)wrap.append(el('h3',null,'次の作業'),el('ul',null,f.todo.map(t=>el('li',null,t))));
  if((d.differences||[]).length){wrap.append(el('h3',null,`差異 ${d.differenceCount} 件`+(d.accepted?'（受け入れ済み）':'')));
   for(const x of d.differences)wrap.append(el('div',null,el('code',null,x.path),' ',el('span',{class:'mute'},`${x.old??''} → ${x.new??''}`),x.excerpt&&x.excerpt.length?el('pre',null,x.excerpt.join('\n')):null))}
- if(d.probe)wrap.append(el('h3',null,'新しい入力での比較（probe）'),el('div',null,`${d.probe.steps} 操作、差異 ${d.probe.differences} 件`));
- const t=Object.entries(d.tests||{});if(t.length)wrap.append(el('h3',null,'新側の試験'),el('div',null,t.map(([k,v])=>typeof v==='object'?`${k}: ${v.tests??'?'} 件、canary ${v.canary}`:`${k}: ${v}`).join(' / ')));
- if(f.hardening)wrap.append(el('h3',null,'強化'),el('div',null,f.hardening.detail));
+ if(d.probe)wrap.append(el('h3',null,'新しい入力での比較（probe）'),el('div',null,`${d.probe.steps} ステップ、差異 ${d.probe.differences} 件`));
+ const t=Object.entries(d.tests||{});if(t.length)wrap.append(el('h3',null,'新システムのテスト'),el('div',null,t.map(([k,v])=>typeof v==='object'?`${k}: ${v.tests??'?'} 件、canary ${v.canary}`:`${k}: ${v}`).join(' / ')));
+ if(f.hardening)wrap.append(el('h3',null,'セキュリティ強化'),el('div',null,f.hardening.detail));
  return wrap}
 async function tick(){
  try{const r=await fetch('/api/model',{cache:'no-store'});const txt=await r.text();$('banner').style.display='none';$('dot').className='dot';
   const m=JSON.parse(txt);if(m.version!==lastV){lastV=m.version;last=txt;render(m);$('dot').className='dot pulse'}
-  $('stamp').textContent='更新 '+time(m.generatedAt)+'（2 秒ごと）'}
- catch(e){$('banner').style.display='block';$('dot').className='dot off';$('stamp').textContent='切断'}
+  $('stamp').textContent='最終更新 '+time(m.generatedAt)+'（2 秒ごとに自動更新）'}
+ catch(e){$('banner').style.display='block';$('dot').className='dot off';$('stamp').textContent='接続が切れました'}
 }
 let tab='dash',IN=null,TOKEN='',FORM=null,RESULT=null,PREVIEW='',STEP=0,SEEN=new Set([0]),autoShown=false,DRAFT=null;
 const DRAFT_KEY='cm-intake-draft',NL=String.fromCharCode(10);
 const STEPS=[
- {t:'範囲',h:'どこからどこへ移すか',ok:f=>!!f.system&&f.components.some(c=>c.side==='legacy'&&c.path)&&f.components.some(c=>c.side==='target'&&c.path)},
- {t:'技術',h:'旧と新の技術',ok:f=>f.components.length>0&&f.components.every(c=>c.stack)},
- {t:'実行環境',h:'動かし方・データベース・ログイン',ok:f=>f.components.some(c=>c.side==='legacy'&&c.url)},
- {t:'規範',h:'移行の決まりごと',opt:true,ok:f=>!!f.constraints},
- {t:'確認',h:'点検して保存',ok:()=>!!RESULT&&!!RESULT.system}];
-const NORMS=['文字コード: ','日付・時刻の形式とタイムゾーン: ','金額の精度: ','触ってはいけない範囲: ','使ってはいけない技術: ','画面を作り直してよいか: ','命名規則・コメントの言語: ','試験で求める網羅の程度: '];
+ {t:'範囲',h:'旧側と新側',ok:f=>!!f.system&&f.components.some(c=>c.side==='legacy'&&c.path)&&f.components.some(c=>c.side==='target'&&c.path)},
+ {t:'技術',h:'旧システムと新システムの技術',ok:f=>f.components.length>0&&f.components.every(c=>c.stack)},
+ {t:'実行環境',h:'起動方法・データベース・ログイン',ok:f=>f.components.some(c=>c.side==='legacy'&&c.url)},
+ {t:'制約・ルール',h:'移行中に守るルール',opt:true,ok:f=>!!f.constraints},
+ {t:'確認',h:'内容を確認して保存',ok:()=>!!RESULT&&!!RESULT.system}];
+const NORMS=['文字コード: ','日付・時刻の形式とタイムゾーン: ','金額の精度と端数処理: ','変更してはいけない範囲: ','使用禁止の技術: ','画面デザインの変更可否: ','命名規則・コメントの言語: ','テストの網羅率の目標: '];
 function show(t){tab=t;$('dash').style.display=t==='dash'?'':'none';$('intakeView').style.display=t==='intake'?'':'none';
  $('tab-dash').className=t==='dash'?'on':'';$('tab-intake').className=t==='intake'?'on':'';if(t==='intake'&&!IN)loadIntake()}
 async function loadIntake(){try{const r=await fetch('/api/intake',{cache:'no-store'});IN=await r.json();TOKEN=IN.token;FORM=IN.form;
@@ -357,7 +357,7 @@ function inp(obj,key,label,ph,area,help){const i=el(area?'textarea':'input',{pla
 function chk(obj,key,label,help){const i=el('input',{type:'checkbox'});i.checked=!!obj[key];i.onchange=()=>{obj[key]=i.checked;touch()};return el('label',{class:'fld chk'},i,el('span',null,label),help?el('small',null,help):null)}
 function newComp(side){const n=FORM.components.filter(x=>x.side===side).length+1;return {id:(side==='legacy'?'old-':'new-')+n,side,path:'',stack:'',url:'',testOnly:false,start:'',reset:'',test:'',testReports:'',entryPaths:''}}
 function fillSide(path,side){const c=FORM.components.find(x=>x.side===side&&!x.path)||(()=>{const n=newComp(side);FORM.components.push(n);return n})();c.path=path;touch();drawIntake()}
-function sideName(s){return s==='legacy'?'旧':'新'}
+function sideName(s){return s==='legacy'?'旧システム':'新システム'}
 function goStep(n){STEP=n;SEEN.add(n);drawIntake();if(n===STEPS.length-1)verify()}
 function drawStepper(){const s=$('stepper');if(!s)return;s.replaceChildren(...STEPS.map((x,i)=>{
   const done=SEEN.has(i)&&i!==STEP&&x.ok(FORM),warn=SEEN.has(i)&&i!==STEP&&!x.ok(FORM)&&!x.opt;
@@ -366,49 +366,49 @@ function nav(){const last=STEP===STEPS.length-1;
  return el('div',{class:'navbar'},STEP>0?el('button',{onclick:()=>goStep(STEP-1)},'← 戻る'):el('span'),last?el('span'):el('button',{class:'primary',onclick:()=>goStep(STEP+1)},'次へ：'+STEPS[STEP+1].t+' →'))}
 function scanHits(){const sc=IN.scan,hits=el('div',{class:'hits'});
  for(const r of sc.repos)hits.append(el('div',{class:'hit'},el('code',null,r.path),el('span',{class:'mute'},(r.git?'Git ':'')+r.markers.join(' ')),
-   el('button',{onclick:()=>fillSide(r.path,'legacy')},'旧に使う'),el('button',{onclick:()=>fillSide(r.path,'target')},'新に使う')));
- for(const d of sc.documents)hits.append(el('div',{class:'hit'},el('code',null,d.path),el('span',{class:'mute'},d.count+' 件の資料'),
+   el('button',{onclick:()=>fillSide(r.path,'legacy')},'旧システムに設定'),el('button',{onclick:()=>fillSide(r.path,'target')},'新システムに設定')));
+ for(const d of sc.documents)hits.append(el('div',{class:'hit'},el('code',null,d.path),el('span',{class:'mute'},'資料 '+d.count+' 件'),
    el('button',{onclick:()=>{const a=FORM.documents.split(NL).filter(Boolean);if(!a.includes(d.path))a.push(d.path);FORM.documents=a.join(NL);touch();drawIntake()}},'設計資料に追加')));
- return (sc.repos.length||sc.documents.length)?el('div',{class:'panel'},el('h3',null,'作業フォルダで見つかったもの'),hits):el('div',{class:'mute'},'リポジトリや資料はまだ見つかっていません。場所は手で入力できます。')}
+ return (sc.repos.length||sc.documents.length)?el('div',{class:'panel'},el('h3',null,'作業フォルダ内で見つかったリポジトリ・資料'),hits):el('div',{class:'mute'},'作業フォルダ内にリポジトリや資料は見つかりませんでした。場所を直接入力してください。')}
 function stepScope(){const f=FORM,box=el('div');
- box.append(scanHits(),el('div',{class:'two'},inp(f,'system','システム名（英数字・ハイフン）','my-system'),inp(f,'goal','移行の目的','例: 旧技術から新技術へ。画面の挙動は変えない')));
+ box.append(scanHits(),el('div',{class:'two'},inp(f,'system','システム名（英数字・ハイフン）','my-system'),inp(f,'goal','移行の目的','例: 旧技術から新技術へ移行する。画面の動作は変えない')));
  for(const side of ['legacy','target']){
-  const sec=el('div',{class:'panel'},el('h3',null,side==='legacy'?'旧システム（読み取り専用。変更しません）':'新システム（移行先）'));
-  for(const c of f.components.filter(x=>x.side===side))sec.append(el('div',{class:'line'},inp(c,'id','名前','old-web'),inp(c,'path','場所（この作業フォルダからの相対）','legacy/old-web'),
+  const sec=el('div',{class:'panel'},el('h3',null,side==='legacy'?'旧システム（読み取り専用。変更しません）':'新システム（新側）'));
+  for(const c of f.components.filter(x=>x.side===side))sec.append(el('div',{class:'line'},inp(c,'id','名前','old-web'),inp(c,'path','場所（作業フォルダからの相対パス）','legacy/old-web'),
     el('button',{class:'ghost',title:'この行を削除',onclick:()=>{FORM.components=FORM.components.filter(x=>x!==c);touch();drawIntake()}},'削除')));
   sec.append(el('button',{onclick:()=>{f.components.push(newComp(side));touch();drawIntake()}},'＋ '+sideName(side)+'の場所を追加'));box.append(sec)}
- box.append(inp(f,'documents','設計書・資料の場所（1 行 1 件）','documents/基本設計書',true,'無ければ空で構いません。その場合は、コードと実際の動きから機能を推定します。'));return box}
-function stepStack(){const box=el('div');box.append(el('div',{class:'mute'},'言語・フレームワーク・版を書きます。新側が未定なら「未定」と書き、調査のあとで決められます。'));
- for(const c of FORM.components)box.append(el('div',{class:'panel'},el('h3',null,c.id+'（'+sideName(c.side)+'） ',el('code',null,c.path||'場所が未入力')),inp(c,'stack','技術とバージョン',c.side==='legacy'?'例: 使っている言語・フレームワーク・版':'例: 移行先の言語・フレームワーク・版')));return box}
+ box.append(inp(f,'documents','設計書・資料の場所（1 行に 1 件）','documents/基本設計書',true,'なければ空欄のままで構いません。その場合は、コードと実際の動作から機能を推定します。'));return box}
+function stepStack(){const box=el('div');box.append(el('div',{class:'mute'},'言語・フレームワークとそのバージョンを入力してください。新システムの技術が未定の場合は「未定」と入力し、調査後に決めることもできます。'));
+ for(const c of FORM.components)box.append(el('div',{class:'panel'},el('h3',null,c.id+'（'+sideName(c.side)+'） ',el('code',null,c.path||'場所未入力')),inp(c,'stack','技術とバージョン',c.side==='legacy'?'例: 使用している言語・フレームワークとバージョン':'例: 新側の言語・フレームワークとバージョン')));return box}
 function stepRun(){const f=FORM,box=el('div');
  for(const c of f.components){const legacy=c.side==='legacy';
   box.append(el('div',{class:'panel'},el('h3',null,c.id+'（'+sideName(c.side)+'）'),
-   el('div',{class:'two'},inp(c,'url',legacy?'動いている旧システムの URL（ベースのみ）':'新システムを動かす URL','http://localhost:8080'),inp(c,'start','起動コマンド（任意）','コマンドと引数。空白を含む部分は "" で囲む')),
-   legacy?el('div',null,chk(c,'testOnly','この URL はテスト環境で、更新してよい','更新を伴う機能の基準を取るには必須です。'),
-     el('div',{class:'two'},inp(c,'reset','データのリセットコマンド（テスト環境のみ）',''),inp(c,'entryPaths','巡回の入口 path（任意・1 行 1 件）','/ で始まる path',true))):
-     el('div',{class:'two'},inp(c,'test','試験コマンド','コマンドと引数'),inp(c,'reset','データのリセットコマンド（試験用）','')),
-   legacy?null:inp(c,'testReports','試験の報告ファイル（glob、1 行 1 件）','target/surefire-reports/*.xml',true)))}
- box.append(el('div',{class:'panel'},el('h3',null,'データベース（環境変数の名前だけ。値は書きません）'),
-  el('div',{class:'two'},inp(f.database,'kind','種類','種類・版'),inp(f.database,'url','接続先を入れた環境変数名','DB_URL')),
-  el('div',{class:'two'},inp(f.database,'user','ユーザーの環境変数名','DB_USER'),inp(f.database,'password','パスワードの環境変数名','DB_PASSWORD'))),
-  el('div',{class:'panel'},el('h3',null,'試験用ログイン（環境変数の名前だけ）'),
+   el('div',{class:'two'},inp(c,'url',legacy?'稼働中の旧システムの URL（ベース URL のみ）':'新システムの URL','http://localhost:8080'),inp(c,'start','起動コマンド（任意）','コマンドと引数（空白を含む引数は "" で囲む）')),
+   legacy?el('div',null,chk(c,'testOnly','この URL はテスト環境で、データを更新してもよい','データを更新する機能のベースラインを取得するには、チェックが必要です。'),
+     el('div',{class:'two'},inp(c,'reset','データのリセットコマンド（テスト環境のみ）',''),inp(c,'entryPaths','巡回を始めるパス（任意・1 行に 1 件）','/ で始まるパス',true))):
+     el('div',{class:'two'},inp(c,'test','テストコマンド','コマンドと引数'),inp(c,'reset','データのリセットコマンド（テスト用）','')),
+   legacy?null:inp(c,'testReports','テストレポートのファイル（glob、1 行に 1 件）','reports/**/*.xml',true)))}
+ box.append(el('div',{class:'panel'},el('h3',null,'データベース（環境変数名のみ。値は入力しません）'),
+  el('div',{class:'two'},inp(f.database,'kind','種類','製品名・バージョン'),inp(f.database,'url','接続 URL の環境変数名','DB_URL')),
+  el('div',{class:'two'},inp(f.database,'user','ユーザー名の環境変数名','DB_USER'),inp(f.database,'password','パスワードの環境変数名','DB_PASSWORD'))),
+  el('div',{class:'panel'},el('h3',null,'テスト用ログイン（環境変数名のみ）'),
   el('div',{class:'two'},inp(f.login,'user','ログイン ID の環境変数名','APP_USER'),inp(f.login,'password','パスワードの環境変数名','APP_PASSWORD'))));return box}
 function stepNorms(){const f=FORM,box=el('div');
- box.append(el('div',{class:'mute'},'移行中ずっと守る決まりごとを 1 行ずつ書きます。下の見出しを押すと、その行が足されます。'),
+ box.append(el('div',{class:'mute'},'移行作業の間ずっと守るルールを、1 行に 1 件ずつ入力してください。下のボタンを押すと、その項目が追加されます。'),
   el('div',{class:'chips'},NORMS.map(n=>el('button',{onclick:()=>{f.constraints=(f.constraints?f.constraints+NL:'')+n;touch();drawIntake()}},'＋ '+n.replace(': ','')))),
-  inp(f,'constraints','制約・規約（1 行 1 件）','',true));return box}
+  inp(f,'constraints','制約・ルール（1 行に 1 件）','',true));return box}
 function stepConfirm(){const box=el('div'),out=el('div',{id:'intakeOut'});
- box.append(el('div',{class:'mute'},'入力を点検し、保存すると何が書かれるかを確かめます。点検では、ファイルは書きません。'),out,
-  el('div',{class:'panel'},el('h3',null,'AGENTS.md に入る内容（プレビュー）'),el('pre',{id:'pv'},PREVIEW||'作成中…')),
-  el('div',{class:'actions'},el('button',{onclick:verify},'もう一度点検する'),' ',el('button',{class:'primary',onclick:()=>run('apply')},'保存して AGENTS.md を作る')));return box}
+ box.append(el('div',{class:'mute'},'入力内容をチェックし、保存時に書き込まれる内容を確認します。チェックだけではファイルは書き込まれません。'),out,
+  el('div',{class:'panel'},el('h3',null,'AGENTS.md に書き込まれる内容（プレビュー）'),el('pre',{id:'pv'},PREVIEW||'作成中…')),
+  el('div',{class:'actions'},el('button',{onclick:verify},'再チェック'),' ',el('button',{class:'primary',onclick:()=>run('apply')},'保存して AGENTS.md を作成')));return box}
 function drawIntake(){
  const v=$('intakeView');if(!IN)return;
  const body=[stepScope,stepStack,stepRun,stepNorms,stepConfirm][STEP]();
  const head=[];
- if(DRAFT){head.push(el('div',{class:'res info'},'前回、保存せずに閉じた入力があります。 ',el('button',{onclick:()=>{FORM=DRAFT;DRAFT=null;drawIntake()}},'復元する'),' ',el('button',{onclick:()=>{DRAFT=null;try{localStorage.removeItem(DRAFT_KEY)}catch(e){}drawIntake()}},'捨てる')))}
- if(IN.exists)head.push(el('div',{class:'res info'},'既に設定があります。変更して保存できます（手書きの AGENTS.md の文章は残ります）。'));
- v.replaceChildren(el('div',{class:'wiz'},el('aside',{class:'card'},el('h2',null,'取り込み（関門 G1）'),el('ol',{id:'stepper',class:'st'}),
-   el('small',{class:'mute'},'パスワードや鍵は入力しません。データベースとログインは、環境変数の名前だけを書きます。')),
+ if(DRAFT){head.push(el('div',{class:'res info'},'前回保存されなかった入力内容があります。 ',el('button',{onclick:()=>{FORM=DRAFT;DRAFT=null;drawIntake()}},'復元'),' ',el('button',{onclick:()=>{DRAFT=null;try{localStorage.removeItem(DRAFT_KEY)}catch(e){}drawIntake()}},'破棄')))}
+ if(IN.exists)head.push(el('div',{class:'res info'},'設定は保存済みです。内容を変更して保存し直せます（AGENTS.md に手で書いた文章はそのまま残ります）。'));
+ v.replaceChildren(el('div',{class:'wiz'},el('aside',{class:'card'},el('h2',null,'初期設定（確認ポイント G1）'),el('ol',{id:'stepper',class:'st'}),
+   el('small',{class:'mute'},'パスワードや秘密鍵は入力しないでください。データベースとログインは、環境変数名のみを入力します。')),
   el('section',{class:'card'},...head,el('h2',null,'ステップ '+(STEP+1)+' / '+STEPS.length+'：'+STEPS[STEP].h),body,nav())));
  drawStepper();drawResult()}
 function drawResult(){const out=$('intakeOut'),pv=$('pv');if(pv&&PREVIEW)pv.textContent=PREVIEW;if(!out||!RESULT)return;out.replaceChildren();
@@ -416,13 +416,13 @@ function drawResult(){const out=$('intakeOut'),pv=$('pv');if(pv&&PREVIEW)pv.text
  for(const k of RESULT.checks||[])out.append(el('div',{class:'ck'},chip({ok:'OK',warn:'注意',fail:'要対応',info:'情報'}[k.level],k.level==='ok'?'ok':k.level==='fail'?'fail':k.level==='warn'?'warn':'info'),' ',k.text));
  if(RESULT.system){out.append(el('div',{class:'res ok'},'保存しました: '+RESULT.files.join('、')+'（有効なパック: '+(RESULT.activePacks.join('、')||'なし')+'）'));
   out.append(el('div',null,'次の操作: ',el('code',null,'/code-modernization:modernize-discover'),' ',el('button',{onclick:()=>navigator.clipboard&&navigator.clipboard.writeText('/code-modernization:modernize-discover')},'コピー')));
-  for(const [id,qs] of Object.entries(RESULT.morePacksQuestions||{}))if(qs.length)out.append(el('div',null,el('b',null,id+' の追加の質問'),el('ul',null,qs.map(q=>el('li',null,q)))))}}
+  for(const [id,qs] of Object.entries(RESULT.morePacksQuestions||{}))if(qs.length)out.append(el('div',null,el('b',null,id+' パックからの追加質問'),el('ul',null,qs.map(q=>el('li',null,q)))))}}
 async function post(kind){const r=await fetch('/api/intake/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-CM-Token':TOKEN},body:JSON.stringify(FORM)});return r.json()}
-async function verify(){RESULT={checks:[{level:'info',text:'点検中…'}]};PREVIEW='';drawResult();
- try{RESULT=await post('check');const p=await post('preview');PREVIEW=p.agents||p.error||''}catch(e){RESULT={error:'送信できませんでした。cm serve が動いているか確認してください。'}}
+async function verify(){RESULT={checks:[{level:'info',text:'チェック中…'}]};PREVIEW='';drawResult();
+ try{RESULT=await post('check');const p=await post('preview');PREVIEW=p.agents||p.error||''}catch(e){RESULT={error:'送信できませんでした。cm serve が起動しているか確認してください。'}}
  drawResult()}
 async function run(kind){RESULT={checks:[{level:'info',text:'実行中…'}]};drawResult();
- try{RESULT=await post(kind);if(kind==='apply'&&!RESULT.error){IN.exists=true;try{localStorage.removeItem(DRAFT_KEY)}catch(e){}lastV='';tick()}}catch(e){RESULT={error:'送信できませんでした。cm serve が動いているか確認してください。'}}
+ try{RESULT=await post(kind);if(kind==='apply'&&!RESULT.error){IN.exists=true;try{localStorage.removeItem(DRAFT_KEY)}catch(e){}lastV='';tick()}}catch(e){RESULT={error:'送信できませんでした。cm serve が起動しているか確認してください。'}}
  drawResult();drawStepper()}
 tick();setInterval(tick,2000);
 </script></html>

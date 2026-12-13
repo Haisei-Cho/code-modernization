@@ -80,7 +80,7 @@ def parser() -> argparse.ArgumentParser:
 
 def data(path: str):
     result = json.load(sys.stdin) if path == "-" else read(Path(path).resolve())
-    require(result is not None, f"入力の JSON がありません: {path}")
+    require(result is not None, f"入力 JSON がありません: {path}")
     return result
 
 
@@ -109,7 +109,7 @@ def _packs(home, a):
             print(p, file=sys.stderr)
         if problems:
             return 2
-        print(f"パックは正しいです（{len(packs.catalog(home))} 件）。")
+        print(f"パックに問題はありません（{len(packs.catalog(home))} 件）。")
         return 0
     if a.op == "list":
         out([{k: p[k] for k in ("id", "version", "side", "title", "builtin")} for p in packs.catalog(home).values()])
@@ -150,23 +150,23 @@ def _guide(home, a):
     cfg = project.load(home)
     active = packs.resolve(home, cfg)
     if not active:
-        print("有効なパックはありません。技術固有の指針なしで進めます。新しい技術のパックは /code-modernization:create-pack で作れます。")
+        print("有効なパックはありません。技術固有のガイドなしで進めます。新しい技術のパックは /code-modernization:create-pack で作成できます。")
         return 0
     for p in active:
         rel = (p.get("phases") or {}).get(a.phase)
         print(f"\n# パック: {p['title']}（{p['id']} {p['version']}、対象: {', '.join(p['components']) or '組み合わせ'}）\n")
-        print((p["folder"] / rel).read_text(encoding="utf-8") if rel else f"（{a.phase} の指針はありません）")
+        print((p["folder"] / rel).read_text(encoding="utf-8") if rel else f"（{a.phase} のガイドはありません）")
     return 0
 
 
 def _features(home, a):
     cfg = project.load(home)
     if a.op == "derive":
-        require(not inside(home, "analysis/features.json").exists(), "機能一覧が既にあります（上書きしません）。")
+        require(not inside(home, "analysis/features.json").exists(), "機能一覧はすでにあります。上書きはしません。")
         doc = features.derive(home, cfg["system"])
         features.save_doc(home, doc)
         refresh(home)
-        print(f"機能の案を {len(doc['features'])} 件つくりました。利用者の成果で束ね、名前を付け、evidence を設定してください。")
+        print(f"機能の案を {len(doc['features'])} 件作成しました。利用者の目的ごとにまとめて名前を付け、evidence を設定してください。")
         gaps = (read(inside(home, "analysis/sources/discrepancies.json")) or {}).get("gaps", [])
         for g in gaps[:30]:
             print("食い違い: " + g)
@@ -179,11 +179,11 @@ def _features(home, a):
             print(p, file=sys.stderr)
         if problems:
             return 2
-        print(f"機能一覧は正しいです（機能 {len(doc['features'])} 件）。")
+        print(f"機能一覧に問題はありません（機能 {len(doc['features'])} 件）。")
         return 0
     if a.op == "confirm":
         problems = features.check(home, doc)
-        require(not problems, "一覧に問題があるため確定できません: " + (problems[0] if problems else ""))
+        require(not problems, "機能一覧に問題があるため確定できません: " + (problems[0] if problems else ""))
         done = features.confirm(doc, a.ids, a.auto)
         features.save_doc(home, doc)
         refresh(home)
@@ -276,7 +276,7 @@ def _probe(home, a):
     proof.refresh(home, cfg, a.id)
     refresh(home)
     from .core import note
-    note(f"{a.id}: 新しい入力 {record['steps']} 操作、差異 {len(record['differences'])} 件")
+    note(f"{a.id}: 新しい入力で {record['steps']} ステップ、差異 {len(record['differences'])} 件")
     out({"feature": a.id, "steps": record["steps"], "differences": record["differences"], "needs": proof.PROBE_MIN})
     return 0 if not record["differences"] else 1
 
@@ -317,7 +317,7 @@ def main(argv: list[str] | None = None) -> int:
     started = time.monotonic()
     code, error = 0, None
     try:
-        require(home.is_dir(), f"Home Repo のフォルダがありません: {home}")
+        require(home.is_dir(), f"作業フォルダがありません: {home}")
         code = args.handler(home, args) or 0
     except Problem as exc:
         print(str(exc), file=sys.stderr)

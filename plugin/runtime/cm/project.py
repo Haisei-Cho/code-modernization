@@ -33,7 +33,7 @@ def no_secrets(value, where="config") -> None:
         for item in value:
             no_secrets(item, where)
     elif isinstance(value, str):
-        require(not SECRET_VALUE.search(value), f"認証情報の可能性がある値を拒否しました（{where}）。環境変数名を使ってください。")
+        require(not SECRET_VALUE.search(value), f"認証情報と思われる値が含まれているため、受け付けません（{where}）。環境変数名で指定してください。")
 
 
 def validate(home: Path, cfg: dict) -> dict:
@@ -41,30 +41,30 @@ def validate(home: Path, cfg: dict) -> dict:
     no_secrets(cfg)
     identifier(cfg.get("system"))
     comps = cfg.get("components", [])
-    require(isinstance(comps, list), "components は配列です。")
+    require(isinstance(comps, list), "components は配列にしてください。")
     seen: set[str] = set()
     for c in comps:
         require(isinstance(c, dict), "components の要素が不正です。")
         key = identifier(c.get("id")).casefold()
         require(key not in seen, f"コンポーネント ID が重複しています: {c['id']}")
         seen.add(key)
-        require(c.get("side") in ("legacy", "target"), f"{c['id']}: side は legacy か target です。")
+        require(c.get("side") in ("legacy", "target"), f"{c['id']}: side は legacy か target にしてください。")
         require(isinstance(c.get("path"), str) and c["path"].strip(), f"{c['id']}: path が必要です。")
         inside(home, c["path"])
         if c.get("url"):
             c["url"] = validate_url(c["url"])
-        require(type(c.get("testOnly", False)) is bool, f"{c['id']}: testOnly は真偽値です。")
-        require(type(c.get("startTimeout", 1)) is int and c.get("startTimeout", 1) > 0, f"{c['id']}: startTimeout は秒数（正の整数）です。")
+        require(type(c.get("testOnly", False)) is bool, f"{c['id']}: testOnly は true か false にしてください。")
+        require(type(c.get("startTimeout", 1)) is int and c.get("startTimeout", 1) > 0, f"{c['id']}: startTimeout は秒数（正の整数）で指定してください。")
         require(isinstance(c.get("testReports", []), list) and all(isinstance(x, str) and x for x in c.get("testReports", [])),
-                f"{c['id']}: testReports は、component からの相対の glob（文字列）の配列です。")
+                f"{c['id']}: testReports は、component からの相対パスの glob（文字列）の配列で指定してください。")
         require(isinstance(c.get("entryPaths", []), list) and all(isinstance(x, str) and x.startswith("/") for x in c.get("entryPaths", [])),
-                f"{c['id']}: entryPaths は / で始まる path の配列です。")
+                f"{c['id']}: entryPaths は / で始まる path の配列で指定してください。")
         for name, args in (c.get("commands") or {}).items():
             require(name in COMMANDS and isinstance(args, list) and args and all(isinstance(a, str) for a in args),
                     f"{c['id']}: コマンド {name} は引数の配列で指定してください。")
     for name in ("documents", "trustedPacks", "constraints"):
         require(isinstance(cfg.get(name, []), list) and all(isinstance(x, str) for x in cfg.get(name, [])),
-                f"{name} は文字列の配列です。")
+                f"{name} は文字列の配列にしてください。")
     return cfg
 
 
@@ -83,28 +83,28 @@ def component(cfg: dict, key: str, side: str | None = None) -> dict:
 
 def sole(cfg: dict, side: str) -> dict:
     found = [c for c in cfg["components"] if c["side"] == side]
-    require(len(found) == 1, f"{side} のコンポーネントが一つに決まりません。シナリオで指定してください。")
+    require(len(found) == 1, f"{side} のコンポーネントを 1 つに特定できません。シナリオに {side}（コンポーネント ID）を指定してください。")
     return found[0]
 
 
 def guide_block(cfg: dict, packs: list[dict]) -> str:
-    rows = [f"# {cfg['system']}", "", cfg.get("goal", "") or "目的: 未記入", "", "## リポジトリの地図"]
+    rows = [f"# {cfg['system']}", "", cfg.get("goal", "") or "目的: 未記入", "", "## リポジトリ構成"]
     for c in cfg["components"]:
-        role = "旧・読み取り専用" if c["side"] == "legacy" else "新・移行先"
+        role = "旧側・読み取り専用" if c["side"] == "legacy" else "新側"
         rows.append(f"- {c['id']}（{role}） `{c['path']}/` {c.get('stack', '')}".rstrip())
         if c.get("url"):
             rows.append(f"  - 動作確認 URL: {c['url']}" + ("（テスト環境・リセット可）" if c.get("testOnly") else ""))
-    rows += ["", "## 作業規則",
+    rows += ["", "## 作業ルール",
              "- 旧コードは変更しない。成果物は `analysis/` と `migration/` と新コードにだけ書く。",
-             "- 機能（`analysis/features.json`）の単位で進める。基準は動いている旧システムの観測。",
-             "- 判定は `cm` が計算する。報告を事実にする前に `cm` で検査する。",
+             "- 機能（`analysis/features.json`）単位で進める。ベースラインは、動いている旧システムを観測して作る。",
+             "- 判定は `cm` が計算する。エージェントの報告は、`cm` で検証してから事実として扱う。",
              "- 迷ったら `/code-modernization:modernize-status`。"]
     if cfg.get("database"):
         db = cfg["database"]
         names = "、".join(f"{k}={v['env']}" for k, v in db.items() if isinstance(v, dict))
         rows += ["", "## データベース", f"- 種類: {db.get('kind') or '未記入'}", f"- 接続情報は環境変数から読む（値は書かない）: {names or '未記入'}"]
     if cfg.get("login"):
-        rows += ["", "## ログイン（試験用）", "- " + "、".join(f"{k}={v['env']}" for k, v in cfg["login"].items()) + "（環境変数の名前。値は書かない）"]
+        rows += ["", "## ログイン（テスト用）", "- " + "、".join(f"{k}={v['env']}" for k, v in cfg["login"].items()) + "（環境変数の名前。値は書かない）"]
     if packs:
         rows += ["", "## 有効なパック"] + [f"- {p['id']} {p['version']}（{p['title']}）" for p in packs]
     if cfg.get("documents"):
@@ -128,7 +128,7 @@ def init(home: Path, answers: dict, packs: list[dict] | None = None) -> dict:
     """Write the config from the person's answers and refresh AGENTS.md. Never overwrites a different system."""
     old = read(inside(home, CONFIG))
     cfg = {"version": 1, "components": [], "documents": [], "trustedPacks": [], "constraints": [], **(old or {}), **answers}
-    require(not old or old.get("system") == cfg.get("system"), "別のシステムの設定が既にあります。")
+    require(not old or old.get("system") == cfg.get("system"), "別のシステムの設定がすでにあります。")
     validate(home, cfg)
     save(inside(home, CONFIG), cfg)
     path = inside(home, "AGENTS.md")

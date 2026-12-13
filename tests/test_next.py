@@ -237,7 +237,7 @@ def test_derive_grades_each_feature_by_how_many_sources_back_it_and_lists_the_di
     assert features["/order.do?method=cancel"]["evidence"] == "code"
     gaps = discovered.read("analysis/sources/discrepancies.json")["gaps"]
     assert any("資料のみ" in g and "月次集計" in g for g in gaps)
-    assert any("実動作のみ" in g and "/orphan.do" in g for g in gaps)
+    assert any("実際の動作のみ" in g and "/orphan.do" in g for g in gaps)
     assert "食い違い" in out.out
 
 

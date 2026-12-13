@@ -44,7 +44,7 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict, require_all: bool = 
     """Shape and safety of ``scenarios.json``. Every entry of the feature must be exercised."""
     project.no_secrets(doc, "scenarios")
     items = doc.get("scenarios") if isinstance(doc, dict) else None
-    require(isinstance(items, list) and items, "scenarios.json に scenarios が必要です。")
+    require(isinstance(items, list) and items, "scenarios.json に scenarios（1 件以上）が必要です。")
     ids: set[str] = set()
     covered: set[str] = set()
     for s in items:
@@ -52,11 +52,11 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict, require_all: bool = 
         require(key not in ids, f"シナリオ ID が重複しています: {s['id']}")
         ids.add(key)
         require(isinstance(s.get("entries"), list) and s["entries"] and set(s["entries"]) <= set(feature["entries"]),
-                f"{s['id']}: entries は機能の入口の部分集合にしてください。")
+                f"{s['id']}: entries には、この機能の入口だけを指定してください。")
         covered |= set(s["entries"])
-        require(isinstance(s.get("writes"), bool), f"{s['id']}: writes（更新の有無）を true/false で明記してください。")
+        require(isinstance(s.get("writes"), bool), f"{s['id']}: writes（更新を伴うかどうか）を true か false で指定してください。")
         kind = s.get("kind", "http")
-        require(kind in KINDS, f"{s['id']}: kind は {'/'.join(KINDS)} です。")
+        require(kind in KINDS, f"{s['id']}: kind は {'/'.join(KINDS)} のいずれかにしてください。")
         for side in ("legacy", "target"):
             comp = project.component(cfg, s.get(side) or project.sole(cfg, side)["id"], side)
             if kind == "batch":
@@ -71,27 +71,27 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict, require_all: bool = 
         sids = set()
         for step in steps:
             sid = identifier(step.get("id")).casefold()
-            require(sid not in sids, f"{s['id']}: 操作 ID が重複しています: {step['id']}")
+            require(sid not in sids, f"{s['id']}: ステップ ID が重複しています: {step['id']}")
             sids.add(sid)
             if kind == "batch":
                 require(isinstance(step.get("args", []), list) and isinstance(step.get("outputs", []), list)
                         and all(isinstance(x, str) for x in step.get("outputs", [])),
-                        f"{s['id']}/{step['id']}: args と outputs（component 相対のファイル）は配列です。")
-                require(s["writes"], f"{s['id']}/{step['id']}: バッチは更新の可能性があるため writes: true にしてください。")
+                        f"{s['id']}/{step['id']}: args と outputs（component からの相対パス）は配列で指定してください。")
+                require(s["writes"], f"{s['id']}/{step['id']}: バッチはデータを更新する可能性があるため、writes: true にしてください。")
                 continue
             method = step.get("method", "GET").upper()
             require(method in METHODS and isinstance(step.get("path"), str) and step["path"].startswith("/"),
                     f"{s['id']}/{step['id']}: method と、/ で始まる path が必要です。")
-            require(method in ("GET", "HEAD") or s["writes"], f"{s['id']}/{step['id']}: 更新の可能性がある操作は writes: true のシナリオに置いてください。")
+            require(method in ("GET", "HEAD") or s["writes"], f"{s['id']}/{step['id']}: 更新を伴う可能性のある操作は、writes: true のシナリオに含めてください。")
             if kind == "browser":
                 actions = step.get("actions", [])
                 require(isinstance(actions, list) and all(isinstance(a, dict) and set(a) & ACTIONS for a in actions)
                         and isinstance(step.get("capture", []), list), f"{s['id']}/{step['id']}: actions / capture の形式が不正です。")
-                require(not actions or s["writes"], f"{s['id']}/{step['id']}: ブラウザ操作は更新の可能性があるため writes: true にしてください。")
+                require(not actions or s["writes"], f"{s['id']}/{step['id']}: ブラウザ操作はデータを更新する可能性があるため、writes: true にしてください。")
         for rule in s.get("normalize", []):
-            require(valid_rule(rule), f"{s['id']}: normalize の規則が不正です。")
-        require(isinstance(s.get("rules", []), list) and all(isinstance(r, str) for r in s.get("rules", [])), f"{s['id']}: rules は規則 ID の配列です。")
-    require(not require_all or covered == set(feature["entries"]), f"すべての入口にシナリオが必要です。足りない入口: {sorted(set(feature['entries']) - covered)}")
+            require(valid_rule(rule), f"{s['id']}: normalize に不正な正規化ルールがあります。")
+        require(isinstance(s.get("rules", []), list) and all(isinstance(r, str) for r in s.get("rules", [])), f"{s['id']}: rules は業務ルール ID の配列で指定してください。")
+    require(not require_all or covered == set(feature["entries"]), f"すべての入口にシナリオが必要です。シナリオのない入口: {sorted(set(feature['entries']) - covered)}")
     return items
 
 
@@ -137,7 +137,7 @@ def run_command(home: Path, comp: dict, name: str, *, capture: bool = False) -> 
     argv = (comp.get("commands") or {}).get(name)
     require(argv, f"{comp['id']}: コマンド {name} が登録されていません。")
     proc = run_process(home, comp, argv, name)
-    require(proc.returncode == 0, f"{comp['id']}: {name} が失敗しました（終了値 {proc.returncode}）: {proc.stderr.strip()[-200:]}")
+    require(proc.returncode == 0, f"{comp['id']}: {name} が失敗しました（終了コード {proc.returncode}）: {proc.stderr.strip()[-200:]}")
     return proc.stdout if capture else ""
 
 
@@ -172,7 +172,7 @@ def running(home: Path, cfg: dict, side: str):
             procs.append((proc, comp))
             deadline = time.monotonic() + comp.get("startTimeout", 120)
             while not is_up(comp["url"]):
-                require(proc.poll() is None, f"{comp['id']}: start が終了しました（終了値 {proc.returncode}）。ログ: {log.relative_to(home).as_posix()}")
+                require(proc.poll() is None, f"{comp['id']}: 応答する前に start が終了しました（終了コード {proc.returncode}）。ログ: {log.relative_to(home).as_posix()}")
                 require(time.monotonic() < deadline, f"{comp['id']}: start から {comp.get('startTimeout', 120)} 秒待っても {comp['url']} が応答しません。ログ: {log.relative_to(home).as_posix()}")
                 time.sleep(0.5)
         yield
@@ -257,7 +257,7 @@ def http_step(base: str, step: dict, side: str, rules: list[dict], folder: Path,
         if not (step.get("follow") and 300 <= status < 400 and location):
             break
         nxt = urllib.parse.urlsplit(urllib.parse.urljoin(url, location))
-        require((nxt.scheme, nxt.netloc) == (origin.scheme, origin.netloc), f"{step['id']}: 別ホストへのリダイレクトです。")
+        require((nxt.scheme, nxt.netloc) == (origin.scheme, origin.netloc), f"{step['id']}: 別ホストへのリダイレクトは追跡しません。")
         url, method, data, headers = urllib.parse.urlunsplit(nxt), "GET", None, None
     return {"hops": hops}
 
@@ -299,7 +299,7 @@ def browser_probe(spec: dict) -> dict:
     try:
         return json.loads(proc.stdout)
     except ValueError as exc:
-        raise Problem("ブラウザの観測の出力が JSON ではありません。") from exc
+        raise Problem("ブラウザ観測の出力が JSON ではありません。") from exc
 
 
 def browser_scenario(comp: dict, scenario: dict, side: str, rules: list[dict], folder: Path, tag: str) -> dict:
@@ -345,18 +345,18 @@ def capture(home: Path, cfg: dict, scenarios: list[dict], packs: list[dict], sid
             if kind == "browser":
                 if expect_strict and "expect" in step:
                     got = steps[step["id"]]["status"]
-                    require(got == step["expect"], f"{s['id']}/{step['id']}: 旧システムのステータスが想定と違います（想定 {step['expect']}、実際 {got}）。")
+                    require(got == step["expect"], f"{s['id']}/{step['id']}: 旧システムのステータスが想定と異なります（想定 {step['expect']}、実際 {got}）。")
                 continue
             if kind == "batch":
                 result = batch_step(home, comp, step, rules, folder, tag, s["id"])
                 if expect_strict and "expect" in step:
-                    require(result["exit"] == step["expect"], f"{s['id']}/{step['id']}: 旧システムの終了値が想定と違います（想定 {step['expect']}、実際 {result['exit']}）。")
+                    require(result["exit"] == step["expect"], f"{s['id']}/{step['id']}: 旧システムの終了コードが想定と異なります（想定 {step['expect']}、実際 {result['exit']}）。")
                 steps[step["id"]] = result
                 continue
             result = http_step(comp["url"], {**step, "_jar": jar, "_scenario": s["id"]}, side, rules, folder, tag)
             if expect_strict and "expect" in step:
                 got = result["hops"][-1 if step.get("follow") else 0]["status"]
-                require(got == step["expect"], f"{s['id']}/{step['id']}: 旧システムのステータスが想定と違います（想定 {step['expect']}、実際 {got}）。")
+                require(got == step["expect"], f"{s['id']}/{step['id']}: 旧システムのステータスが想定と異なります（想定 {step['expect']}、実際 {got}）。")
             steps[step["id"]] = result
         entry: dict = {"steps": steps}
         if before is not None:
@@ -367,7 +367,7 @@ def capture(home: Path, cfg: dict, scenarios: list[dict], packs: list[dict], sid
 
 def _body(folder: Path, ref: dict) -> list[str]:
     path = inside(folder, ref["file"])
-    require(path.is_file() and digest(path.read_bytes()) == ref["sha"], f"記録された本文が変更されています: {ref['file']}")
+    require(path.is_file() and digest(path.read_bytes()) == ref["sha"], f"記録済みのレスポンス本文が変更されています: {ref['file']}")
     return path.read_text(encoding="utf-8").splitlines()
 
 

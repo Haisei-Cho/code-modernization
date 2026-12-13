@@ -50,7 +50,7 @@ def inside(root: Path, relative: str | Path) -> Path:
     cur = root
     for part in p.parts:
         cur = cur / part
-        require(not linked(cur), f"リンクは使えません: {relative}")
+        require(not linked(cur), f"リンク（シンボリックリンク・ジャンクション）は使えません: {relative}")
     return cur
 
 
@@ -60,7 +60,7 @@ def read(path: Path, default=None):
     try:
         return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        raise Problem(f"JSON を読めません: {path.name}（{exc}）") from exc
+        raise Problem(f"JSON を読み込めません: {path.name}（{exc}）") from exc
 
 
 def write_text(path: Path, text: str) -> None:

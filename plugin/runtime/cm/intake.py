@@ -87,21 +87,21 @@ def env_ref(value, label: str):
     name = str(value or "").strip()
     if not name:
         return None
-    require(ENV_NAME.fullmatch(name), f"{label}: 環境変数の「名前」だけを入力してください（値は入力しません）。")
+    require(ENV_NAME.fullmatch(name), f"{label}: 環境変数名のみを入力してください（値は入力しないでください）。")
     return {"env": name}
 
 
 def to_answers(home: Path, form: dict, old: dict | None) -> dict:
     """Build the answers of ``cm init`` from the form. The old configuration's other settings (observe, canary, ...) stay."""
-    require(isinstance(form, dict), "入力の形が不正です。")
+    require(isinstance(form, dict), "入力データの形式が正しくありません。")
     system = identifier(str(form.get("system") or "").strip())
     old_by_id = {c["id"]: c for c in (old or {}).get("components", [])}
     comps = []
     for raw in form.get("components") or []:
         side = raw.get("side")
-        require(side in ("legacy", "target"), "旧か新かを選んでください。")
+        require(side in ("legacy", "target"), "旧システムか新システムかを選択してください。")
         cid = identifier(str(raw.get("id") or "").strip())
-        require(str(raw.get("path") or "").strip(), f"{cid}: 場所（path）が必要です。")
+        require(str(raw.get("path") or "").strip(), f"{cid}: 場所（path）を入力してください。")
         comp = {**old_by_id.get(cid, {}), "id": cid, "side": side, "path": raw["path"].strip().strip("/")}
         comp["commands"] = dict(comp.get("commands") or {})
         for key, field in (("start", "start"), ("reset", "reset"), ("test", "test")):
@@ -124,13 +124,13 @@ def to_answers(home: Path, form: dict, old: dict | None) -> dict:
         comp["testOnly"] = bool(raw.get("testOnly"))
         comp.setdefault("kind", "web" if comp.get("url") else "batch")
         comps.append(comp)
-    require(comps, "旧と新のコンポーネントを 1 つ以上入力してください。")
-    require(any(c["side"] == "legacy" for c in comps), "旧コードのコンポーネントが必要です。")
+    require(comps, "コンポーネントを 1 つ以上入力してください。")
+    require(any(c["side"] == "legacy" for c in comps), "旧システムのコンポーネントを入力してください。")
     db, login = form.get("database") or {}, form.get("login") or {}
-    database = {k: v for k, v in (("kind", str(db.get("kind") or "").strip()), ("url", env_ref(db.get("url"), "データベース URL")),
-                                  ("user", env_ref(db.get("user"), "データベースのユーザー")),
+    database = {k: v for k, v in (("kind", str(db.get("kind") or "").strip()), ("url", env_ref(db.get("url"), "データベースの接続 URL")),
+                                  ("user", env_ref(db.get("user"), "データベースのユーザー名")),
                                   ("password", env_ref(db.get("password"), "データベースのパスワード"))) if v}
-    credentials = {k: v for k, v in (("user", env_ref(login.get("user"), "ログイン ID")), ("password", env_ref(login.get("password"), "ログインのパスワード"))) if v}
+    credentials = {k: v for k, v in (("user", env_ref(login.get("user"), "ログイン ID")), ("password", env_ref(login.get("password"), "ログインパスワード"))) if v}
     return {"system": system, "goal": str(form.get("goal") or "").strip(), "components": comps, "documents": lines(form.get("documents")),
             "constraints": lines(form.get("constraints")), "database": database, "login": credentials}
 
@@ -146,30 +146,33 @@ def check(home: Path, form: dict) -> dict:
         return {"ok": False, "checks": [{"level": "fail", "text": str(exc)}]}
     for c in answers["components"]:
         where = inside(home, c["path"])
-        side = "旧" if c["side"] == "legacy" else "新"
+        side = "旧システム" if c["side"] == "legacy" else "新システム"
         if where.is_dir() and any(where.iterdir()):
-            add("ok", f"{c['id']}（{side}）: {c['path']}/ があります" + ("（Git リポジトリ）" if (where / ".git").exists() else ""))
+            add("ok", f"{c['id']}（{side}）: {c['path']}/ が見つかりました" + ("（Git リポジトリ）" if (where / ".git").exists() else ""))
         elif c["side"] == "legacy":
             add("fail", f"{c['id']}: 旧コードの場所 {c['path']}/ が見つからないか、空です。")
         else:
             add("warn", f"{c['id']}: {c['path']}/ はまだありません（新コードの作成先として扱います）。")
         if c.get("url"):
             add("ok" if observe.is_up(c["url"]) else "warn",
-                f"{c['id']}: {c['url']} " + ("が応答しています。" if observe.is_up(c["url"]) else "は応答しません。起動コマンドがあれば cm が起動します。"))
+                f"{c['id']}: {c['url']} " + ("は応答しています。" if observe.is_up(c["url"]) else "から応答がありません。起動コマンドが設定されていれば、cm が起動します。"))
         elif c["side"] == "legacy":
-            add("warn", f"{c['id']}: 動いている旧システムの URL がありません。基準は旧システムの観測なので、後で必要になります。")
+            add("warn", f"{c['id']}: 稼働中の旧システムの URL が未入力です。ベースラインは旧システムを観測して作るため、後で必要になります。")
         for name, argv in (c.get("commands") or {}).items():
             exe = argv[0]
             found = shutil.which(exe) or any((base / exe).exists() for base in (where, home))
-            add("ok" if found else "warn", f"{c['id']}: {name} コマンド「{exe}」" + ("を実行できます。" if found else "が見つかりません。"))
+            kind = {"start": "起動", "reset": "リセット", "test": "テスト"}.get(name, name + " ")
+            add("ok" if found else "warn", f"{c['id']}: {kind}コマンド「{exe}」" + ("を実行できます。" if found else "が見つかりません。"))
         if c["side"] == "legacy" and c.get("url") and not c.get("testOnly"):
-            add("warn", f"{c['id']}: テスト環境（更新してよい）ではないため、更新を伴う機能の基準は取れません。")
+            add("warn", f"{c['id']}: データを更新してよいテスト環境として指定されていないため、データを更新する機能のベースラインは取得できません。")
         if c.get("testOnly") and "reset" not in (c.get("commands") or {}):
-            add("warn", f"{c['id']}: テスト環境ですが、データをリセットするコマンドがありません。")
+            add("warn", f"{c['id']}: テスト環境ですが、データのリセットコマンドが未入力です。")
     for d in answers["documents"]:
-        add("ok" if inside(home, d).exists() else "warn", f"設計資料 {d}: " + ("あります。" if inside(home, d).exists() else "見つかりません。"))
-    for label, ref in [("DB " + k, v) for k, v in answers["database"].items() if isinstance(v, dict)] + [("ログイン " + k, v) for k, v in answers["login"].items()]:
-        add("ok" if os.environ.get(ref["env"]) else "info", f"{label}: 環境変数 {ref['env']} は" + ("設定されています。" if os.environ.get(ref["env"]) else "この画面を起動した環境では未設定です（使う時に設定してください）。"))
+        add("ok" if inside(home, d).exists() else "warn", f"設計資料 {d}: " + ("見つかりました。" if inside(home, d).exists() else "見つかりません。"))
+    names = {"url": "接続 URL", "user": "ユーザー名", "password": "パスワード"}
+    for label, ref in ([("データベースの" + names.get(k, k), v) for k, v in answers["database"].items() if isinstance(v, dict)]
+                       + [("ログイン" + {"user": " ID", "password": "パスワード"}.get(k, k), v) for k, v in answers["login"].items()]):
+        add("ok" if os.environ.get(ref["env"]) else "info", f"{label}: 環境変数 {ref['env']} は" + ("設定されています。" if os.environ.get(ref["env"]) else "この画面を起動した環境では設定されていません（使用する時までに設定してください）。"))
     return {"ok": not any(x["level"] == "fail" for x in out), "checks": out}
 
 

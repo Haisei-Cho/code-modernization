@@ -84,7 +84,7 @@ def _rows(path: Path):
             else:
                 yield f"行{n}", None, line
     else:
-        raise Problem(f"未対応の形式です: {path.name}（対応: md / txt / csv / tsv / xlsx。それ以外は agent に読ませてください）")
+        raise Problem(f"未対応のファイル形式です: {path.name}（対応形式: md / txt / csv / tsv / xlsx。それ以外はエージェントに読ませてください）")
 
 
 def read_documents(home: Path, cfg: dict) -> dict:
@@ -95,7 +95,7 @@ def read_documents(home: Path, cfg: dict) -> dict:
     for rel in cfg.get("documents", []):
         path = inside(home, rel)
         if not path.is_file() or linked(path):
-            gaps.append(f"資料がありません: {rel}")
+            gaps.append(f"資料が見つかりません: {rel}")
             continue
         try:
             rows = list(_rows(path))
@@ -103,7 +103,7 @@ def read_documents(home: Path, cfg: dict) -> dict:
             gaps.append(str(exc))
             continue
         except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError) as exc:
-            gaps.append(f"資料を読めません: {rel}（{exc}）")
+            gaps.append(f"資料を読み込めません: {rel}（{exc}）")
             continue
         header: list[str] | None = None
         name_col = None
@@ -221,11 +221,11 @@ def crawl(home: Path, cfg: dict, comp_id: str | None = None, limit: int = 200) -
             pages.append({"path": path, "status": status, "title": parser.title, "links": len(links), "forms": forms})
             queue.extend(x for x in links if x not in seen)
     if queue:
-        gaps.append(f"巡回は {limit} 画面で打ち切りました（残り {len(set(queue) - seen)} 件）。--limit で増やせます。")
+        gaps.append(f"{limit} 画面で巡回を打ち切りました（未巡回 {len(set(queue) - seen)} 件）。--limit で上限を増やせます。")
     if any(p["status"] in (401, 403) or (p["status"] and 300 <= p["status"] < 400) for p in pages):
-        gaps.append("ログインが必要な画面があるため、ログイン後にしか到達できない機能は巡回できていません。")
+        gaps.append("ログインが必要な画面があります。ログイン後にしか到達できない機能は巡回できていません。")
     if skipped:
-        gaps.append(f"テスト環境（testOnly）でないため、更新の可能性があるリンク {len(skipped)} 件は辿っていません。")
+        gaps.append(f"テスト環境（testOnly）ではないため、更新を伴う可能性があるリンク {len(skipped)} 件はたどっていません。")
     result = {"component": comp["id"], "base": base, "pages": pages, "reached": sorted(reached), "skipped": skipped, "gaps": gaps}
     save(inside(home, SOURCES / "crawl.json"), result)
     return result

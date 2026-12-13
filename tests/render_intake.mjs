@@ -13,7 +13,7 @@ const intake = {token:'T0K', exists:false, scan:{repos:[{path:'legacy/web',git:t
 const sent = [];
 globalThis.fetch = async (url, opt) => {
   if (opt && opt.method === 'POST') { sent.push({url, token: opt.headers['X-CM-Token'], body: JSON.parse(opt.body)});
-    return { json: async () => url.endsWith('/preview') ? {agents:'# shop'+String.fromCharCode(10)+'旧コードは変更しない'} : url.endsWith('/check') ? {ok:true,checks:[{level:'ok',text:'legacy/web/ があります'},{level:'warn',text:'new-web: 起動コマンドが見つかりません'}]}
+    return { json: async () => url.endsWith('/preview') ? {agents:'# shop'+String.fromCharCode(10)+'旧コードは変更しない'} : url.endsWith('/check') ? {ok:true,checks:[{level:'ok',text:'legacy/web/ が見つかりました'},{level:'warn',text:'new-web: 起動コマンドが見つかりません'}]}
       : {system:'shop',files:['AGENTS.md'],activePacks:['p1'],morePacksQuestions:{p1:['質問 1']}} }; }
   if (url === '/api/intake') return { json: async () => intake };
   return { text: async () => JSON.stringify({system:null,features:[],counts:{total:0,done:0,proven:0},next:{command:'/x modernize',reason:'r'},version:'v',generatedAt:'2026-12-14T01:00:00+00:00',events:[],systems:[]}) };
@@ -26,7 +26,7 @@ const driver = `
  await tick();await sleep();
  const first=$('intakeView').textContent;
  const autoOpen=$('intakeView').style.display;
- find($('intakeView'),n=>n.tag==='button'&&n.textContent==='旧に使う').onclick();
+ find($('intakeView'),n=>n.tag==='button'&&n.textContent==='旧システムに設定').onclick();
  FORM.system='shop';
  const afterFill=FORM.components[0].path;
  goStep(1);const stack=$('intakeView').textContent;

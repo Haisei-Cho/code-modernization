@@ -94,9 +94,9 @@ def derive(home: Path, system: str) -> dict:
         if hit_docs or hit_run:
             row["sources"] = {"document": [f"{c['file']} {c['pos']}" for c in hit_docs[:3]], "runtime": hit_run[:3]}
         rows.append(row)
-    gaps = [f"資料のみ（コードに入口が見つからない）: {c['name']}（{c['file']} {c['pos']}）" for c in cands if (c["file"], c["pos"]) not in doc_used]
+    gaps = [f"資料のみ（コードに対応する入口がない）: {c['name']}（{c['file']} {c['pos']}）" for c in cands if (c["file"], c["pos"]) not in doc_used]
     urls = [sources.entry_url(e) for e in g["entries"].values() if sources.entry_url(e)]
-    gaps += [f"実動作のみ（コードの入口に結び付かない）: {p['path']}" for p in crawl.get("pages", [])
+    gaps += [f"実際の動作のみ（コードの入口と対応しない）: {p['path']}" for p in crawl.get("pages", [])
              if p["status"] == 200 and not any(sources.url_match(u, p["path"]) for u in urls)]
     gaps += docs.get("gaps", []) + crawl.get("gaps", [])
     save(inside(home, sources.SOURCES / "discrepancies.json"), {"gaps": gaps})
@@ -121,11 +121,11 @@ def check(home: Path, doc: dict) -> list[str]:
         if not isinstance(f.get("name"), str) or not f["name"].strip():
             problems.append(f"{key}: 名前がありません。")
         if f.get("status") not in STATUSES:
-            problems.append(f"{key}: status は {'/'.join(STATUSES)} です。")
+            problems.append(f"{key}: status は {'/'.join(STATUSES)} のいずれかにしてください。")
         if f.get("evidence") not in LEVELS:
-            problems.append(f"{key}: evidence は {'/'.join(LEVELS)} です。")
+            problems.append(f"{key}: evidence は {'/'.join(LEVELS)} のいずれかにしてください。")
         if f.get("status") == "excluded" and not str(f.get("reason", "")).strip():
-            problems.append(f"{key}: 除外には理由が必要です。")
+            problems.append(f"{key}: 除外には理由（reason）が必要です。")
         entries = f.get("entries")
         if not isinstance(entries, list) or not entries:
             problems.append(f"{key}: 入口がありません。")
@@ -134,7 +134,7 @@ def check(home: Path, doc: dict) -> list[str]:
             if i not in g["entries"]:
                 problems.append(f"{key}: 入口 {i} が証拠にありません。")
             elif i in claimed:
-                problems.append(f"{key}: 入口 {i} は {claimed[i]} にも属しています。")
+                problems.append(f"{key}: 入口 {i} は {claimed[i]} にも含まれています。")
             else:
                 claimed[i] = key
     for i, e in sorted(g["entries"].items()):

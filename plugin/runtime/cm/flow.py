@@ -20,7 +20,7 @@ def feature(home: Path, fid: str) -> dict:
     doc = features.load(home)
     found = next((f for f in doc["features"] if f["id"] == fid), None)
     require(found, f"機能が見つかりません: {fid}")
-    require(found["status"] == "confirmed", f"{fid} は確定していません（status: {found['status']}）。機能一覧を確定してください。")
+    require(found["status"] == "confirmed", f"{fid} はまだ確定していません（status: {found['status']}）。先に機能一覧を確定してください。")
     return found
 
 
@@ -29,7 +29,7 @@ def check_rules(home: Path, items: list[dict]) -> None:
     known = features.graph(home)["rules"]
     for s in items:
         unknown = [r for r in s.get("rules", []) if r not in known]
-        require(not unknown, f"{s['id']}: 証拠にない規則 ID です: {unknown[:3]}")
+        require(not unknown, f"{s['id']}: 証拠にない業務ルール ID が指定されています: {unknown[:3]}")
 
 
 def scenarios(home: Path, cfg: dict, f: dict) -> tuple[list[dict], dict]:
@@ -50,7 +50,7 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     old = read(base / BASELINE)
     fp = features.fingerprint(g, f)
     require(restart or not (old and old.get("usable") and old["fingerprint"] == fp and old["scenarios"] == digest(doc)),
-            "基準は固定済みです。やり直すには --restart を付けてください（新しい基準になり、以前の比較結果は失効します）。")
+            "ベースラインは確定済みです。取り直す場合は --restart を付けてください（新しいベースラインになり、以前の比較結果は無効になります）。")
     active = packs.resolve(home, cfg)
     guard.seal(home, cfg)  # from here on, a change to the legacy code is detected
     run = uuid.uuid4().hex[:8]
@@ -62,7 +62,7 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     record = {"feature": fid, "fingerprint": fp, "scenarios": digest(doc), "observed": first, "drift": drift,
               "usable": not drift, "time": now()}
     save(base / BASELINE, record)
-    note(f"{fid}: 基準 " + ("固定" if record["usable"] else f"揺れ {len(drift)} 件（使えません）") + f"、シナリオ {len(items)}")
+    note(f"{fid}: ベースライン" + ("確定" if record["usable"] else f"に揺れ {len(drift)} 件（使用不可）") + f"、シナリオ {len(items)} 件")
     return record
 
 
@@ -72,17 +72,17 @@ def migrate(home: Path, cfg: dict, fid: str, data: dict) -> dict:
     require(isinstance(data, dict) and str(data.get("summary", "")).strip() and isinstance(data.get("files"), list) and data["files"],
             "summary と files（変更したファイルの Home 相対パス）が必要です。")
     roots = [inside(home, c["path"]) for c in cfg["components"] if c["side"] == "target"]
-    require(roots, "移行先（side: target）のコンポーネントが config にありません。")
+    require(roots, "新側（side: target）のコンポーネントが config にありません。")
     files: dict[str, str] = {}
     for rel in data["files"]:
         path = inside(home, rel)
         require(path.is_file() and not linked(path) and any(path.is_relative_to(r) for r in roots) and ".git" not in path.parts,
-                f"移行先のコードのファイルを指定してください: {rel}")
+                f"新側のコンポーネント内のファイルを指定してください: {rel}")
         files[path.relative_to(home).as_posix()] = digest(path.read_bytes())
     mapping = data.get("mapping")
     require(isinstance(mapping, dict) and set(mapping) == set(f["entries"])
             and all(isinstance(v, list) and v and set(v) <= set(files) for v in mapping.values()),
-            f"mapping に、機能のすべての入口 {f['entries']} と、それを実装したファイル（files の部分集合）を対応させてください。")
+            f"mapping で、機能のすべての入口 {f['entries']} を、それを実装したファイル（files に含まれるもの）に対応付けてください。")
     record = {"feature": fid, "summary": data["summary"], "files": files, "mapping": mapping, "time": now()}
     save(folder(home, fid) / IMPLEMENTATION, record)
     others = []
@@ -107,11 +107,11 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
     g = features.graph(home)
     base = folder(home, fid)
     before = read(base / BASELINE)
-    require(before and before.get("usable"), f"{fid}: 使える基準がありません。先に modernize-baseline を実行してください。")
-    require(before["fingerprint"] == features.fingerprint(g, f), f"{fid}: 機能の入口か必要なモジュールが変わりました。基準を取り直してください（--restart）。")
+    require(before and before.get("usable"), f"{fid}: 使用できるベースラインがありません。先に modernize-baseline を実行してください。")
+    require(before["fingerprint"] == features.fingerprint(g, f), f"{fid}: 機能の入口または依存するモジュールが変わりました。ベースラインを取り直してください（--restart）。")
     impl = read(base / IMPLEMENTATION)
     require(impl, f"{fid}: 実装が登録されていません。先に modernize-migrate で `cm migrate` を実行してください。")
-    require(current_files(home, impl) == impl["files"], f"{fid}: 登録後に実装ファイルが変わりました。`cm migrate` で登録し直してください。")
+    require(current_files(home, impl) == impl["files"], f"{fid}: 登録後に実装ファイルが変更されています。`cm migrate` で登録し直してください。")
     items, _ = scenarios(home, cfg, f)
     active = packs.resolve(home, cfg)
     tests, warnings = {}, []
@@ -121,7 +121,7 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
             tests[comp["id"]] = record
             warnings += notes
     if not tests:
-        warnings.append("移行先の試験コマンド（commands.test）が未登録のため、試験は実行していません。")
+        warnings.append("新側のテストコマンド（commands.test）が登録されていないため、テストは実行していません。")
     obs_dir = base / "observed"
     tag = f"target-{uuid.uuid4().hex[:8]}"
     with observe.running(home, cfg, "target"):
@@ -131,7 +131,7 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
               "warnings": warnings, "observed": after, "differences": diffs, "verdict": "PASS" if not diffs else "DIFFERENCES",
               "time": now()}
     save(base / RESULT, result)
-    note(f"{fid}: {result['verdict']}、差異 {len(diffs)} 件、試験 {sum(r.get('tests', 0) for r in tests.values() if isinstance(r, dict))} 件")
+    note(f"{fid}: {result['verdict']}、差異 {len(diffs)} 件、テスト {sum(r.get('tests', 0) for r in tests.values() if isinstance(r, dict))} 件")
     from . import proof
     proof.refresh(home, cfg, fid)
     return result
@@ -145,10 +145,10 @@ def accept(home: Path, fid: str, decisions: list[dict], cfg: dict | None = None)
     paths = [d["path"] for d in result["differences"]]
     require(isinstance(decisions, list) and [d.get("path") for d in decisions] == paths
             and all(isinstance(d.get("reason"), str) and d["reason"].strip() for d in decisions),
-            "すべての差異について、同じ順序で path と reason（受け入れる理由）を記録してください。")
+            "すべての差異について、同じ順序で path と reason（受け入れる理由）を指定してください。")
     record = {"feature": fid, "result": digest(result), "exceptions": decisions, "time": now()}
     save(base / ACCEPTANCE, record)
-    note(f"{fid}: 差異 {len(decisions)} 件を受け入れ")
+    note(f"{fid}: 差異 {len(decisions)} 件を受け入れ済み")
     if cfg:
         from . import proof
         proof.refresh(home, cfg, fid)
@@ -160,23 +160,23 @@ def stage(home: Path, cfg: dict, g: dict, f: dict) -> dict:
     base = folder(home, f["id"])
     before = read(base / BASELINE)
     if not before:
-        return {"stage": "baseline", "detail": "基準がありません"}
+        return {"stage": "baseline", "detail": "ベースラインがありません"}
     if not before.get("usable"):
-        return {"stage": "baseline", "detail": f"旧システムの出力に揺れがあります（{len(before['drift'])} 件）。正規化してやり直してください"}
+        return {"stage": "baseline", "detail": f"旧システムの出力に揺れがあります（{len(before['drift'])} 件）。normalize で正規化してから取り直してください"}
     if before["fingerprint"] != features.fingerprint(g, f):
-        return {"stage": "baseline", "detail": "機能の範囲が変わったため基準が失効しました"}
+        return {"stage": "baseline", "detail": "機能の範囲が変わったため、ベースラインが無効になりました"}
     impl = read(base / IMPLEMENTATION)
     if not impl:
-        return {"stage": "migrate", "detail": "実装が未登録です"}
+        return {"stage": "migrate", "detail": "実装が登録されていません"}
     changed = sorted(k for k, v in current_files(home, impl).items() if impl["files"].get(k) != v)
     if changed:
-        return {"stage": "migrate", "detail": f"登録後にファイルが変わりました（他の機能の変更の影響の可能性）: {', '.join(changed[:3])}"}
+        return {"stage": "migrate", "detail": f"登録後にファイルが変更されています（他の機能の変更による影響かもしれません）: {', '.join(changed[:3])}"}
     result = read(base / RESULT)
     if not result or result["baseline"] != digest(before) or result["implementation"] != digest(impl["files"]):
-        return {"stage": "verify", "detail": "比較が未実施、または古くなっています"}
+        return {"stage": "verify", "detail": "比較を実施していないか、結果が古くなっています"}
     if result["differences"]:
         accepted = read(base / ACCEPTANCE)
         if not accepted or accepted["result"] != digest(result):
             return {"stage": "decide", "detail": f"差異 {len(result['differences'])} 件の判断が必要です"}
         return {"stage": "done", "detail": f"差異 {len(result['differences'])} 件を受け入れ済み"}
-    return {"stage": "done", "detail": "旧システムと一致"}
+    return {"stage": "done", "detail": "旧システムと一致しています"}
