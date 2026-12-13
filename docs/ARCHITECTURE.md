@@ -20,13 +20,18 @@ GitHub Copilot CLI で、レガシーシステムを**機能単位**で新しい
 │ skills: modernize / -discover / -baseline / -migrate /        │
 │         -verify / -status / create-pack          （薄い。手順と判断の指針）│
 ├─ コア層（技術を知らない）───────────────────────────────────┤
-│ runtime `cm`（Python 標準ライブラリのみ）                      │
-│  - state    : 状態ファイルの読み書きと指紋（fingerprint）       │
-│  - features : 機能一覧、対応の計算、被覆の検査、順序の提案        │
-│  - guide    : 段階ごとの指針を、コアとパックから組み立てる       │
-│  - packs    : パックの発見・検査・有効化                       │
-│  - compare  : 観測と比較（http / browser / batch）  ※次の段階   │
-│  - report   : REPORT.html を毎回再生成                         │
+│ runtime `cm`（Python 標準ライブラリのみ。§3.1）                 │
+│  - core     : 状態ファイルの安全な読み書き、指紋の素（digest）      │
+│  - project  : 取り込み（config 検査、AGENTS.md 管理範囲、認証情報の拒否）│
+│  - packs    : パックの発見・検査・有効化、検出の実行、`guide` の材料   │
+│  - features : 機能一覧、対応の計算、被覆の検査、順序の提案、指紋      │
+│  - observe  : 観測（http / browser / batch）と正規化、差異の抽出、システムの起動│
+│  - quality  : 新側の試験の実行、報告（JUnit XML）の件数確認、canary      │
+│  - sources  : 資料の読み取り、動いている旧システムの巡回、突き合わせの補助 │
+│  - flow     : 機能ごとの baseline / migrate / verify / accept、失効  │
+│  - harden   : 強化の指摘の検査と記録                                │
+│  - hook     : subagentStop の報告を検査して証拠に保存               │
+│  - status   : 現在地の計算と REPORT.html の再生成                   │
 ├─ パック層（技術ごと。差し替え・追加できる）───────────────────┤
 │ skills/pack-<id>/ : SKILL.md + pack.json + references/ + scripts/ │
 │   旧側: pack-struts1 ...   新側: pack-spring-boot ...           │
@@ -48,6 +53,7 @@ modernize-discover ② 機能一覧     資料と、コードと、動いてい�
         │ modernize-migrate  ④ 新コードを実装し、変更ファイルを登録      │
         │ modernize-verify   ⑤ 新旧を比較し、判定を計算                 │ 差異があれば [人: G3]
         └─────────────────────────────────────────────────────────┘
+modernize-harden    ⑥ 完了した機能の新コードを強化し、再登録・再比較で挙動不変を確かめる
 modernize-status   いつでも  現在地・次の操作・REPORT.html
 ```
 
@@ -61,8 +67,30 @@ modernize-status   いつでも  現在地・次の操作・REPORT.html
 | `analysis/features.json` | 機能一覧（確定版） | `cm features` |
 | `migration/<機能ID>/scenarios.json` | 観測シナリオ | agent が提案、`cm` が検査 |
 | `migration/<機能ID>/baseline.json` | 旧システムの基準 | `cm baseline` |
+| `migration/<機能ID>/implementation.json` | 新コード側の変更ファイルのダイジェストと、入口との対応（失効・回帰の判定の元） | `cm migrate` |
 | `migration/<機能ID>/result.json` | 比較結果と判定 | `cm verify` |
+| `migration/<機能ID>/acceptance.json` | 受け入れた差異と理由（G3） | `cm accept` |
+| `migration/<機能ID>/hardening.json` | 強化の指摘と状態 | `cm harden` |
+| `analysis/sources/*.json` | 資料の候補、巡回の結果、食い違い | `cm sources`、`cm features derive` |
 | `REPORT.html` | 進捗と次の操作 | `cm report` |
+
+### 3.1 `cm` のコマンド
+
+| コマンド | 段階 | 役割 |
+|---|---|---|
+| `init` | ① | 回答から config・AGENTS.md・`.gitignore` を作る |
+| `packs list/active/check` | 全般 | パックの一覧・有効なもの・契約の検査 |
+| `detect` / `evidence add` | ② | 検出結果と agent の報告を、実在の位置と照合して証拠にする |
+| `sources documents/crawl/all` | ② | 資料の候補の抽出、旧システムの GET 巡回 |
+| `hook subagent-stop` | ② | 宿主の hook が呼ぶ。agent の報告を自動で検査・保存 |
+| `harden <ID>` | ⑥ | 強化の指摘を、登録ファイルの実在の行と照合して記録 |
+| `guide <段階>` | 全般 | コアとパックの指針を出力する |
+| `features derive/check/show/confirm/order` | ② | 機能一覧の導出・被覆検査・確定・順序の提案 |
+| `baseline <ID>` | ③ | 旧システムでシナリオを実行し基準を固定（`--restart` で取り直し） |
+| `migrate <ID>` | ④ | 新コードの変更ファイルを登録 |
+| `verify <ID>` | ⑤ | 新旧を比較し判定を計算 |
+| `accept <ID>` | G3 | 差異ごとの受け入れ（理由必須） |
+| `status` / `report` | いつでも | 現在地と次の操作、`REPORT.html` |
 
 ## 4. 人の確認は 3 か所
 
@@ -80,11 +108,11 @@ modernize-status   いつでも  現在地・次の操作・REPORT.html
 
 | 出典 | 何が分かるか | 作り方 |
 |---|---|---|
-| 資料（機能一覧、画面一覧、操作手順） | 「あるべき」機能 | `document-analyst`（読むだけの agent）が行単位で位置付きに抽出 |
+| 資料（機能一覧、画面一覧、操作手順） | 「あるべき」機能 | `cm sources documents` が md / txt / csv / tsv / xlsx から、位置（シート・行）付きで候補を抽出。他の形式は `gaps` にして agent と人に回す |
 | コード | 「実在する」入口 | パックの `detect` が入口（URL・ジョブ）と呼び出し関係を決定的に抽出 |
-| 動いている旧システム | 「到達できる」画面と操作 | ブラウザで巡回し、メニュー・リンクを記録 |
+| 動いている旧システム | 「到達できる」画面と操作 | `cm sources crawl` が GET だけで巡回（フォームは記録のみ。`testOnly` でなければ削除・取消などのリンクは辿らない） |
 
-突き合わせの結果が**証拠の等級**になる。
+突き合わせは `cm features derive` が入口ごとに行い（URL の path と、問い合わせの各パラメータが一致するか）、結果が**証拠の等級**になる。等級の `triple` は三者一致、`document` は資料とコード、`runtime` は実動作とコード、`code` はコードだけ。どれにも結び付かない資料・画面は、一覧に入れず**食い違い**として `analysis/sources/discrepancies.json` に残す。以下は等級ごとの扱い。
 
 | 等級 | 意味 | 扱い |
 |---|---|---|
@@ -110,8 +138,10 @@ modernize-status   いつでも  現在地・次の操作・REPORT.html
 | 種類 | 実行 | 記録するもの |
 |---|---|---|
 | `http` | リダイレクトを**自動で追わず**、1 ホップずつ | ステータス、`Location`、`Set-Cookie` の属性、正規化した本文 |
-| `browser` | Playwright で操作 | 表示項目、ダウンロード、画面の撮影 |
-| `batch` | 登録したコマンド | 終了値、出力ファイル、標準出力、データ変化 |
+| `browser` | Playwright で操作（`runtime/probe/browser_probe.py`。ランタイム本体とは別プロセス。ADR 0003） | 最終 URL、ステータス、タイトル、指定した項目の表示、ダイアログ、ダウンロード（名前と内容の指紋）、コンソールエラー。画面の撮影は保存するが比較しない |
+| `batch` | `commands.batch` に、ステップの引数を足して実行 | 終了値、標準出力、`outputs` に指定したファイルの内容、`observe` によるデータ変化 |
+
+新旧の起動は、`commands.start` が登録されていて URL が応答しないときだけ `cm` が行い、終わったら止める（応答しているシステムには触らない。ログは `.modernize/state/logs/`）。
 
 原則:
 
@@ -143,29 +173,31 @@ modernize-status   いつでも  現在地・次の操作・REPORT.html
 |---|---|
 | skill | 入口層とパック層。説明文で自動選択される。本文は短く、詳細は `references/` |
 | custom agent | `legacy-analyst`（調査）、`migrator`（実装）、`verifier`（独立検証）。調査系は読み取り専用 |
-| hook | `subagentStop` で報告を検査して保存する（次の段階） |
+| hook | `subagentStop` で、agent の最終回答にある証拠の報告（`"cm": "evidence"` のコードブロック）を `cm hook subagent-stop` が検査して保存する。検査に落ちた報告は拒否し、`.modernize/state/hook-log.jsonl` に理由を残す。hook は止めない（失敗しても agent の作業は続く） |
 
 agent が作るのは**提案**だけである。保存する前に `cm` が形式・証拠の位置（ファイルと行）を検査し、通ったものだけを証拠にする。
 
-## 10. 範囲外・次の段階
+## 10. 実装の範囲と、今後
 
-### 実装済み（44 件のテストで確認）
+### 実装済み
 
 - パックの発見・検査・有効化（技術名の語の境界、ファイルのパターン、信頼したパックだけ検出を実行）、`cm guide`
 - 取り込み（`cm init`: config、AGENTS.md の管理範囲、`.gitignore`。認証情報の値は拒否）
-- 証拠（`cm detect` / `cm evidence add`: 実在するファイルと行に一致しない報告は拒否）、機能一覧（被覆検査、確定、モジュールの計算、共有モジュール、順序）
-- 観測と比較（`http`）: リダイレクトを追わず記録、Cookie は属性だけ、宣言的な正規化、旧への 2 回実行による揺れの検出、差異の抜粋
-- 機能ごとの指紋、新コード側のファイル登録による自動の失効、差異の受け入れ（理由必須）、`cm status` と `REPORT.html`
-- パック: Struts 1（検出スクリプトと 5 段階の指針）
+- 証拠（`cm detect` / `cm evidence add` / `hook`: 実在するファイルと行に一致しない報告は拒否）、機能一覧（被覆検査、確定、モジュールの計算、共有モジュール、順序）
+- 機能一覧の作成補助（`cm sources`: 資料の抽出、旧システムの GET 巡回。`derive` が三者を突き合わせて等級を付ける）
+- 観測と比較（`http` / `browser` / `batch`）: リダイレクトを追わず記録、Cookie は属性だけ、宣言的な正規化、旧への 2 回実行による揺れの検出、差異の抜粋
+- 旧・新システムの自動起動と停止（`commands.start`）
+- 新側の試験: 終了値に加え、JUnit XML の件数（0 件は失敗）と canary（わざと壊して落ちるか、実装が元に戻ったか）
+- 機能ごとの指紋、新コード側のファイル登録による自動の失効、差異の受け入れ（理由必須）、強化（`cm harden`）、`cm status` と `REPORT.html`
+- パック: Struts 1（旧側。検出スクリプトと 5 段階の指針）、Spring Boot（新側。4 段階の指針と CSRF トークンの正規化）
+- 63 件のテスト
 
-### 次の段階（まだ無い）
+### 既知の限界
 
 | 項目 | 状況 |
 |---|---|
-| `browser` / `batch` の観測 | `http` のみ。ブラウザ操作（クライアント側検証、JavaScript）とバッチは未実装 |
-| 旧・新システムの起動 | 既に動いている URL を前提にしている。`start` コマンドによる自動起動は未実装 |
-| 試験結果の取り込み | `commands.test` の終了コードだけを見る。件数・カナリア（わざと壊して落ちるか）は未実装 |
-| `subagentStop` hook | agent の報告の自動保存は未実装（現状は `cm evidence add` を手で呼ぶ） |
-| 新側のパック | 旧側（Struts 1）だけ。新側の流儀（例: Spring Boot）は未作成 |
-| 機能一覧の作成補助 | 資料の読み取り、実動作の巡回は skill の指示のみで、スクリプトによる抽出は無い |
-| `harden` 段階 | パックの指針はあるが、専用の skill は未作成 |
+| ブラウザ観測の実機確認 | `browser_probe.py` は Playwright が必要で、テストでは差し替えて確認している（実ブラウザでの自動試験は無い） |
+| `subagentStop` hook の配置先 | プラグインのインストール先を示す変数が Copilot CLI の文書に無いため、`hooks.json` は複数の環境変数とインストール先の探索で `cm` を見つける。実機での確認が要る。hook が動かない環境では `cm evidence add` で同じ検査を手で行える |
+| 巡回 | 匿名で到達できる画面だけ。ログイン後の画面は `gaps` に出て、人が答える |
+| 資料の形式 | md / txt / csv / tsv / xlsx。Word・PDF・Excel の古い形式は `gaps` にして agent が読む |
+| 新側のパック | Spring Boot のみ。他の技術は `create-pack` で足す |

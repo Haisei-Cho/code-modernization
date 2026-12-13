@@ -6,12 +6,15 @@ rules) and stored as text, so a difference can show the lines that changed inste
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import http.cookiejar
 import json
 import os
 import re
 import subprocess
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +28,9 @@ METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 ENV_NAMES = {"SYSTEMROOT", "COMSPEC", "PATHEXT", "WINDIR", "PATH", "TMP", "TEMP", "TMPDIR", "USERPROFILE", "HOME", "LANG",
              "LC_ALL", "JAVA_HOME", "TZ", "SYSTEMDRIVE"}
 MAX_HOPS = 10
+KINDS = ("http", "batch", "browser")
+ACTIONS = {"fill", "click", "select", "check", "wait"}
+PROBE = Path(__file__).resolve().parents[1] / "probe" / "browser_probe.py"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -49,9 +55,14 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict) -> list[dict]:
                 f"{s['id']}: entries は機能の入口の部分集合にしてください。")
         covered |= set(s["entries"])
         require(isinstance(s.get("writes"), bool), f"{s['id']}: writes（更新の有無）を true/false で明記してください。")
+        kind = s.get("kind", "http")
+        require(kind in KINDS, f"{s['id']}: kind は {'/'.join(KINDS)} です。")
         for side in ("legacy", "target"):
             comp = project.component(cfg, s.get(side) or project.sole(cfg, side)["id"], side)
-            require(comp.get("url"), f"{comp['id']}: URL が config にありません。")
+            if kind == "batch":
+                require("batch" in (comp.get("commands") or {}), f"{comp['id']}: batch コマンドが登録されていません。")
+            else:
+                require(comp.get("url"), f"{comp['id']}: URL が config にありません。")
             if s["writes"]:
                 require(comp.get("testOnly") is True and "reset" in (comp.get("commands") or {}),
                         f"{comp['id']}: 更新を伴うシナリオには testOnly と reset コマンドが必要です。")
@@ -62,10 +73,21 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict) -> list[dict]:
             sid = identifier(step.get("id")).casefold()
             require(sid not in sids, f"{s['id']}: 操作 ID が重複しています: {step['id']}")
             sids.add(sid)
+            if kind == "batch":
+                require(isinstance(step.get("args", []), list) and isinstance(step.get("outputs", []), list)
+                        and all(isinstance(x, str) for x in step.get("outputs", [])),
+                        f"{s['id']}/{step['id']}: args と outputs（component 相対のファイル）は配列です。")
+                require(s["writes"], f"{s['id']}/{step['id']}: バッチは更新の可能性があるため writes: true にしてください。")
+                continue
             method = step.get("method", "GET").upper()
             require(method in METHODS and isinstance(step.get("path"), str) and step["path"].startswith("/"),
                     f"{s['id']}/{step['id']}: method と、/ で始まる path が必要です。")
             require(method in ("GET", "HEAD") or s["writes"], f"{s['id']}/{step['id']}: 更新の可能性がある操作は writes: true のシナリオに置いてください。")
+            if kind == "browser":
+                actions = step.get("actions", [])
+                require(isinstance(actions, list) and all(isinstance(a, dict) and set(a) & ACTIONS for a in actions)
+                        and isinstance(step.get("capture", []), list), f"{s['id']}/{step['id']}: actions / capture の形式が不正です。")
+                require(not actions or s["writes"], f"{s['id']}/{step['id']}: ブラウザ操作は更新の可能性があるため writes: true にしてください。")
         for rule in s.get("normalize", []):
             require(valid_rule(rule), f"{s['id']}: normalize の規則が不正です。")
     require(covered == set(feature["entries"]), f"すべての入口にシナリオが必要です。足りない入口: {sorted(set(feature['entries']) - covered)}")
@@ -97,18 +119,78 @@ def apply_rules(text: str, rules: list[dict], where: str) -> str:
     return text
 
 
+def _env() -> dict:
+    return {k: v for k, v in os.environ.items() if k.upper() in ENV_NAMES}
+
+
+def run_process(home: Path, comp: dict, argv: list[str], what: str, timeout: int = 600) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(argv, cwd=inside(home, comp["path"]), env=_env(), capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Problem(f"{comp['id']}: {what} を実行できません（{exc}）") from exc
+
+
 def run_command(home: Path, comp: dict, name: str, *, capture: bool = False) -> str:
     """Run a registered command (no shell, filtered environment). Used for reset and data observation."""
     argv = (comp.get("commands") or {}).get(name)
     require(argv, f"{comp['id']}: コマンド {name} が登録されていません。")
-    env = {k: v for k, v in os.environ.items() if k.upper() in ENV_NAMES}
-    try:
-        proc = subprocess.run(argv, cwd=inside(home, comp["path"]), env=env, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=600, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise Problem(f"{comp['id']}: {name} を実行できません（{exc}）") from exc
+    proc = run_process(home, comp, argv, name)
     require(proc.returncode == 0, f"{comp['id']}: {name} が失敗しました（終了値 {proc.returncode}）: {proc.stderr.strip()[-200:]}")
     return proc.stdout if capture else ""
+
+
+def is_up(url: str) -> bool:
+    """Any HTTP answer (even 404 or 500) means the server is listening."""
+    try:
+        urllib.request.build_opener(NoRedirect).open(url, timeout=3).close()
+    except urllib.error.HTTPError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def running(home: Path, cfg: dict, side: str):
+    """Make sure every system of ``side`` that has a URL answers. A system that is down is started with its registered
+    ``start`` command and stopped again afterwards; one that is already up is left alone."""
+    procs: list[tuple[subprocess.Popen, dict]] = []
+    try:
+        for comp in (c for c in cfg["components"] if c["side"] == side and c.get("url")):
+            if is_up(comp["url"]) or "start" not in (comp.get("commands") or {}):
+                continue
+            log = inside(home, f".modernize/state/logs/{comp['id']}.log")
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with open(log, "wb") as out:
+                try:
+                    proc = subprocess.Popen(comp["commands"]["start"], cwd=inside(home, comp["path"]), env=_env(), stdin=subprocess.DEVNULL,
+                                            stdout=out, stderr=subprocess.STDOUT)
+                except OSError as exc:
+                    raise Problem(f"{comp['id']}: start を実行できません（{exc}）") from exc
+            procs.append((proc, comp))
+            deadline = time.monotonic() + comp.get("startTimeout", 120)
+            while not is_up(comp["url"]):
+                require(proc.poll() is None, f"{comp['id']}: start が終了しました（終了値 {proc.returncode}）。ログ: {log.relative_to(home).as_posix()}")
+                require(time.monotonic() < deadline, f"{comp['id']}: start から {comp.get('startTimeout', 120)} 秒待っても {comp['url']} が応答しません。ログ: {log.relative_to(home).as_posix()}")
+                time.sleep(0.5)
+        yield
+    finally:
+        for proc, _ in reversed(procs):
+            stop(proc)
+
+
+def stop(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":  # take the whole tree down: start commands often spawn a child
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, check=False)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 def normal_body(raw: bytes, mime: str, charset: str | None, step: dict, rules: list[dict]) -> str:
@@ -179,6 +261,69 @@ def http_step(base: str, step: dict, side: str, rules: list[dict], folder: Path,
     return {"hops": hops}
 
 
+def store(folder: Path, tag: str, name: str, text: str) -> dict:
+    write_text(folder / tag / name, text)
+    return {"file": f"{tag}/{name}", "sha": digest(text.encode()), "lines": text.count("\n") + 1}
+
+
+def text_of(raw: bytes) -> str:
+    return raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def batch_step(home: Path, comp: dict, step: dict, rules: list[dict], folder: Path, tag: str, scenario: str) -> dict:
+    """Run the registered batch command (plus this step's arguments); record exit value, output and the named output files."""
+    argv = list(comp["commands"]["batch"]) + [str(argument(a)) for a in step.get("args", [])]
+    proc = run_process(home, comp, argv, "batch", timeout=step.get("timeout", 600))
+    result = {"kind": "batch", "exit": proc.returncode,
+              "stdout": store(folder, tag, f"{scenario}/{step['id']}-stdout.txt", apply_rules(proc.stdout.replace("\r\n", "\n"), rules, "body")),
+              "files": {}}
+    for rel in step.get("outputs", []):
+        path = inside(home, comp["path"] + "/" + rel)
+        if path.is_file():
+            body = apply_rules(text_of(path.read_bytes()), rules, "body")
+            result["files"][rel] = store(folder, tag, f"{scenario}/{step['id']}-{digest(rel)[:8]}.txt", body)
+        else:
+            result["files"][rel] = None
+    return result
+
+
+def browser_probe(spec: dict) -> dict:
+    """Drive a real browser (Playwright, in the person's own Python) and return what the page showed."""
+    try:
+        proc = subprocess.run([sys.executable, "-X", "utf8", str(PROBE)], input=json.dumps(spec), capture_output=True, text=True,
+                              encoding="utf-8", timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Problem(f"ブラウザの観測を実行できません（{exc}）") from exc
+    require(proc.returncode == 0, f"ブラウザの観測に失敗しました: {(proc.stderr.strip() or proc.stdout.strip())[-400:]}")
+    try:
+        return json.loads(proc.stdout)
+    except ValueError as exc:
+        raise Problem("ブラウザの観測の出力が JSON ではありません。") from exc
+
+
+def browser_scenario(comp: dict, scenario: dict, side: str, rules: list[dict], folder: Path, tag: str) -> dict:
+    steps = []
+    for st in scenario["steps"]:
+        path = st.get("targetPath", st["path"]) if side == "target" else st["path"]
+        steps.append({"id": st["id"], "path": path, "actions": argument(st.get("actions", [])), "capture": st.get("capture", []),
+                      "wait": st.get("wait")})
+    shots = folder / tag / scenario["id"]
+    shots.mkdir(parents=True, exist_ok=True)
+    got = browser_probe({"base": comp["url"], "steps": steps, "shots": str(shots), "headless": True})
+    result = {}
+    for st in scenario["steps"]:
+        r = got["steps"].get(st["id"])
+        require(isinstance(r, dict), f"{scenario['id']}/{st['id']}: ブラウザの観測結果がありません。")
+        clean = lambda t: apply_rules(t, rules, "body")  # noqa: E731
+        result[st["id"]] = {"kind": "browser", "status": r.get("status"), "path": apply_rules(str(r.get("path", "")), rules, "location"),
+                            "title": clean(str(r.get("title", ""))),
+                            "items": {k: [clean(str(x)) for x in v] for k, v in sorted((r.get("items") or {}).items())},
+                            "downloads": sorted(({"name": d["name"], "sha": d["sha"]} for d in r.get("downloads", [])), key=lambda d: d["name"]),
+                            "dialogs": [clean(str(x)) for x in r.get("dialogs", [])],
+                            "consoleErrors": [clean(str(x)) for x in r.get("consoleErrors", [])]}
+    return result
+
+
 def capture(home: Path, cfg: dict, scenarios: list[dict], packs: list[dict], side: str, folder: Path, tag: str,
             expect_strict: bool) -> dict:
     """Run every scenario against ``side``. With ``expect_strict`` (the legacy side) a wrong status is an error:
@@ -190,9 +335,23 @@ def capture(home: Path, cfg: dict, scenarios: list[dict], packs: list[dict], sid
         if s["writes"]:
             run_command(home, comp, "reset")
         before = json.loads(run_command(home, comp, "observe", capture=True) or "{}") if "observe" in (comp.get("commands") or {}) and s["writes"] else None
+        kind = s.get("kind", "http")
         jar = http.cookiejar.CookieJar()
         steps = {}
+        if kind == "browser":
+            steps = browser_scenario(comp, s, side, rules, folder, tag)
         for step in s["steps"]:
+            if kind == "browser":
+                if expect_strict and "expect" in step:
+                    got = steps[step["id"]]["status"]
+                    require(got == step["expect"], f"{s['id']}/{step['id']}: 旧システムのステータスが想定と違います（想定 {step['expect']}、実際 {got}）。")
+                continue
+            if kind == "batch":
+                result = batch_step(home, comp, step, rules, folder, tag, s["id"])
+                if expect_strict and "expect" in step:
+                    require(result["exit"] == step["expect"], f"{s['id']}/{step['id']}: 旧システムの終了値が想定と違います（想定 {step['expect']}、実際 {result['exit']}）。")
+                steps[step["id"]] = result
+                continue
             result = http_step(comp["url"], {**step, "_jar": jar, "_scenario": s["id"]}, side, rules, folder, tag)
             if expect_strict and "expect" in step:
                 got = result["hops"][-1 if step.get("follow") else 0]["status"]
@@ -211,6 +370,27 @@ def _body(folder: Path, ref: dict) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()
 
 
+def _excerpt(old_folder: Path, new_folder: Path, x: dict, y: dict) -> list[str]:
+    return [line for line in difflib.unified_diff(_body(old_folder, x), _body(new_folder, y), "旧", "新", n=1, lineterm="")][2:14]
+
+
+def _batch_rows(where: str, a: dict, b: dict, old_folder: Path, new_folder: Path) -> list[dict]:
+    rows = []
+    if a["exit"] != b["exit"]:
+        rows.append({"path": f"{where}/exit", "kind": "changed", "old": a["exit"], "new": b["exit"]})
+    if a["stdout"]["sha"] != b["stdout"]["sha"]:
+        rows.append({"path": f"{where}/stdout", "kind": "changed", "old": f"{a['stdout']['lines']} 行", "new": f"{b['stdout']['lines']} 行",
+                     "excerpt": _excerpt(old_folder, new_folder, a["stdout"], b["stdout"])})
+    for rel in sorted(set(a["files"]) | set(b["files"])):
+        x, y = a["files"].get(rel), b["files"].get(rel)
+        if (x is None) != (y is None):
+            rows.append({"path": f"{where}/file:{rel}", "kind": "changed", "old": "なし" if x is None else "あり", "new": "なし" if y is None else "あり"})
+        elif x and x["sha"] != y["sha"]:
+            rows.append({"path": f"{where}/file:{rel}", "kind": "changed", "old": f"{x['lines']} 行", "new": f"{y['lines']} 行",
+                         "excerpt": _excerpt(old_folder, new_folder, x, y)})
+    return rows
+
+
 def differences(old: dict, new: dict, old_folder: Path, new_folder: Path, path: tuple = ()) -> list[dict]:
     """Field-level differences between two observations, with the changed body lines for a body."""
     rows: list[dict] = []
@@ -224,6 +404,16 @@ def differences(old: dict, new: dict, old_folder: Path, new_folder: Path, path: 
             where = "/".join(here + (step,))
             if a is None or b is None:
                 rows.append({"path": where, "kind": "missing" if b is None else "extra"})
+                continue
+            if a.get("kind") != b.get("kind"):
+                rows.append({"path": where + "/kind", "kind": "changed", "old": a.get("kind", "http"), "new": b.get("kind", "http")})
+                continue
+            if a.get("kind") == "batch":
+                rows += _batch_rows(where, a, b, old_folder, new_folder)
+                continue
+            if a.get("kind") == "browser":
+                rows += [{"path": f"{where}/{f}", "kind": "changed", "old": a[f], "new": b[f]}
+                         for f in ("status", "path", "title", "items", "downloads", "dialogs", "consoleErrors") if a[f] != b[f]]
                 continue
             if len(a["hops"]) != len(b["hops"]):
                 rows.append({"path": where + "/hops", "kind": "changed", "old": len(a["hops"]), "new": len(b["hops"])})

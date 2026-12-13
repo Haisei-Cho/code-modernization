@@ -124,7 +124,7 @@ def test_verify_passes_when_the_new_system_matches_the_baseline(ready: Home):
     assert register(ready).code == 0
     result = ready.cm("verify", "F-001")
     assert result.code == 0, result.out + result.err
-    assert result.json()["verdict"] == "PASS" and result.json()["tests"] == {"new-web": "ok"}
+    assert result.json()["verdict"] == "PASS" and result.json()["tests"]["new-web"]["status"] == "ok"
     assert stage(ready)["stage"] == "done"
 
 

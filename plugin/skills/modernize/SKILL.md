@@ -34,14 +34,15 @@ description: レガシーシステムのモダナイゼーション（移行・�
     {"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Java 8 / 独自フレームワーク", "kind": "web",
      "url": "http://localhost:8080/orders", "testOnly": true, "commands": {"reset": ["sh", "tools/reset-db.sh"]}},
     {"id": "new-web", "side": "target", "path": "modernized/orders", "stack": "新技術の名前と版",
-     "url": "http://localhost:9090", "testOnly": true, "commands": {"test": ["mvn", "-q", "test"], "reset": ["sh", "tools/reset-db.sh"]}}
+     "url": "http://localhost:9090", "testOnly": true, "commands": {"test": ["mvn", "-q", "test"], "reset": ["sh", "tools/reset-db.sh"], "start": ["<起動コマンド>"]},
+     "testReports": ["target/surefire-reports/*.xml"], "startTimeout": 120}
   ],
   "documents": ["docs/設計書"],
   "constraints": ["ログインの ID とパスワードは環境変数 TEST_USER / TEST_PASS"]
 }
 ```
 
-`legacy/orders` は旧コードへのリンク（ジャンクション）やコピーを置く場所。**旧コードは変更しない。** 認証情報の値が JSON に入っていると `cm` が拒否する。
+`legacy/orders` は旧コードへのリンク（ジャンクション）やコピーを置く場所。**旧コードは変更しない。** 認証情報の値が JSON に入っていると `cm` が拒否する。`commands.start`（止まっているときだけ `cm` が起動し、終わったら止める）、`testReports`（試験の JUnit XML の glob。件数の確認に使う）、`commands.canary`（わざと壊して試験が落ちるかの確認）、`commands.batch`（バッチの観測）は分かる範囲で聞いて登録する。
 
 ## なぜ 3 か所だけか
 

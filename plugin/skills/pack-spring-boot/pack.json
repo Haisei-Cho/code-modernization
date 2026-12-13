@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "spring-boot",
+  "version": "1.0.0",
+  "side": "target",
+  "title": "Spring Boot（新側）",
+  "detect": {
+    "stack": ["spring boot", "spring-boot", "springboot"]
+  },
+  "phases": {
+    "baseline": "references/baseline.md",
+    "migrate": "references/migrate.md",
+    "verify": "references/verify.md",
+    "harden": "references/harden.md"
+  },
+  "questions": [
+    "Spring Boot のバージョン（3.x か 4.x か）と、画面の描画（Thymeleaf / JSP / SPA + API）は何ですか。",
+    "ビルドツール（Maven / Gradle）と、試験の報告（JUnit XML）の出力先を教えてください（commands.test と testReports に登録します）。",
+    "認証は Spring Security を使いますか。旧のログイン判定（フィルター、ロール）の対応先は決まっていますか。"
+  ],
+  "normalize": [
+    {"name": "csrf-hidden-name-first", "side": "target", "applies": ["body"], "pattern": "(name=\"_csrf\"[^>]*?value=\")[^\"]*", "replace": "\\1<TOKEN>"},
+    {"name": "csrf-hidden-value-first", "side": "target", "applies": ["body"], "pattern": "(value=\")[^\"]*(\"[^>]*?name=\"_csrf\")", "replace": "\\1<TOKEN>\\2"},
+    {"name": "csrf-meta", "side": "target", "applies": ["body"], "pattern": "(<meta[^>]*name=\"_csrf\"[^>]*content=\")[^\"]*", "replace": "\\1<TOKEN>"}
+  ]
+}

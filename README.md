@@ -18,6 +18,7 @@ GitHub Copilot CLI で、レガシーシステムを**機能単位**で新しい
   /code-modernization:modernize-baseline   旧システムで基準を固定
   /code-modernization:modernize-migrate    実装
   /code-modernization:modernize-verify     新旧の比較
+  /code-modernization:modernize-harden     新コードの強化（再登録・再比較で挙動不変を確認）
 /code-modernization:modernize-status     現在地と次の操作
 /code-modernization:create-pack             新しい技術のパックを作る
 ```

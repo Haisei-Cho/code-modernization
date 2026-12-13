@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "subagentStop": [
+      {
+        "type": "command",
+        "bash": "r=\"${PLUGIN_ROOT:-${COPILOT_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; [ -n \"$r\" ] || r=$(ls -d \"$HOME\"/.copilot/installed-plugins/*/code-modernization \"$HOME\"/.copilot/installed-plugins/code-modernization 2>/dev/null | head -n 1); [ -n \"$r\" ] && exec sh \"$r/bin/cm\" hook subagent-stop; exit 0",
+        "powershell": "$r = if ($env:PLUGIN_ROOT) { $env:PLUGIN_ROOT } elseif ($env:COPILOT_PLUGIN_ROOT) { $env:COPILOT_PLUGIN_ROOT } elseif ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else { (Get-ChildItem -Path \"$env:USERPROFILE\\.copilot\\installed-plugins\" -Filter code-modernization -Recurse -Directory -Depth 1 -ErrorAction SilentlyContinue | Select-Object -First 1).FullName }; if ($r) { $input | & pwsh -NoProfile -File \"$r\\bin\\cm.ps1\" hook subagent-stop }; exit 0",
+        "timeoutSec": 20
+      }
+    ]
+  }
+}

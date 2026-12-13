@@ -8,7 +8,7 @@ import sys
 import uuid
 from pathlib import Path
 
-from . import features, flow, packs, project, status
+from . import features, flow, harden, hook, packs, project, sources, status
 from .core import CONFIG, EVIDENCE, Problem, inside, read, require, save
 
 
@@ -51,6 +51,15 @@ def parser() -> argparse.ArgumentParser:
     add("migrate", "register the new code a feature was built in", _migrate, fid=True, file=True)
     add("verify", "run the new system and compare with the baseline", _verify, fid=True)
     add("accept", "gate G3: accept differences, each with a reason", _accept, fid=True, file=True)
+    so = sub.add_parser("sources", help="read the documents and crawl the running legacy system (2 of the 3 sources of the inventory)")
+    so.add_argument("op", choices=["documents", "crawl", "all"])
+    so.add_argument("--component")
+    so.add_argument("--limit", type=int, default=200)
+    so.set_defaults(handler=_sources)
+    add("harden", "record hardening findings for a feature's new code", _harden, fid=True, file=True)
+    hk = sub.add_parser("hook", help="entry point for the host's hooks")
+    hk.add_argument("event", choices=["subagent-stop"])
+    hk.set_defaults(handler=_hook)
     add("status", "where things stand and the next command", _status, json="machine-readable output")
     add("report", "rewrite REPORT.html", _report)
     return cli
@@ -145,6 +154,9 @@ def _features(home, a):
         features.save_doc(home, doc)
         refresh(home)
         print(f"機能の案を {len(doc['features'])} 件つくりました。利用者の成果で束ね、名前を付け、evidence を設定してください。")
+        gaps = (read(inside(home, "analysis/sources/discrepancies.json")) or {}).get("gaps", [])
+        for g in gaps[:30]:
+            print("食い違い: " + g)
         return 0
     doc = features.load(home)
     g = features.graph(home)
@@ -199,6 +211,38 @@ def _verify(home, a):
 def _accept(home, a):
     out(flow.accept(home, a.id, data(a.file)))
     refresh(home)
+
+
+def _sources(home, a):
+    cfg = project.load(home)
+    result = {}
+    if a.op in ("documents", "all"):
+        d = sources.save_documents(home, cfg)
+        result["documents"] = {"candidates": len(d["candidates"]), "gaps": d["gaps"]}
+    if a.op in ("crawl", "all"):
+        c = sources.crawl(home, cfg, a.component, a.limit)
+        result["crawl"] = {"pages": len(c["pages"]), "skipped": len(c["skipped"]), "gaps": c["gaps"]}
+    out(result)
+
+
+def _harden(home, a):
+    rec = harden.record(home, a.id, data(a.file))
+    refresh(home)
+    out({"feature": a.id, **harden.state(home, a.id), "findings": len(rec["findings"])})
+    return 0 if harden.state(home, a.id)["state"] == "clean" else 1
+
+
+def _hook(home, a):
+    """Never fails and never blocks: a hook that breaks must not stop the agent."""
+    try:
+        payload = json.load(sys.stdin)
+        cwd = Path(payload.get("cwd") or home)
+        line = hook.subagent_stop(cwd if (cwd / CONFIG).is_file() else home, payload)
+    except (ValueError, OSError, Problem, AttributeError, TypeError):
+        return 0
+    if line:
+        print(json.dumps({"decision": "allow", "reason": line}, ensure_ascii=False))
+    return 0
 
 
 def _status(home, a):

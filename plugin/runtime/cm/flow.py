@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from . import features, observe, packs, project
+from . import features, observe, packs, project, quality
 from .core import MIGRATION, Problem, digest, identifier, inside, linked, now, read, require, save
 
 BASELINE, IMPLEMENTATION, RESULT, ACCEPTANCE, SCENARIOS = ("baseline.json", "implementation.json", "result.json",
@@ -44,8 +44,9 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     active = packs.resolve(home, cfg)
     run = uuid.uuid4().hex[:8]
     obs_dir = base / "observed"
-    first = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-1", expect_strict=True)
-    second = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-2", expect_strict=False)
+    with observe.running(home, cfg, "legacy"):
+        first = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-1", expect_strict=True)
+        second = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-2", expect_strict=False)
     drift = observe.differences(first, second, obs_dir, obs_dir)
     record = {"feature": fid, "fingerprint": fp, "scenarios": digest(doc), "observed": first, "drift": drift,
               "usable": not drift, "time": now()}
@@ -104,13 +105,15 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
     tests, warnings = {}, []
     for comp in (c for c in cfg["components"] if c["side"] == "target"):
         if "test" in (comp.get("commands") or {}):
-            observe.run_command(home, comp, "test")  # a non-zero exit stops here with the reason
-            tests[comp["id"]] = "ok"
+            record, notes = quality.run(home, comp, impl["files"], lambda: current_files(home, impl))
+            tests[comp["id"]] = record
+            warnings += notes
     if not tests:
         warnings.append("移行先の試験コマンド（commands.test）が未登録のため、試験は実行していません。")
     obs_dir = base / "observed"
     tag = f"target-{uuid.uuid4().hex[:8]}"
-    after = observe.capture(home, cfg, items, active, "target", obs_dir, tag, expect_strict=False)
+    with observe.running(home, cfg, "target"):
+        after = observe.capture(home, cfg, items, active, "target", obs_dir, tag, expect_strict=False)
     diffs = observe.differences(before["observed"], after, obs_dir, obs_dir)
     result = {"feature": fid, "baseline": digest(before), "implementation": digest(impl["files"]), "tests": tests,
               "warnings": warnings, "observed": after, "differences": diffs, "verdict": "PASS" if not diffs else "DIFFERENCES",

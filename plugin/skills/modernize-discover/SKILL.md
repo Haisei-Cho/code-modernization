@@ -12,11 +12,11 @@ description: 旧システムの機能一覧を作る・確定する。設計書�
 1. `cm guide discover` を実行し、出力（有効なパックの指針）に従う。パックが無ければ、技術に依らない次の手順だけで進む。
 2. **コードの証拠**: `cm detect`（パックの検出スクリプトがあるとき）。出力の `gaps` は、人に聞く質問の種。
    検出で取れない呼び出し関係（Action から DAO、サービス、DB）は、`legacy-analyst`（読み取り専用の agent）に、**担当ファイルを分けて**調べさせる。報告は `{entries, edges, rules, gaps}`（形は docs/PACKS.md の detect.py の出力と同じ）で、**根拠は実在するファイルと行**。`cm evidence add --component <ID> --file 報告.json` が実ファイルと突き合わせ、合わないものを拒否する。拒否されたら、報告を直して再提出させる。
-3. **資料の証拠**: 設計書がある場合、`document-analyst` 相当の調べ（`legacy-analyst` で可）で機能一覧・画面一覧の行を拾い、位置（シート名と行など）を付けて記録する。無ければ飛ばす。
-4. **実動作の証拠**: 動いている旧システムの URL（config）を、ブラウザか HTTP で巡回し、メニューとリンクから到達できる画面を記録する。**更新系の操作は、テスト環境（`testOnly`）以外では行わない。**
-5. `cm features derive` で、入口ごとの案を作る。`analysis/features.json` を編集して、**利用者の成果で束ね**（1 機能に複数の入口）、名前を付け、`evidence` を設定する:
+3. **資料の証拠**: 設計書がある場合は `cm sources documents`。md / txt / csv / tsv / xlsx の機能一覧・画面一覧から、位置（ファイルとシート・行）付きで候補を取る。読めない形式（Word、PDF など）は `gaps` に出るので、`legacy-analyst` に読ませ、人が確かめる。無ければ飛ばす。
+4. **実動作の証拠**: `cm sources crawl`。動いている旧システム（止まっていれば `commands.start` で起動）を GET だけで巡回し、到達できる画面とフォームを記録する。フォームは送信しない。`testOnly` でない環境では、削除・取消・ログアウトのように見えるリンクは辿らない。ログインが要る画面は巡回できないので `gaps` に出る（人に聞く種）。入口を足すなら component の `entryPaths`。
+5. `cm features derive` で、入口ごとの案を作る。手順 3・4 を済ませていれば、入口ごとに資料とコードと実動作を突き合わせ、`evidence` と `sources`（根拠の位置）を自動で付ける。どれにも結び付かない資料・画面は「食い違い」として表示され、`analysis/sources/discrepancies.json` に残る。`analysis/features.json` を編集して、**利用者の成果で束ね**（1 機能に複数の入口）、名前を付け、`evidence` を設定する:
    - `triple`: 資料・コード・実動作が揃う
-   - `document` / `code` / `runtime`: そのうち 1 つだけに根拠がある
+   - `document`（資料とコード）/ `runtime`（実動作とコード）/ `code`（コードだけ）: 足りない出典がある
    資料が無い案件は、`source: "derived"`（推定）にして、`triple` は使わない。
 6. `cm features check`。入口の取りこぼし（どの機能にも属さない入口）と、不正な項目が報告される。**すべての入口が機能に属するか、理由付きで `excluded` になるまで先へ進まない。**
 7. `cm features confirm --auto`。三者が揃った機能だけが自動で確定する。

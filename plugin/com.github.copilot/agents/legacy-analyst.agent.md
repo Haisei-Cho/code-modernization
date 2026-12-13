@@ -21,6 +21,8 @@ user-invocable: false
 
 ```json
 {
+  "cm": "evidence",
+  "component": "<config の旧コンポーネント ID>",
   "entries": [{"id": "E-1", "name": "注文の取消", "module": "src/OrderAction.java#cancel", "path": "src/OrderAction.java", "line": 88}],
   "edges":   [{"from": "src/OrderAction.java#cancel", "to": "src/OrderDao.java", "kind": "call"},
               {"from": "src/OrderDao.java", "to": "db:orders", "kind": "write"}],
@@ -29,4 +31,4 @@ user-invocable: false
 }
 ```
 
-辺の種類は `call` `dispatch` `render` `include` `forward` `read` `write`。データ資源は `db:` `file:` `queue:` `service:` で始める。**この報告は提案で、`cm evidence add` が実ファイルと突き合わせて検査する。**
+辺の種類は `call` `dispatch` `render` `include` `forward` `read` `write`。データ資源は `db:` `file:` `queue:` `service:` で始める。**この報告は提案で、`cm` が実ファイルと突き合わせて検査する。** 最終の返答に、この JSON のコードブロックを**ちょうど 1 つ**入れる（`"cm": "evidence"` と `component` が目印）。`subagentStop` の hook が自動で検査して証拠に保存する。hook が無い環境では、呼び出し元が `cm evidence add` に渡す。

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import core
+from . import core, sources
 from .core import EVIDENCE, FEATURES, Problem, digest, identifier, inside, read, require, save
 
 STATUSES = ("proposed", "confirmed", "excluded")
@@ -70,11 +70,33 @@ def load(home: Path) -> dict:
 
 
 def derive(home: Path, system: str) -> dict:
-    """A first inventory: one proposed feature per entry. The analyst merges them by user outcome."""
+    """A first inventory: one proposed feature per entry. If the documents and the crawl of the running system were read
+    (``cm sources``), each entry is checked against them: found in all three is ``triple``. What is in only one source
+    goes to the person as a discrepancy (``analysis/sources/discrepancies``), not into the inventory."""
     g = graph(home)
     require(g["entries"], "入口の証拠がありません。先に `cm detect` か `cm evidence add` を実行してください。")
-    rows = [{"id": f"F-{n:03d}", "name": e["name"], "entries": [i], "source": "derived", "evidence": "code",
-             "status": "proposed"} for n, (i, e) in enumerate(sorted(g["entries"].items()), start=1)]
+    docs = read(inside(home, sources.SOURCES / "documents.json")) or {}
+    crawl = read(inside(home, sources.SOURCES / "crawl.json")) or {}
+    cands, reached = docs.get("candidates", []), crawl.get("reached", [])
+    rows, doc_used, run_used = [], set(), set()
+    for n, (i, e) in enumerate(sorted(g["entries"].items()), start=1):
+        url = sources.entry_url(e)
+        hit_docs = [c for c in cands if (url and any(sources.url_match(url, u) for u in c["urls"])) or c["name"].casefold() == str(e["name"]).casefold()]
+        hit_run = [r for r in reached if url and sources.url_match(url, r)]
+        doc_used |= {(c["file"], c["pos"]) for c in hit_docs}
+        run_used |= set(hit_run)
+        level = ("triple" if hit_docs and hit_run else "document" if hit_docs else "runtime" if hit_run else "code")
+        row = {"id": f"F-{n:03d}", "name": e["name"], "entries": [i], "source": "document" if hit_docs else "derived",
+               "evidence": level, "status": "proposed"}
+        if hit_docs or hit_run:
+            row["sources"] = {"document": [f"{c['file']} {c['pos']}" for c in hit_docs[:3]], "runtime": hit_run[:3]}
+        rows.append(row)
+    gaps = [f"資料のみ（コードに入口が見つからない）: {c['name']}（{c['file']} {c['pos']}）" for c in cands if (c["file"], c["pos"]) not in doc_used]
+    urls = [sources.entry_url(e) for e in g["entries"].values() if sources.entry_url(e)]
+    gaps += [f"実動作のみ（コードの入口に結び付かない）: {p['path']}" for p in crawl.get("pages", [])
+             if p["status"] == 200 and not any(sources.url_match(u, p["path"]) for u in urls)]
+    gaps += docs.get("gaps", []) + crawl.get("gaps", [])
+    save(inside(home, sources.SOURCES / "discrepancies.json"), {"gaps": gaps})
     return {"system": system, "features": rows}
 
 

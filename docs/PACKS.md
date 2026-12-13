@@ -58,7 +58,7 @@ pack-<id>/
 | `detect.files` | 旧コード内のファイルパターン（`fnmatch`、大文字小文字を区別しない）に一致したら有効 |
 | `phases` | 段階 → 指針ファイル。`cm guide <段階>` が有効なパックの分を連結して出す |
 | `questions` | G1 の取り込みで追加で聞くこと |
-| `normalize` | 観測の揺れを消す規則。**データ**であり、コードではない。`applies`: `url` / `location` / `header:<名前>` / `body` |
+| `normalize` | 観測の揺れを消す規則。**データ**であり、コードではない。`applies`: `url` / `location` / `header:<名前>` / `body`。任意の `side`（`legacy` / `target`）で、片側にだけ適用する（新側のパックの規則は `target` にする） |
 | `requires` | 同時に有効であるべきパックの ID（組み合わせ用） |
 | `tools.detect` | 検出スクリプト。`python detect.py <コンポーネントのルート>` が JSON を標準出力に出す |
 

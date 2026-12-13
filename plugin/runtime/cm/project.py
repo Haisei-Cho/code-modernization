@@ -54,6 +54,11 @@ def validate(home: Path, cfg: dict) -> dict:
         if c.get("url"):
             c["url"] = validate_url(c["url"])
         require(type(c.get("testOnly", False)) is bool, f"{c['id']}: testOnly は真偽値です。")
+        require(type(c.get("startTimeout", 1)) is int and c.get("startTimeout", 1) > 0, f"{c['id']}: startTimeout は秒数（正の整数）です。")
+        require(isinstance(c.get("testReports", []), list) and all(isinstance(x, str) and x for x in c.get("testReports", [])),
+                f"{c['id']}: testReports は、component からの相対の glob（文字列）の配列です。")
+        require(isinstance(c.get("entryPaths", []), list) and all(isinstance(x, str) and x.startswith("/") for x in c.get("entryPaths", [])),
+                f"{c['id']}: entryPaths は / で始まる path の配列です。")
         for name, args in (c.get("commands") or {}).items():
             require(name in COMMANDS and isinstance(args, list) and args and all(isinstance(a, str) for a in args),
                     f"{c['id']}: コマンド {name} は引数の配列で指定してください。")

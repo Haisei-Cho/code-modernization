@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from . import features, flow, packs, project
+from . import features, flow, harden, packs, project
 from .core import CONFIG, EVIDENCE, FEATURES, Problem, inside, read, write_text
 
 PREFIX = "/code-modernization:"
@@ -37,7 +37,10 @@ def model(home: Path) -> dict:
                 "next": {"command": PREFIX + "modernize-discover", "reason": reason}}
     rows = []
     for f in features.active(doc):
-        rows.append({"id": f["id"], "name": f["name"], **flow.stage(home, cfg, g, f)})
+        row = {"id": f["id"], "name": f["name"], **flow.stage(home, cfg, g, f)}
+        if row["stage"] == "done":
+            row["hardening"] = harden.state(home, f["id"])
+        rows.append(row)
     done = {r["id"] for r in rows if r["stage"] == "done"}
     order = features.order(g, doc, skip=done)
     by_id = {r["id"]: r for r in rows}
@@ -53,8 +56,8 @@ def model(home: Path) -> dict:
 
 def report(home: Path, data: dict) -> Path:
     e = html.escape
-    rows = "".join(f"<tr class='{r['stage']}'><td>{e(r['id'])}</td><td>{e(r['name'])}</td><td>{e(LABEL[r['stage']])}</td><td>{e(r['detail'])}</td></tr>"
-                   for r in data["features"]) or "<tr><td colspan='4'>機能一覧は未確定です</td></tr>"
+    rows = "".join(f"<tr class='{r['stage']}'><td>{e(r['id'])}</td><td>{e(r['name'])}</td><td>{e(LABEL[r['stage']])}</td><td>{e(r['detail'])}</td><td>{e(r['hardening']['detail']) if r.get('hardening') else ''}</td></tr>"
+                   for r in data["features"]) or "<tr><td colspan='5'>機能一覧は未確定です</td></tr>"
     packs_html = "".join(f"<li>{e(p['title'])} <small>({e(p['reason'])})</small></li>" for p in data["active"]) or "<li>有効なパックはありません</li>"
     gaps = "".join(f"<li>{e(g)}</li>" for g in data.get("gaps", [])[:30])
     counts = data.get("counts")
@@ -67,7 +70,7 @@ td,th{{border-bottom:1px solid #e3e6ea;padding:.4rem .6rem;text-align:left}}tr.d
 tr.decide td:nth-child(3){{color:#b54708;font-weight:600}}small{{color:#6a737d}}</style>
 <h1>{e(str(data['system'] or '未設定'))} — {e(progress)}</h1>
 <div class="next"><b>次の操作</b><br><code>{e(data['next']['command'] or '—')}</code><br>{e(data['next']['reason'])}</div>
-<h2>機能</h2><table><tr><th>ID</th><th>機能</th><th>段階</th><th>状況</th></tr>{rows}</table>
+<h2>機能</h2><table><tr><th>ID</th><th>機能</th><th>段階</th><th>状況</th><th>強化</th></tr>{rows}</table>
 <h2>有効なパック</h2><ul>{packs_html}</ul>
 {"<h2>未解決の点（調査の gaps）</h2><ul>" + gaps + "</ul>" if gaps else ""}</html>"""
     path = inside(home, "REPORT.html")
