@@ -62,7 +62,7 @@ def report(home: Path, data: dict) -> Path:
     gaps = "".join(f"<li>{e(g)}</li>" for g in data.get("gaps", [])[:30])
     counts = data.get("counts")
     progress = f"{counts['done']} / {counts['total']} 機能が完了" if counts else "—"
-    page = f"""<!doctype html><html lang="ja"><meta charset="utf-8"><title>{e(str(data['system'] or 'code-modernization'))}</title>
+    page = f"""<!doctype html><html lang="ja"><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>{e(str(data['system'] or 'code-modernization'))}</title>
 <style>body{{font:15px/1.6 system-ui,'Yu Gothic UI',sans-serif;margin:2rem auto;max-width:960px;padding:0 1rem;color:#1b1f24}}
 h1{{font-size:1.4rem}}.next{{background:#eef6ff;border-left:4px solid #2f6fdb;padding:.8rem 1rem;margin:1rem 0}}
 code{{background:#f2f4f7;padding:.1rem .4rem;border-radius:4px}}table{{border-collapse:collapse;width:100%}}
