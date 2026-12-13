@@ -11,6 +11,9 @@ PLUGIN = Path(__file__).resolve().parents[1] / "plugin"
 SKILLS = sorted(p for p in (PLUGIN / "skills").iterdir() if p.is_dir())
 CORE = [p for p in SKILLS if not p.name.startswith("pack-") and p.name != "create-pack"]
 TECH = re.compile(r"struts|actionform|jsessionid|\.do\b|spring|django|cobol", re.I)
+# The runtime may list many languages' file extensions and build files side by side; the prose of the core skills and
+# agents may not lean on one build tool or language in its examples either.
+TECH_IN_PROSE = re.compile(TECH.pattern + r"|\bmvn\b|maven|gradle|surefire|\.java\b", re.I)
 
 
 def frontmatter(path: Path) -> dict[str, str]:
@@ -28,9 +31,10 @@ def test_every_skill_has_a_name_matching_its_folder_and_a_description_that_says_
 
 
 def test_the_core_runtime_skills_and_agents_name_no_technology():
-    files = [*(PLUGIN / "runtime").rglob("*.py"), *(s / "SKILL.md" for s in CORE), *(s / "references" / "cm.md" for s in CORE if (s / "references" / "cm.md").exists()),
+    files = [*(PLUGIN / "runtime").rglob("*.py"), *(s / "SKILL.md" for s in CORE), *(f for s in CORE for f in (s / "references").glob("*.md")),
              *(PLUGIN / "com.github.copilot" / "agents").glob("*.md")]
-    offenders = {f.relative_to(PLUGIN).as_posix(): TECH.findall(f.read_text(encoding="utf-8")) for f in files}
+    offenders = {f.relative_to(PLUGIN).as_posix(): (TECH_IN_PROSE if f.suffix == ".md" else TECH).findall(f.read_text(encoding="utf-8"))
+                 for f in files}
     assert {k: v for k, v in offenders.items() if v} == {}
 
 

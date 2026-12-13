@@ -44,7 +44,7 @@ def test_no_pack_is_active_for_an_unknown_technology(home: Home):
 def test_guide_prints_the_active_packs_phase_guidance(struts_home: Home):
     struts_home.cm("init", "--file", "-", stdin=json.dumps(answers()))
     text = struts_home.cm("guide", "baseline").out
-    assert "Apache Struts 1" in text and "同じ送信を 2 回" in text
+    assert "Apache Struts 1" in text and "同じ内容を 2 回送信" in text
 
 
 def test_init_writes_agents_md_without_touching_the_persons_text(struts_home: Home):

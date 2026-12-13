@@ -2,6 +2,6 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "code-modernization",
   "version": "0.3.0",
-  "description": "GitHub Copilot CLI で進める機能単位のモダナイゼーション。旧システムの実動作を基準に比較し、技術ごとの知識はパック（skill）として差し込む。",
+  "description": "GitHub Copilot CLI で、レガシーシステムを機能単位でモダナイズする。稼働中の旧システムの動作を正解として新旧を比較し、技術ごとの知識はパック（skill）として追加する。",
   "keywords": ["modernization", "legacy", "migration", "struts"]
 }

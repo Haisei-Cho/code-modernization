@@ -14,9 +14,9 @@
     "harden": "references/harden.md"
   },
   "questions": [
-    "Spring Boot のバージョン（3.x か 4.x か）と、画面の描画（Thymeleaf / JSP / SPA + API）は何ですか。",
-    "ビルドツール（Maven / Gradle）と、試験の報告（JUnit XML）の出力先を教えてください（commands.test と testReports に登録します）。",
-    "認証は Spring Security を使いますか。旧のログイン判定（フィルター、ロール）の対応先は決まっていますか。"
+    "Spring Boot のバージョン（3.x / 4.x）と、画面の実装方式（Thymeleaf / JSP / SPA + API）を教えてください。",
+    "ビルドツール（Maven / Gradle）と、テストレポート（JUnit XML）の出力先を教えてください（commands.test と testReports に登録します）。",
+    "認証に Spring Security を使いますか。旧システムのログイン判定（フィルター、ロール）を新側のどこで実装するかは決まっていますか。"
   ],
   "normalize": [
     {"name": "csrf-hidden-name-first", "side": "target", "applies": ["body"], "pattern": "(name=\"_csrf\"[^>]*?value=\")[^\"]*", "replace": "\\1<TOKEN>"},

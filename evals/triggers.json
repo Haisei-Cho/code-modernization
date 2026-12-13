@@ -1,0 +1,83 @@
+{
+  "modernize": [
+    {"query": "この古い受注システムを新しい技術に移行したい。まず何から始めればいい？", "should_trigger": true},
+    {"query": "Java 8 の独自フレームワークで作った社内システムをモダナイズしたいので、準備を手伝ってほしい", "should_trigger": true},
+    {"query": "旧システムと画面の動きを変えずに作り直したい。旧コードは legacy/ にある", "should_trigger": true},
+    {"query": "モダナイゼーションのプロジェクトを始めたい。旧システムは http://localhost:8080 で動いている", "should_trigger": true},
+    {"query": "昨日途中まで進めた移行作業の続きをやりたい", "should_trigger": false},
+    {"query": "この関数をリファクタリングして読みやすくして", "should_trigger": false},
+    {"query": "React のバージョンを 17 から 18 に上げたい", "should_trigger": false}
+  ],
+  "modernize-discover": [
+    {"query": "旧システムにどんな機能があるか洗い出して、機能一覧を作って", "should_trigger": true},
+    {"query": "設計書がないんだけど、何を移行すればいいか一覧にしたい", "should_trigger": true},
+    {"query": "機能一覧の needsReview が残っているので確定させたい", "should_trigger": true},
+    {"query": "この Excel の機能一覧表を CSV に変換して", "should_trigger": false},
+    {"query": "新しいアプリの機能要件を一緒に考えて", "should_trigger": false},
+    {"query": "F-003 のベースラインを取って", "should_trigger": false}
+  ],
+  "modernize-baseline": [
+    {"query": "F-003 の旧システムの動作を記録して、ベースラインを取って", "should_trigger": true},
+    {"query": "注文取消の機能について、二重送信や入力エラーも含めて旧システムの期待動作を固定したい", "should_trigger": true},
+    {"query": "cm baseline で揺れが出た。日時が毎回変わるみたい", "should_trigger": true},
+    {"query": "パフォーマンスのベースラインを測定して", "should_trigger": false},
+    {"query": "git の main ブランチに rebase して", "should_trigger": false},
+    {"query": "F-003 の新コードを旧システムと比較して", "should_trigger": false}
+  ],
+  "modernize-migrate": [
+    {"query": "F-003 を新しい技術で実装して", "should_trigger": true},
+    {"query": "ベースラインが取れたので、次の機能を移植して", "should_trigger": true},
+    {"query": "注文取消を旧システムと同じ動きで書き直して、変更ファイルを登録して", "should_trigger": true},
+    {"query": "このユーティリティ関数に単体テストを追加して", "should_trigger": false},
+    {"query": "ログイン画面を新しく作って", "should_trigger": false},
+    {"query": "旧システムにどんな機能があるか調べて", "should_trigger": false}
+  ],
+  "modernize-verify": [
+    {"query": "F-003 を実装したので、旧システムと新旧比較して", "should_trigger": true},
+    {"query": "cm verify で DIFFERENCES が出た。差異を見たい", "should_trigger": true},
+    {"query": "差異が 0 になったので証明まで進めて。probe も必要？", "should_trigger": true},
+    {"query": "この PR をレビューして", "should_trigger": false},
+    {"query": "npm test が落ちる原因を調べて", "should_trigger": false},
+    {"query": "移行した F-003 のセキュリティを見直して", "should_trigger": false}
+  ],
+  "modernize-harden": [
+    {"query": "完了した F-003 の新コードのセキュリティを見直して", "should_trigger": true},
+    {"query": "移行済みの機能について、XSS や SQL インジェクションがないか確認して直して", "should_trigger": true},
+    {"query": "cm status で完了になった機能を堅牢化したい", "should_trigger": true},
+    {"query": "このリポジトリ全体の依存ライブラリの脆弱性を一覧にして", "should_trigger": false},
+    {"query": "AWS の IAM ポリシーを最小権限にして", "should_trigger": false},
+    {"query": "F-003 を新旧比較して", "should_trigger": false}
+  ],
+  "modernize-status": [
+    {"query": "移行は今どこまで進んだ？", "should_trigger": true},
+    {"query": "昨日途中まで進めた移行作業の続きをやりたい", "should_trigger": true},
+    {"query": "モダナイゼーションの次は何をすればいい？", "should_trigger": true},
+    {"query": "git status を見せて", "should_trigger": false},
+    {"query": "このプロジェクトのビルド状況を教えて", "should_trigger": false},
+    {"query": "この古いシステムをこれから移行したい", "should_trigger": false}
+  ],
+  "create-pack": [
+    {"query": "旧システムが ASP.NET Web Forms なんだけど、対応するパックを作って", "should_trigger": true},
+    {"query": "COBOL のバッチ用のパックを追加したい", "should_trigger": true},
+    {"query": "移行先が Django なので、新側のパックを用意して", "should_trigger": true},
+    {"query": "npm パッケージを作って公開したい", "should_trigger": false},
+    {"query": "Struts 1 の画面を移行したい", "should_trigger": false},
+    {"query": "新しい Copilot の skill を作りたい（移行とは関係ない）", "should_trigger": false}
+  ],
+  "pack-struts1": [
+    {"query": "struts-config.xml がある旧システムを移行したい", "should_trigger": true},
+    {"query": "*.do の画面を新しい技術で作り直したい", "should_trigger": true},
+    {"query": "DispatchAction の method パラメータごとに機能を分けたい", "should_trigger": true},
+    {"query": "Struts 2 の struts.xml と OGNL の脆弱性を調べて", "should_trigger": false},
+    {"query": "Spring Boot のコントローラーを書いて", "should_trigger": false},
+    {"query": "Excel の機能一覧から機能を抽出して", "should_trigger": false}
+  ],
+  "pack-spring-boot": [
+    {"query": "移行先は Spring Boot で、注文取消をコントローラーに実装したい", "should_trigger": true},
+    {"query": "新側は Spring。旧システムと同じリダイレクトとセッションの挙動にしたい", "should_trigger": true},
+    {"query": "Spring Boot で作り直す機能の Whitelabel エラーページが差異に出た", "should_trigger": true},
+    {"query": "旧システムの struts-config.xml を読んで入口を洗い出して", "should_trigger": false},
+    {"query": "Django の新規プロジェクトを作って", "should_trigger": false},
+    {"query": "Kubernetes のマニフェストを書いて", "should_trigger": false}
+  ]
+}

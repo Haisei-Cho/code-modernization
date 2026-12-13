@@ -16,9 +16,9 @@
     "harden": "references/harden.md"
   },
   "questions": [
-    "ActionServlet の URL パターン（*.do など）と、web.xml が複数の struts-config（モジュール）を持つかを教えてください。",
+    "ActionServlet の URL パターン（*.do など）と、web.xml で複数の struts-config（モジュール）を定義しているかを教えてください。",
     "独自の RequestProcessor / ActionServlet / 共通の基底 Action はありますか。ログイン判定はどこ（フィルター、基底 Action、roles 属性）で行っていますか。",
-    "画面の文字コード（Shift_JIS / Windows-31J / UTF-8）と、表示言語の切り替えはありますか。"
+    "画面の文字コード（Shift_JIS / Windows-31J / UTF-8）を教えてください。また、表示言語の切り替え機能はありますか。"
   ],
   "normalize": [
     {"name": "jsessionid", "applies": ["url", "location", "body"], "pattern": ";jsessionid=[A-Za-z0-9._-]+", "replace": ""},
