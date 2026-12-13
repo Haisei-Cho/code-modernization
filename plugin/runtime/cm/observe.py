@@ -6,6 +6,7 @@ rules) and stored as text, so a difference can show the lines that changed inste
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import difflib
 import http.cookiejar
@@ -31,6 +32,24 @@ MAX_HOPS = 10
 KINDS = ("http", "batch", "browser")
 ACTIONS = {"fill", "click", "select", "check", "wait"}
 PROBE = Path(__file__).resolve().parents[1] / "probe" / "browser_probe.py"
+HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+NOT_SETTABLE = {"host", "content-length"}  # the client owns these; setting them would only make the recording lie
+URL_SAFE = "".join(chr(c) for c in range(33, 127))  # leave printable ASCII alone; percent-encode the rest
+
+
+def codec(name) -> str | None:
+    """Python's name for a charset (``Windows-31J`` → ``cp932``), or None when Python does not know it."""
+    try:
+        return codecs.lookup(name).name if isinstance(name, str) and name.strip() else None
+    except LookupError:
+        return None
+
+
+def valid_headers(headers) -> bool:
+    """Header names and values (a value may be ``{"env": NAME}``, so a token never lives in the file)."""
+    return isinstance(headers, dict) and all(
+        isinstance(k, str) and HEADER_NAME.fullmatch(k) and k.lower() not in NOT_SETTABLE
+        and (isinstance(v, str) or (isinstance(v, dict) and set(v) == {"env"})) for k, v in headers.items())
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -57,6 +76,8 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict, require_all: bool = 
         require(isinstance(s.get("writes"), bool), f"{s['id']}: writes（更新を伴うかどうか）を true か false で指定してください。")
         kind = s.get("kind", "http")
         require(kind in KINDS, f"{s['id']}: kind は {'/'.join(KINDS)} のいずれかにしてください。")
+        require("encoding" not in s or codec(s["encoding"]), f"{s['id']}: encoding「{s.get('encoding')}」は使える文字コードではありません（例: UTF-8、Shift_JIS、Windows-31J）。")
+        require(valid_headers(s.get("headers", {})), f"{s['id']}: headers は「ヘッダー名: 値」のオブジェクトで指定してください（値は文字列か {{\"env\": \"環境変数名\"}}。Host と Content-Length は指定できません）。")
         for side in ("legacy", "target"):
             comp = project.component(cfg, s.get(side) or project.sole(cfg, side)["id"], side)
             if kind == "batch":
@@ -83,6 +104,9 @@ def validate_scenarios(cfg: dict, feature: dict, doc: dict, require_all: bool = 
             require(method in METHODS and isinstance(step.get("path"), str) and step["path"].startswith("/"),
                     f"{s['id']}/{step['id']}: method と、/ で始まる path が必要です。")
             require(method in ("GET", "HEAD") or s["writes"], f"{s['id']}/{step['id']}: 更新を伴う可能性のある操作は、writes: true のシナリオに含めてください。")
+            require("encoding" not in step or codec(step["encoding"]), f"{s['id']}/{step['id']}: encoding「{step.get('encoding')}」は使える文字コードではありません（例: UTF-8、Shift_JIS、Windows-31J）。")
+            require(valid_headers(step.get("headers", {})), f"{s['id']}/{step['id']}: headers は「ヘッダー名: 値」のオブジェクトで指定してください（値は文字列か {{\"env\": \"環境変数名\"}}。Host と Content-Length は指定できません）。")
+            require(kind != "browser" or "headers" not in step, f"{s['id']}/{step['id']}: ブラウザのシナリオでは、headers はシナリオ単位で指定してください。")
             if kind == "browser":
                 actions = step.get("actions", [])
                 require(isinstance(actions, list) and all(isinstance(a, dict) and set(a) & ACTIONS for a in actions)
@@ -195,7 +219,9 @@ def stop(proc: subprocess.Popen) -> None:
 
 
 def normal_body(raw: bytes, mime: str, charset: str | None, step: dict, rules: list[dict]) -> str:
-    text = raw.decode(charset or step.get("encoding", "utf-8"), errors="replace").replace("\r\n", "\n")
+    # the charset the server declares wins; one Python does not know falls back to the step's, then UTF-8
+    name = codec(charset) or codec(step.get("encoding")) or "utf-8"
+    text = raw.decode(name, errors="replace").replace("\r\n", "\n")
     kind = step.get("as") or ("json" if "json" in mime else "html" if "html" in mime else "text")
     if kind == "json":
         try:
@@ -224,16 +250,24 @@ def http_step(base: str, step: dict, side: str, rules: list[dict], folder: Path,
     opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPCookieProcessor(step["_jar"]))
     method = step.get("method", "GET").upper()
     path = step.get("targetPath", step["path"]) if side == "target" else step["path"]
-    url = base.rstrip("/") + path
-    data = headers = None
-    if "json" in step:
-        data, headers = json.dumps(argument(step["json"]), ensure_ascii=False).encode(), {"Content-Type": "application/json"}
-    elif "form" in step:
-        data = urllib.parse.urlencode(argument(step["form"]), doseq=True).encode()
+    # A legacy screen in Shift_JIS expects its form values and query in Shift_JIS too, as a browser would send them
+    enc = codec(step.get("encoding")) or "utf-8"
+    extra = {k: str(argument(v)) for k, v in (step.get("headers") or {}).items()}
+    try:
+        url = base.rstrip("/") + urllib.parse.quote(path, safe=URL_SAFE, encoding=enc)
+        data, headers = None, dict(extra)
+        if "json" in step:  # JSON is UTF-8 by definition, whatever the screens use
+            data = json.dumps(argument(step["json"]), ensure_ascii=False).encode()
+            headers.setdefault("Content-Type", "application/json")
+        elif "form" in step:
+            data = urllib.parse.urlencode(argument(step["form"]), doseq=True, encoding=enc).encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise Problem(f"{step['id']}: 「{exc.object[exc.start:exc.end]}」は {step.get('encoding') or 'UTF-8'} で表せない文字です。"
+                      "旧システムの画面でも入力できない文字なら、シナリオから外してください。") from None
     hops = []
     origin = urllib.parse.urlsplit(base)
     for n in range(MAX_HOPS):
-        req = urllib.request.Request(url, method=method, data=data, headers=headers or {})
+        req = urllib.request.Request(url, method=method, data=data, headers=headers)
         try:
             try:
                 resp = opener.open(req, timeout=30)
@@ -258,7 +292,7 @@ def http_step(base: str, step: dict, side: str, rules: list[dict], folder: Path,
             break
         nxt = urllib.parse.urlsplit(urllib.parse.urljoin(url, location))
         require((nxt.scheme, nxt.netloc) == (origin.scheme, origin.netloc), f"{step['id']}: 別ホストへのリダイレクトは追跡しません。")
-        url, method, data, headers = urllib.parse.urlunsplit(nxt), "GET", None, None
+        url, method, data, headers = urllib.parse.urlunsplit(nxt), "GET", None, dict(extra)  # the scenario's headers (language, ...) still apply
     return {"hops": hops}
 
 
@@ -310,7 +344,8 @@ def browser_scenario(comp: dict, scenario: dict, side: str, rules: list[dict], f
                       "wait": st.get("wait")})
     shots = folder / tag / scenario["id"]
     shots.mkdir(parents=True, exist_ok=True)
-    got = browser_probe({"base": comp["url"], "steps": steps, "shots": str(shots), "headless": True})
+    headers = {k: str(argument(v)) for k, v in scenario.get("headers", {}).items()}
+    got = browser_probe({"base": comp["url"], "steps": steps, "shots": str(shots), "headless": True, "headers": headers})
     result = {}
     for st in scenario["steps"]:
         r = got["steps"].get(st["id"])
@@ -323,6 +358,14 @@ def browser_scenario(comp: dict, scenario: dict, side: str, rules: list[dict], f
                             "dialogs": [clean(str(x)) for x in r.get("dialogs", [])],
                             "consoleErrors": [clean(str(x)) for x in r.get("consoleErrors", [])]}
     return result
+
+
+def with_scenario_defaults(scenario: dict, step: dict) -> dict:
+    """A scenario's ``encoding`` and ``headers`` hold for every step; a step can override them one by one."""
+    merged = {**step, "headers": {**scenario.get("headers", {}), **step.get("headers", {})}}
+    if "encoding" not in step and "encoding" in scenario:
+        merged["encoding"] = scenario["encoding"]
+    return merged
 
 
 def capture(home: Path, cfg: dict, scenarios: list[dict], packs: list[dict], side: str, folder: Path, tag: str,
@@ -353,7 +396,7 @@ def capture(home: Path, cfg: dict, scenarios: list[dict], packs: list[dict], sid
                     require(result["exit"] == step["expect"], f"{s['id']}/{step['id']}: 旧システムの終了コードが想定と異なります（想定 {step['expect']}、実際 {result['exit']}）。")
                 steps[step["id"]] = result
                 continue
-            result = http_step(comp["url"], {**step, "_jar": jar, "_scenario": s["id"]}, side, rules, folder, tag)
+            result = http_step(comp["url"], with_scenario_defaults(s, step) | {"_jar": jar, "_scenario": s["id"]}, side, rules, folder, tag)
             if expect_strict and "expect" in step:
                 got = result["hops"][-1 if step.get("follow") else 0]["status"]
                 require(got == step["expect"], f"{s['id']}/{step['id']}: 旧システムのステータスが想定と異なります（想定 {step['expect']}、実際 {got}）。")

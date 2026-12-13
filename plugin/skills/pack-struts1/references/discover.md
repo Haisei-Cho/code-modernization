@@ -15,7 +15,7 @@
 | 種類 | 分岐の仕組み | 注意点 |
 |---|---|---|
 | `DispatchAction` | リクエストパラメータ（`parameter` 属性で指定した名前）の値がメソッド名になる | public メソッドがすべて操作とは限らない。画面から実際に呼ばれるものだけを機能にする |
-| `LookupDispatchAction` | 値は**ボタンの表示名のリソースキー**。`getKeyMethodMap()` でメソッドを逆引きする | 表示言語を変えると送信される値も変わる。シナリオでは言語を固定する |
+| `LookupDispatchAction` | 値は**ボタンの表示名のリソースキー**。`getKeyMethodMap()` でメソッドを逆引きする | 表示言語を変えると送信される値も変わる。シナリオの `headers` で `Accept-Language` を固定する |
 | `MappingDispatchAction` | action ごとにメソッドが固定（`parameter` がメソッド名） | action の数だけ操作がある |
 | 独自の基底クラス | 実装次第 | `execute` の中身を読む。`detect.py` は `gaps` に出す |
 

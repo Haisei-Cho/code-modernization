@@ -1,6 +1,6 @@
 """Browser probe: runs one scenario in a real browser and prints what the pages showed, as JSON.
 
-Input (stdin): {"base", "steps": [{"id", "path", "actions", "capture", "wait"}], "shots", "headless"}.
+Input (stdin): {"base", "steps": [{"id", "path", "actions", "capture", "wait"}], "shots", "headless", "headers"}.
 It needs Playwright in the Python that runs it (``pip install playwright`` and ``playwright install chromium``).
 Nothing here judges anything: the runtime compares the old and new recordings.
 """
@@ -24,7 +24,8 @@ def main() -> int:
     out: dict[str, dict] = {}
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=spec.get("headless", True))
-        context = browser.new_context(accept_downloads=True, locale="ja-JP")
+        # the scenario's headers (e.g. Accept-Language) go with every request the page makes
+        context = browser.new_context(accept_downloads=True, locale="ja-JP", extra_http_headers=spec.get("headers") or None)
         page = context.new_page()
         dialogs: list[str] = []
         errors: list[str] = []
