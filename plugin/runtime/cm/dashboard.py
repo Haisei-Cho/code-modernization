@@ -230,6 +230,8 @@ button.primary{background:var(--info);color:#fff;border-color:var(--info);paddin
 .kn{margin:.2rem 0;font-weight:600}.ka{margin-top:.4rem}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,100%);background:var(--card);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.12);padding:1rem 1.2rem;overflow:auto;transform:translateX(105%);transition:transform .18s;z-index:5}
 .drawer.on{transform:none}.dh{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.4rem;font-size:1rem}
+.sys{display:grid;grid-template-columns:auto 1fr auto;gap:.1rem .5rem;align-items:center;padding:.3rem 0}.sys b{white-space:nowrap}.sys .url{grid-column:2 / -1;word-break:break-all}
+.tiles{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}.cmd code{flex:1 1 16rem}.legend{row-gap:.2rem}
 </style>
 <div class="banner" id="banner">サーバーに接続できません。`cm serve` が止まっていないか確認してください。</div>
 <header><h1 id="sys">code-modernization</h1><div class="goal" id="goal"></div><div class="live"><span class="dot" id="dot"></span><span id="stamp">接続中…</span></div></header>
@@ -298,7 +300,7 @@ function render(m){
  const nx=m.next||{};
  $('next').replaceChildren(nx.command?el('div',{class:'cmd'},el('code',null,nx.command),copyBtn(nx.command)):el('div',null,'—'),el('div',{class:'mute',style:'margin-top:.5rem'},nx.reason||''),
   el('div',{class:'mute small',style:'margin-top:.4rem'},'コマンドを、Copilot CLI（または Claude Code）に貼って実行します。'));
- $('systems').replaceChildren(...(m.systems||[]).map(s=>el('div',{class:'sys'},el('span',{class:'dot'+(s.up?'':' off')}),el('b',null,s.id),el('span',{class:'mute'},(s.side==='legacy'?'旧 ':'新 ')+s.url),chip(s.up?'応答中':'停止','mute'))));
+ $('systems').replaceChildren(...(m.systems||[]).map(s=>el('div',{class:'sys'},el('span',{class:'dot'+(s.up?'':' off')}),el('b',null,s.id),chip(s.up?'応答中':'停止中（必要なとき cm が起動）',s.up?'ok':'mute'),el('span',{class:'mute small url'},(s.side==='legacy'?'旧 ':'新 ')+s.url))));
  const seal=m.seal;$('seal').replaceChildren(seal==='intact'?chip('旧コード: 取り込み時から変更なし','ok'):seal==='changed'?chip('旧コードに変更あり！','fail'):chip('旧コードの記録なし（cm doctor）','gap'));
  const board=$('rows');board.replaceChildren();
  if(!(m.features||[]).length)board.append(el('div',{class:'mute'},'機能一覧はまだありません。次の操作から始めてください。'));
