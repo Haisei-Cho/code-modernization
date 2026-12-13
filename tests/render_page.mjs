@@ -13,5 +13,5 @@ globalThis.setInterval = () => 0;
 const src = fs.readFileSync(jsPath, 'utf8');
 await new Promise(r => { globalThis.__done = r; new Function(src + ';tick().then(()=>__done())')(); });
 const out = {};
-for (const id of ['sys','goal','prog','next','systems','seal','rows','events','assess','notes','stamp']) out[id] = (ids[id]?.textContent) ?? null;
+for (const id of ['sys','goal','flow','prog','waiting','waitingNote','next','systems','seal','rows','events','assess','notes','stamp','drawer']) out[id] = (ids[id]?.textContent) ?? null;
 console.log(JSON.stringify(out, null, 1));

@@ -218,25 +218,42 @@ button.primary{background:var(--info);color:#fff;border-color:var(--info);paddin
 .line{display:grid;grid-template-columns:1fr 2fr auto;gap:.6rem;align-items:end}.hits{display:grid;gap:.25rem}.hit{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
 .chips{display:flex;gap:.4rem;flex-wrap:wrap;margin:.5rem 0}.navbar{display:flex;justify-content:space-between;margin-top:1.2rem;padding-top:.8rem;border-top:1px solid var(--line)}
 .res.info{background:var(--infobg);color:var(--info)}button.ghost{border-color:transparent;color:var(--mute)}.actions{margin-top:.8rem}#pv{max-height:22rem}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.5rem}.fs{display:flex;gap:.6rem;align-items:center;padding:.6rem .8rem;background:var(--card);border:1px solid var(--line);border-radius:10px;color:var(--mute)}
+.fs b{width:1.6rem;height:1.6rem;border-radius:50%;border:2px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:.8rem;flex:none}.fs small{display:block;font-size:.72rem}
+.fs.ok{color:var(--ink)}.fs.ok b{background:var(--ok);border-color:var(--ok);color:#fff}.fs.now{color:var(--ink);border-color:var(--info);background:var(--infobg)}.fs.now b{border-color:var(--info);color:var(--info)}
+.hero{display:grid;gap:1rem;grid-template-columns:minmax(300px,1.1fr) 2fr}@media(max-width:900px){.hero{grid-template-columns:1fr}}
+.nextc{border-left:4px solid var(--info)}.cmd{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}.cmd code{font-size:13.5px}.small{font-size:.78rem}
+.tiles{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem 1.1rem}.tile h2{font-size:.78rem;color:var(--mute);margin:0 0 .5rem;font-weight:600}
+.board{display:grid;gap:.7rem;grid-template-columns:repeat(5,minmax(170px,1fr));overflow-x:auto}.col{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:.5rem;min-height:6rem}
+.col.alert{border-color:var(--warn);background:var(--warnbg)}.ch{display:flex;justify-content:space-between;font-size:.78rem;font-weight:600;color:var(--mute);margin:.1rem .2rem .5rem}.n{background:var(--line);border-radius:999px;padding:0 .5rem}
+.kc{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.55rem .65rem;margin-bottom:.5rem;cursor:pointer}.kc:hover,.kc.sel{border-color:var(--info)}.kh{display:flex;justify-content:space-between;align-items:center;gap:.4rem}
+.kn{margin:.2rem 0;font-weight:600}.ka{margin-top:.4rem}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(460px,100%);background:var(--card);border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.12);padding:1rem 1.2rem;overflow:auto;transform:translateX(105%);transition:transform .18s;z-index:5}
+.drawer.on{transform:none}.dh{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.4rem;font-size:1rem}
 </style>
 <div class="banner" id="banner">サーバーに接続できません。`cm serve` が止まっていないか確認してください。</div>
 <header><h1 id="sys">code-modernization</h1><div class="goal" id="goal"></div><div class="live"><span class="dot" id="dot"></span><span id="stamp">接続中…</span></div></header>
 <nav class="tabs"><button id="tab-dash" class="on" onclick="show('dash')">ダッシュボード</button><button id="tab-intake" onclick="show('intake')">取り込み・設定</button></nav>
 <main id="intakeView" style="display:none"></main>
 <main id="dash">
-<div class="row">
- <div class="card"><h2>進捗</h2><div class="big" id="prog">—</div><div class="bar" id="bar"></div>
-  <div class="legend"><span><b class="b-proven"></b>証明済み</span><span><b class="b-done"></b>検収済み</span><span><b class="b-wip"></b>作業中</span></div></div>
- <div class="card"><h2>次の操作</h2><div id="next"></div></div>
- <div class="card"><h2>システム</h2><div id="systems"></div><h2 style="margin-top:.8rem">旧コード</h2><div id="seal"></div></div>
-</div>
-<div class="card"><h2>機能（クリックで詳細）</h2><table><thead><tr><th>ID</th><th>機能</th><th>流れ</th><th>証明</th><th>状況</th><th>コマンド</th></tr></thead><tbody id="rows"></tbody></table></div>
-<div class="row">
- <div class="card"><h2>動き（新しい順）</h2><div id="events"></div></div>
- <div class="card"><h2>概況</h2><div id="assess"></div></div>
- <div class="card"><h2>注意</h2><div id="notes"></div></div>
-</div>
+ <div class="flow" id="flow"></div>
+ <div class="hero">
+  <div class="card nextc"><h2>次の操作</h2><div id="next"></div></div>
+  <div class="tiles">
+   <div class="tile"><h2>完了した機能</h2><div class="big" id="prog">—</div><div class="bar" id="bar"></div>
+    <div class="legend"><span><b class="b-proven"></b>証明済み</span><span><b class="b-done"></b>検収済み</span><span><b class="b-wip"></b>作業中</span></div></div>
+   <div class="tile"><h2>あなたの判断を待つ</h2><div class="big" id="waiting">—</div><div class="mute" id="waitingNote"></div></div>
+   <div class="tile"><h2>環境</h2><div id="systems"></div><div id="seal" style="margin-top:.4rem"></div></div>
+  </div>
+ </div>
+ <div class="card"><h2>機能ボード（カードを押すと詳細）</h2><div class="board" id="rows"></div></div>
+ <div class="row">
+  <div class="card"><h2>動き（新しい順）</h2><div id="events"></div></div>
+  <div class="card"><h2>概況</h2><div id="assess"></div></div>
+  <div class="card"><h2>注意</h2><div id="notes"></div></div>
+ </div>
 </main>
+<aside id="drawer" class="drawer"></aside>
 <script>
 const $=id=>document.getElementById(id);
 const STAGES=['baseline','migrate','verify','done'], LABEL={baseline:'基準',migrate:'実装',verify:'比較',decide:'差異の判断',done:'完了'};
@@ -247,24 +264,47 @@ function chip(text,cls){return el('span',{class:'chip c-'+cls},text)}
 function verdictChip(v){if(!v)return chip('未検証','none');return v==='PROVEN'?chip('PROVEN','proven'):v==='PARTLY PROVEN'?chip('PARTLY PROVEN','partly'):chip('NOT PROVEN','not')}
 function pipe(stage){const i=stage==='decide'?2:STAGES.indexOf(stage);return el('div',{class:'pipe',title:LABEL[stage]||stage},STAGES.map((s,k)=>el('span',{class:stage==='done'?'fin':k<i?'on':k===i?'now':''})))}
 function time(t){return t?t.slice(11,19):''}
+let sel=null;
+const COLS=[['baseline','基準を固定'],['migrate','実装'],['verify','比較'],['decide','差異の判断'],['done','完了']];
+function copyBtn(cmd,label){return el('button',{title:cmd,onclick:ev=>{ev.stopPropagation();navigator.clipboard&&navigator.clipboard.writeText(cmd);ev.target.textContent='コピー済み'}},label||'コピー')}
+function flowStrip(m){
+ const fs=m.features||[],c=m.counts||{total:0,done:0,proven:0},started=fs.filter(f=>f.stage!=='baseline').length;
+ const steps=[['取り込み','設定と AGENTS.md',!!m.system,false],['機能の調査','入口と機能一覧',fs.length>0,!!m.system&&!fs.length],
+  ['基準と実装','旧の観測と新の実装',c.total>0&&started===c.total,fs.length>0&&started<c.total],['比較','新旧の一致',c.total>0&&c.done===c.total,c.total>0&&started===c.total&&c.done<c.total],
+  ['証明','PROVEN',c.total>0&&c.proven===c.total,c.total>0&&c.done===c.total&&c.proven<c.total]];
+ return steps.map((s,i)=>el('div',{class:'fs '+(s[2]?'ok':s[3]?'now':'')},el('b',null,s[2]?'✓':String(i+1)),el('span',null,el('div',null,s[0]),el('small',null,s[1]))))}
+function card(f){
+ return el('div',{class:'kc'+(sel===f.id?' sel':''),onclick:()=>{sel=sel===f.id?null:f.id;render(JSON.parse(last))}},
+  el('div',{class:'kh'},el('b',null,f.id),f.stage==='done'||f.proof?verdictChip(f.proof&&f.proof.verdict):null),
+  el('div',{class:'kn'},f.name),el('div',{class:'mute small'},f.detail),
+  f.command?el('div',{class:'ka'},copyBtn(f.command)):null)}
+function drawer(m){
+ const d=$('drawer'),f=(m.features||[]).find(x=>x.id===sel);
+ if(!f){d.className='drawer';d.replaceChildren();return}
+ d.className='drawer on';
+ d.replaceChildren(el('div',{class:'dh'},el('div',null,el('b',null,f.id),' ',f.name),el('button',{onclick:()=>{sel=null;render(JSON.parse(last))}},'閉じる')),
+  el('div',{class:'mute'},LABEL[f.stage]+'：'+f.detail),f.command?el('div',{style:'margin:.5rem 0'},el('code',null,f.command),' ',copyBtn(f.command)):null,detail(f))}
 function render(m){
  if(!m.error&&!m.system&&!autoShown){autoShown=true;show('intake')}
  if(m.error){$('sys').textContent='エラー';$('notes').replaceChildren(el('div',null,m.error));return}
  $('sys').textContent=m.system||'未設定';$('goal').textContent=m.goal||'';
  const c=m.counts||{total:0,done:0,proven:0},pr=c.proven||0,dn=(c.done||0)-pr,wip=(c.total||0)-(c.done||0),T=c.total||1;
+ $('flow').replaceChildren(...flowStrip(m));
  $('prog').textContent=c.total?`${c.done} / ${c.total} 機能`:'機能一覧は未確定';
  $('bar').replaceChildren(el('i',{class:'b-proven',style:`width:${pr/T*100}%`}),el('i',{class:'b-done',style:`width:${dn/T*100}%`}),el('i',{class:'b-wip',style:`width:${wip/T*100}%`}));
+ const waiting=(m.features||[]).filter(f=>f.stage==='decide'),review=(m.review||[]).length;
+ $('waiting').textContent=waiting.length+review?String(waiting.length+review)+' 件':'なし';
+ $('waitingNote').textContent=waiting.length?`差異の判断（関門 G3）: ${waiting.map(f=>f.id).join('、')}`:review?'機能一覧の確認（関門 G2）':'いま人の判断が要るものはありません。';
  const nx=m.next||{};
- $('next').replaceChildren(nx.command?el('div',null,el('code',null,nx.command),' ',el('button',{onclick:()=>navigator.clipboard&&navigator.clipboard.writeText(nx.command)},'コピー')):el('div',null,'—'),el('div',{class:'mute',style:'margin-top:.4rem'},nx.reason||''));
+ $('next').replaceChildren(nx.command?el('div',{class:'cmd'},el('code',null,nx.command),copyBtn(nx.command)):el('div',null,'—'),el('div',{class:'mute',style:'margin-top:.5rem'},nx.reason||''),
+  el('div',{class:'mute small',style:'margin-top:.4rem'},'コマンドを、Copilot CLI（または Claude Code）に貼って実行します。'));
  $('systems').replaceChildren(...(m.systems||[]).map(s=>el('div',{class:'sys'},el('span',{class:'dot'+(s.up?'':' off')}),el('b',null,s.id),el('span',{class:'mute'},(s.side==='legacy'?'旧 ':'新 ')+s.url),chip(s.up?'応答中':'停止','mute'))));
- const seal=m.seal;$('seal').replaceChildren(seal==='intact'?chip('取り込み時から変更なし','ok'):seal==='changed'?chip('変更あり！','fail'):chip('記録なし（cm doctor）','gap'));
- const tb=$('rows');tb.replaceChildren();
- for(const f of m.features||[]){
-  const p=f.proof,o=open.has(f.id);
-  tb.append(el('tr',{class:'f'+(o?' open':''),onclick:()=>{o?open.delete(f.id):open.add(f.id);render(JSON.parse(last))}},
-   el('td',null,f.id),el('td',null,f.name),el('td',null,pipe(f.stage)),el('td',null,verdictChip(p&&p.verdict)),el('td',{class:'mute'},LABEL[f.stage]+'：'+f.detail),el('td',null,f.command?el('button',{title:f.command,onclick:ev=>{ev.stopPropagation();navigator.clipboard&&navigator.clipboard.writeText(f.command);ev.target.textContent='コピー済み'}},'コピー'):'—')));
-  if(o)tb.append(el('tr',{class:'open'},el('td',{colspan:6},detail(f))));
- }
+ const seal=m.seal;$('seal').replaceChildren(seal==='intact'?chip('旧コード: 取り込み時から変更なし','ok'):seal==='changed'?chip('旧コードに変更あり！','fail'):chip('旧コードの記録なし（cm doctor）','gap'));
+ const board=$('rows');board.replaceChildren();
+ if(!(m.features||[]).length)board.append(el('div',{class:'mute'},'機能一覧はまだありません。次の操作から始めてください。'));
+ else for(const [key,label] of COLS){const fs=m.features.filter(f=>f.stage===key);
+  board.append(el('div',{class:'col'+(key==='decide'&&fs.length?' alert':'')},el('div',{class:'ch'},label,el('span',{class:'n'},String(fs.length))),...(fs.length?fs.map(card):[el('div',{class:'mute small'},'—')])))}
+ drawer(m);
  $('events').replaceChildren(...(m.events||[]).slice(0,20).map(e=>el('div',{class:'ev'},el('span',{class:'mute'},time(e.time)),el('span',null,chip(e.cmd+(e.id?' '+e.id:''),e.code>0?'fail':'info')),el('span',null,e.note||e.error||(e.code>0?'終了コード '+e.code:'完了')))));
  if(!(m.events||[]).length)$('events').textContent='まだ動きがありません。';
  $('assess').replaceChildren(assessView(m.assessment));
