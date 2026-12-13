@@ -27,18 +27,39 @@ MODEL = {"system": "employees", "goal": "G", "version": "v1", "generatedAt": "20
          "gaps": ["g1"], "doctor": {"checks": [{"level": "warn", "text": "canary 未登録"}]}}
 
 
-def test_the_page_script_draws_the_model_and_never_as_markup(tmp_path: Path):
+def render(tmp_path: Path, model: dict) -> dict:
     script = re.search(r"<script>(.*)</script>", dashboard.PAGE, re.S).group(1)
     (tmp_path / "page.js").write_text(script, encoding="utf-8")
-    out = subprocess.run(["node", str(Path(__file__).with_name("render_page.mjs")), str(tmp_path / "page.js")], input=json.dumps(MODEL),
+    out = subprocess.run(["node", str(Path(__file__).with_name("render_page.mjs")), str(tmp_path / "page.js")], input=json.dumps(model),
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
-    drawn = json.loads(out.stdout)
+    return json.loads(out.stdout)
+
+
+def test_the_page_script_draws_the_model_and_never_as_markup(tmp_path: Path):
+    drawn = render(tmp_path, MODEL)
     assert drawn["prog"] == "1 / 2 機能" and "modernize-verify F-001" in drawn["next"]
     assert "<img src=x onerror=alert(1)>" in drawn["rows"] and "PARTLY PROVEN" in drawn["rows"]  # text, not an element
     assert "差異の判断" in drawn["rows"] and "second" in drawn["rows"] and "F-002" in drawn["waitingNote"] and drawn["waiting"] == "1 件"
     assert "初期設定" in drawn["flow"] and "機能の調査" in drawn["flow"] and "証明" in drawn["flow"]
     assert "old-web" in drawn["systems"] and "応答中" in drawn["systems"] and "canary 未登録" in drawn["notes"]
+
+
+def test_feature_detail_and_global_map_use_the_same_shared_modules(tmp_path: Path):
+    model = json.loads(json.dumps(MODEL))
+    model["modules"] = {"shared": {"lines": 38, "users": ["F-001", "F-002"]}}
+    model["edges"] = [{"from": "shared", "to": "db:ORDERS", "kind": "read"}]
+    for row in model["features"]:
+        row.update(entries=[{"name": "/entry", "module": "shared"}], modules=["shared"])
+    model["features"][1]["detail_ext"].update(
+        rules=[{"id": "R1", "text": "端数処理", "path": "shared", "line": 5, "scenarios": []}],
+        files=["new/price"], scenarioCount=1, differenceCount=1,
+        differences=[{"path": "order/price", "old": "2", "new": "3", "kind": "changed"}])
+    drawn = render(tmp_path, model)
+    for text in ("shared", "db:ORDERS", "F-001", "F-002"):
+        assert text in drawn["detail"] and text in drawn["graph"]
+    assert all(text in drawn["detail"] for text in ("端数処理", "new/price", "order/price", "/entry"))
+    assert drawn["lines"] == 3 and "db:ORDERS" not in drawn["filtered"] and "shared" not in drawn["filtered"]
 
 
 def test_every_script_in_the_page_parses(tmp_path: Path):

@@ -196,3 +196,55 @@ def test_the_live_page_serves_the_model_only_to_the_machine_itself(ready: Home):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_live_map_follows_real_edges_and_never_exposes_scenario_inputs(ready: Home):
+    from cm import features
+
+    graph = features.graph(ready.root)
+    shared = "legacy/orders/src/common#lookup"
+    ready.file("legacy/orders/src/common", "one\ntwo\n")
+    ready.json_file("analysis/evidence/shared.json", {
+        "edges": [{"kind": "call", "from": e["module"], "to": shared} for e in graph["entries"].values()]
+                 + [{"kind": "read", "from": shared, "to": "db:ORDERS"}],
+        "rules": [{"id": "R1", "text": "ルール", "module": shared, "path": "legacy/orders/src/common", "line": 2}],
+    })
+    doc = ready.read("migration/F-001/scenarios.json")
+    doc["scenarios"][0]["rules"] = ["R1"]
+    doc["scenarios"][0]["steps"][1]["form"]["internal"] = "never-on-the-dashboard"
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    verified(ready)
+    model = dashboard.build_model(ready.root)
+    assert model["modules"][shared] == {"lines": 2, "users": ["F-001", "F-002"]}
+    assert {"kind": "read", "from": shared, "to": "db:ORDERS"} in model["edges"]
+    assert "never-on-the-dashboard" not in json.dumps(model)
+    row = model["features"][0]
+    assert row["id"] == "F-001" and row["evidence"] == "triple" and len(row["entries"]) == 2
+    detail = row["detail_ext"]
+    assert detail["steps"] == 2 and detail["drift"] == 0 and detail["scenarioCount"] == 1
+    assert detail["files"] == ["modernized/orders/src/OrderController.java"]
+    rule = next(r for r in detail["rules"] if r["id"] == "R1")
+    assert rule["scenarios"] == [{"id": "cancel", "probe": False, "state": "same"}]
+
+
+def test_dashboard_shows_g3_reasons_only_for_the_current_comparison(ready: Home, systems):
+    routes(systems[1], post_status=200)
+    ready.cm("baseline", "F-001")
+    register(ready)
+    diffs = ready.cm("verify", "F-001").json()["differences"]
+
+    def current():
+        return next(f for f in dashboard.build_model(ready.root)["features"] if f["id"] == "F-001")
+
+    row = current()
+    assert row["stage"] == "decide" and row["detail_ext"]["differenceCount"] == len(diffs)
+    decisions = [{"path": d["path"], "reason": f"確認済み {i}"} for i, d in enumerate(diffs)]
+    assert ready.cm("accept", "F-001", "--file", "-", stdin=json.dumps(decisions)).code == 0
+    row = current()
+    assert row["stage"] == "done"
+    assert [d["reason"] for d in row["detail_ext"]["differences"]] == [d["reason"] for d in decisions]
+    before = ready.read("migration/F-001/baseline.json")
+    ready.json_file("migration/F-001/baseline.json", {**before, "time": "2026-12-14T01:00:00Z"})
+    row = current()
+    assert row["stage"] == "verify" and row["proof"] is None
+    assert row["detail_ext"]["differences"] == []

@@ -1,32 +1,123 @@
 # code-modernization
 
-GitHub Copilot CLI を使って、レガシーシステムを**機能単位**で新しい技術へ移行し、機能ごとに**稼働中の旧システム**と比較して検収するためのプラグインです。
+GitHub Copilot CLI でレガシーシステムを **1 機能ずつ移行し、稼働中の旧システムと比較して検収する**ためのプラグインです。
 
-- 旧システムを実際に動かして観測した結果を正解とします（コードや設計書を読んだ結果は正解として扱いません）
-- 技術ごとの知識は**パック**（`pack-<id>` という名前の skill）として追加します。最初のパックは Struts 1 です
-- 人が確認するのは 3 か所だけです（初期設定・機能一覧・差異）
-- 判定はスクリプトが計算します
+たとえば「注文の取消」が複数の画面にまたがっていても、まとめて 1 機能として扱います。旧コードは変更せず、旧システムでの操作と結果を記録します。新システムで同じ操作を実行すると、同梱のランタイム `cm` が差異を抽出し、移行の証拠がそろっているかを判定します。
 
-設計: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · パック: [docs/PACKS.md](docs/PACKS.md) · 用語: [GLOSSARY.md](GLOSSARY.md)
+[使い始める](#使い始める) · [移行の流れ](#移行の流れ) · [ライブ画面](#ライブ画面) · [検収と証明](#検収と証明) · [開発と拡張](#開発と拡張)
 
-## 作業の流れ
+## 使い始める
 
+[GitHub Copilot CLI](https://docs.github.com/ja/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) と **Python 3.14 以上**を用意します。`cm` 本体は Python の標準ライブラリだけで動きます。
+
+### 1. 作業フォルダを用意する
+
+このリポジトリと移行作業用のフォルダを並べた例です。以降のコマンドは `orders-work` で実行します。
+
+```text
+workspace/
+├── code-modernization-v3/    このリポジトリ
+│   └── plugin/
+└── orders-work/              作業フォルダ
+    ├── legacy/orders/        旧コード（読み取り専用）
+    ├── modernized/orders/    新コードの作成先
+    └── documents/            設計書・資料（任意）
 ```
-/code-modernization:modernize            初期設定（旧コード・設計書・旧 URL・新コード・制約）→ AGENTS.md
-/code-modernization:modernize-discover   機能一覧（資料・コード・実際の動作の照合）
-  機能ごとに:
-  /code-modernization:modernize-baseline   旧システムでベースラインを確定
-  /code-modernization:modernize-migrate    実装
-  /code-modernization:modernize-verify     新旧の比較と証明（PROVEN / PARTLY PROVEN / NOT PROVEN）
-  /code-modernization:modernize-harden     新コードのセキュリティ強化（再登録・再比較で挙動が変わらないことを確認）
-/code-modernization:modernize-status     現在の状況と次の操作（`cm serve --open` でライブ画面を表示）
-/code-modernization:create-pack          新しい技術のパックを作成
+
+### 2. Copilot CLI から初期設定を始める
+
+ターミナルで [`--plugin-dir`](https://docs.github.com/ja/copilot/reference/copilot-cli-reference/cli-command-reference) に `plugin` ディレクトリを指定して起動します。
+
+```sh
+copilot --plugin-dir="../code-modernization-v3/plugin"
 ```
 
-## 開発
+Copilot CLI の会話で「このシステムの移行を始めたい」と入力します。ブラウザで入力する場合は「初期設定をライブ画面で開いて」と伝えます。
+
+初期設定では、旧コードと新コードの場所、技術とバージョン、起動方法、テスト方法、移行中の制約をまとめて登録します。Web システムでは動作確認用のベース URL も用意します。保存すると、作業フォルダの `.modernize/config.json`、`AGENTS.md`、`.gitignore` が作成または更新されます。
+
+> ログイン情報やデータベースの認証情報は、環境変数名だけを入力してください。データを更新するシナリオを実行するには、新旧両方でテスト環境を指定し、リセットコマンドを登録します。
+
+### 3. 次の操作を確認する
+
+初期設定が終わったら、Copilot CLI で「機能一覧を作って」と入力します。**途中から再開するとき**は、同じ作業フォルダで「移行の進捗と次の操作を教えて」と伝えます。`cm` が保存済みのファイルから進捗を計算するので、新しい会話からでも続けられます。
+
+## 移行の流れ
+
+人が判断するのは **初期設定（G1）・機能一覧（G2）・差異（G3）** の 3 か所です。機能一覧を確定したら、`cm` が提案する順に ③〜⑤ を機能ごとに繰り返します。
+
+ライブ画面の「次の操作」には、たとえば `/code-modernization:modernize-baseline F-001` と表示されます。`modernize-baseline` がスキル名、`F-001` が対象の機能 ID です。
+
+| 段階 | Copilot CLI のスキル | 作業内容 |
+| --- | --- | --- |
+| ① 初期設定 | `modernize` | **G1** 移行範囲、実行環境、制約を決める |
+| ② 機能一覧 | `modernize-discover` | **G2** 資料・コード・実際の動作を照合し、食い違いと移行対象を確認する |
+| ③ ベースライン | `modernize-baseline` | 旧システムで同じシナリオを 2 回実行し、結果が安定していることを確かめる |
+| ④ 実装 | `modernize-migrate` | 新コードを実装し、変更ファイルと機能の入口との対応を登録する |
+| ⑤ 比較・証明 | `modernize-verify` | 新旧の結果を比較する。**G3** 差異が残った場合は、修正するか、理由を記録して受け入れるかを決める |
+| ⑥ セキュリティ強化 | `modernize-harden` | 検収済みの機能を点検し、修正後に再登録・再比較する |
+| 随時 | `modernize-status` | 次の操作とその理由を確認し、`REPORT.html` を更新する |
+
+## ライブ画面
+
+作業フォルダで別のターミナルを開き、次のどちらかで `cm serve --open` を実行します。
+
+**Windows（PowerShell）**
+
+```powershell
+python -I -X utf8 "../code-modernization-v3/plugin/runtime/run.py" serve --open
+```
+
+**macOS・Linux・Git Bash**
+
+```sh
+sh "../code-modernization-v3/plugin/bin/cm" serve --open
+```
+
+既定の URL は [http://127.0.0.1:8765/](http://127.0.0.1:8765/) です。画面は 2 秒ごとに更新されます。
+
+### ライブ画面を停止する
+
+**画面右上の「サーバーを停止」** を押すと、エージェントがバックグラウンドで起動した場合でもライブ画面だけを停止できます。旧システム、新システム、移行作業はそのまま続きます。ブラウザのタブを閉じるだけではサーバーは停止しません。
+
+タブを閉じた後は、同じ作業フォルダで上の起動コマンドの `serve --open` を `serve --stop` に変更して実行します。最後に起動したポートを操作履歴から探します。ポートを指定する場合は `serve --stop --port 8766` のように実行します。起動したターミナルで `Ctrl+C` を押しても停止できます。
+
+**更新後も古い画面が開く場合**は、起動中の `cm serve` を停止してから起動し直してください。別のサーバーを残す場合は、上のコマンドの末尾に `--port 8766` など空いているポートを指定します。起動時に表示される URL と作業フォルダを確認してください。
+
+| 画面 | できること |
+| --- | --- |
+| ホーム | 「次の操作」をコピーして Copilot CLI に貼り付ける。機能ごとの段階、判断待ちの差異、操作履歴を確認する |
+| 機能の詳細 | ホームの機能 ID を押して、差異の抜粋、証明の内訳、業務ルールとシナリオ、変更ファイルを確認する |
+| 関連マップ | 機能を選び、共有モジュールやデータとのつながりをたどる。全機能で使うモジュールは非表示にできる |
+| 初期設定 | 未設定のときに最初に開く。入力をチェックし、`AGENTS.md` のプレビューを確認して保存する |
+
+ホームの**コードマップ**では、タイルの幅が旧側のファイルの行数を表します。同じファイルは合計に 1 回だけ含めます。「セッション」には直近の `cm` の操作が表示され、一時停止しても移行作業は続きます。
+
+画面からファイルを書き込むのは初期設定の保存時だけです。差異の受け入れは Copilot CLI で判断を伝え、`cm accept` で理由を記録します。
+
+## 検収と証明
+
+**検収済み**は、比較で差異がなかったか、残った差異をすべて理由付きで受け入れた状態です。検収が済んでも、証明に必要な証拠が不足していることがあります。
+
+**証明**では、新側のテスト、業務ルールの網羅、ベースラインとの一致、新しい入力での比較、テストの失敗検出、旧コードの保全、ベースラインの安定性の 7 項目を確認します。
+
+| 判定 | 意味 | 次の操作 |
+| --- | --- | --- |
+| `PROVEN` | 7 項目すべてを満たした | 次の機能やセキュリティ強化に進む |
+| `PARTLY PROVEN` | 失敗はないが、証拠が不足している | 機能の詳細で不足項目を確認し、テスト結果や追加の比較を補う |
+| `NOT PROVEN` | 1 項目以上が失敗した | 失敗の原因を確認し、該当する工程をやり直す |
+
+たとえば、7 項目のうち、ベースラインにない入力での比較（`probe`）だけが未実施なら `PARTLY PROVEN` です。この項目を満たすには、10 ステップ以上で新旧の結果が一致する必要があります。
+
+## 開発と拡張
+
+プラグイン自体を開発するときは、このリポジトリのルートで実行します。ライブ画面の描画テストには Node.js を使います。
 
 ```sh
 uv sync
 uv run pytest
-copilot --plugin-dir <このリポジトリ>/plugin
 ```
+
+技術ごとの検出処理やガイドは[パック](docs/PACKS.md)にまとめています。旧側の [Struts 1](plugin/skills/pack-struts1/) と新側の [Spring Boot](plugin/skills/pack-spring-boot/) を同梱しています。ほかの技術でも共通の手順で進められます。パックを追加するには `create-pack` を使います。
+
+[設計と成果物の一覧](docs/ARCHITECTURE.md) · [設計判断の記録](docs/adr/) · [用語集](GLOSSARY.md) · [cm コマンド一覧](plugin/skills/modernize/references/cm.md)

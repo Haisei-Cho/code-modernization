@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>cm ライブ</title>
+<style>/* styles */</style>
+</head>
+<body>
+<header>
+  <a href="#home" id="back" hidden>← ホーム</a>
+  <strong class="mono">cm ▸ <span id="sys">接続中…</span></strong>
+  <span id="goal" class="mute"></span>
+  <span id="seal"></span>
+  <a href="#settings" id="settings" class="button">初期設定</a>
+  <div id="monitor" class="mono"><span id="systems"></span> <span id="stamp" title="2 秒ごとに自動更新"></span></div>
+  <label id="filter" hidden><input type="checkbox" id="common"> 全機能が使うモジュールを隠す</label>
+  <button id="stopServer" data-token="__CM_TOKEN__" title="このライブ画面だけを停止します。移行作業は続きます。">サーバーを停止</button>
+</header>
+<div id="banner" role="alert" hidden></div>
+<div id="stopStatus" role="status" hidden></div>
+<main id="dash">
+  <section id="flow" class="strip"></section>
+  <section id="next"></section>
+  <section class="card">
+    <div class="heading">
+      <h2>機能 × 段階　<small>cm が提案した順　<span id="prog"></span></small></h2>
+      <small>ID を押すと機能の詳細へ　·　証明の 7 マス　<span class="pass">■ 満たす</span>　<span class="gap">■ 不足</span>　<span class="fail">■ 失敗</span>　□ 未計算</small>
+    </div>
+    <div class="scroll">
+      <table class="matrix">
+        <thead><tr><th>ID</th><th>機能</th><th>証拠レベル</th><th>③ ベースライン</th><th>④ 実装</th><th>⑤ 比較</th><th>G3 差異</th><th>⑤′ probe</th><th>証明</th><th>⑥ 強化</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card">
+    <div class="heading">
+      <h2>コードマップ　<small id="size"></small></h2>
+      <small>行 = 機能　·　幅 = ファイルの行数（不明な場合は均等）　·　最下段 = 共有モジュール　<a href="#map">関連マップを開く →</a></small>
+    </div>
+    <div class="split"><div id="tiles"></div><aside id="session"></aside></div>
+  </section>
+  <div class="two">
+    <section class="card"><h2>注意事項</h2>
+      <div id="pending" class="warn" hidden><b id="waiting"></b>　<span id="waitingNote"></span></div>
+      <div id="notes"></div>
+    </section>
+    <section class="card"><h2>操作履歴</h2><div id="events" class="mono"></div></section>
+  </div>
+  <details class="card"><summary>システム概要</summary><div id="assess"></div></details>
+</main>
+<main id="detail" hidden></main>
+<main id="relations" hidden>
+  <div class="split">
+    <section class="scroll" id="graph"></section>
+    <aside id="mapInfo"></aside>
+  </div>
+  <small>線は機能と共有モジュールの依存関係、データの読み書きを表します。</small>
+</main>
+<main id="intakeView" style="display:none"></main>
+<script>/* scripts */
+tick();
+const pollTimer = setInterval(tick, 2000);
+</script>
+</body>
+</html>

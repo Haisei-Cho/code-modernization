@@ -66,8 +66,10 @@ def parser() -> argparse.ArgumentParser:
     add("probe", "compare old and new on inputs that were not in the baseline (the old system is the oracle)", _probe, fid=True, file=True)
     add("proof", "recompute a feature's proof (PROVEN / PARTLY PROVEN / NOT PROVEN) from the files", _proof, fid=True)
     sv = sub.add_parser("serve", help="the live page: progress, proof and activity, refreshed every 2 seconds")
-    sv.add_argument("--port", type=int, default=8765)
-    sv.add_argument("--open", action="store_true", help="open the page in the browser")
+    sv.add_argument("--port", type=int, help="起動時の既定は 8765。停止時は最後に起動したポート")
+    action = sv.add_mutually_exclusive_group()
+    action.add_argument("--open", action="store_true", help="ブラウザで開く")
+    action.add_argument("--stop", action="store_true", help="この作業フォルダのライブ画面を停止する")
     sv.set_defaults(handler=_serve)
     add("harden", "record hardening findings for a feature's new code", _harden, fid=True, file=True)
     hk = sub.add_parser("hook", help="entry point for the host's hooks")
@@ -290,7 +292,10 @@ def _proof(home, a):
 
 
 def _serve(home, a):
-    dashboard.serve(home, a.port, a.open)
+    if a.stop:
+        dashboard.stop(home, a.port)
+    else:
+        dashboard.serve(home, a.port if a.port is not None else 8765, a.open)
 
 
 def _status(home, a):

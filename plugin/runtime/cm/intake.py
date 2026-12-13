@@ -180,7 +180,9 @@ def preview(home: Path, form: dict) -> dict:
     """The AGENTS.md block the saved form would produce (nothing is written)."""
     cfg = {"version": 1, "components": [], **to_answers(home, form, read(inside(home, CONFIG)))}
     project.validate(home, cfg)
-    return {"agents": project.guide_block(cfg, []), "files": ["AGENTS.md", ".gitignore", str(CONFIG)]}
+    active = packs.resolve(home, cfg)
+    return {"agents": project.guide_block(cfg, active), "activePacks": [p["id"] for p in active],
+            "files": ["AGENTS.md", ".gitignore", str(CONFIG)]}
 
 
 def apply(home: Path, form: dict) -> dict:

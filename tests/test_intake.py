@@ -44,12 +44,14 @@ def test_scan_finds_repositories_build_files_and_document_folders(home: Path):
 
 def test_apply_writes_config_and_agents_md_and_keeps_the_persons_own_text(home: Path):
     (home / "AGENTS.md").write_text("# 自分のメモ\n大事な話\n", encoding="utf-8")
+    preview = intake.preview(home, form())
     result = intake.apply(home, form())
     cfg = json.loads((home / ".modernize/config.json").read_text(encoding="utf-8"))
     assert result["system"] == "shop" and cfg["database"]["password"] == {"env": "DB_PASSWORD"}
     old = next(c for c in cfg["components"] if c["id"] == "old-web")
     assert old["commands"]["start"] == ["run-old", "with space", "1"] and old["entryPaths"] == ["/a", "/b"] and old["testOnly"] is True
     text = (home / "AGENTS.md").read_text(encoding="utf-8")
+    assert preview["agents"] in text and preview["activePacks"] == result["activePacks"]
     assert "大事な話" in text and "DB_PASSWORD" in text and "旧コードは触らない" in text and "hunter2" not in text
     # the form shows the saved configuration back, so it can be edited
     again = intake.to_form(core.read(home / ".modernize/config.json"))
@@ -96,6 +98,18 @@ def serve(home: Path):
     return server, f"http://127.0.0.1:{server.server_port}"
 
 
+def test_second_live_server_cannot_silently_open_the_first_page(home: Path, monkeypatch):
+    opened = []
+    monkeypatch.setattr(dashboard.webbrowser, "open", opened.append)
+    with dashboard.make_server(home, 0) as first:
+        with pytest.raises(core.Problem, match=rf"{first.server_port} .*--port"):
+            with dashboard.make_server(home, first.server_port):
+                pytest.fail("two live servers bound the same port")
+        with pytest.raises(core.Problem, match="使用中"):
+            dashboard.serve(home, first.server_port, open_browser=True)
+    assert not opened
+
+
 def post(base: str, path: str, body: dict, token: str | None, **headers):
     h = {"Content-Type": "application/json", **headers}
     if token:
@@ -107,6 +121,50 @@ def post(base: str, path: str, body: dict, token: str | None, **headers):
     except urllib.error.HTTPError as exc:
         raw = exc.read()
         return exc.code, (json.loads(raw) if raw.startswith(b"{") else raw)
+
+
+def test_page_can_stop_only_its_own_server_with_a_valid_post(home: Path):
+    with dashboard.make_server(home, 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        try:
+            token = json.loads(urllib.request.urlopen(base + "/api/server", timeout=5).read())["token"]
+            page = urllib.request.urlopen(base, timeout=5).read().decode()
+            assert f'data-token="{token}"' in page and "サーバーを停止" in page
+            with pytest.raises(urllib.error.HTTPError) as err:
+                urllib.request.urlopen(base + "/api/stop", timeout=5)
+            assert err.value.code == 404
+            for invalid in (None, "old-token"):
+                assert post(base, "/api/stop", {}, invalid)[0] == 403
+            assert post(base, "/api/stop", {}, token, Origin="http://example.org")[0] == 403
+            assert post(base, "/api/stop", {}, token, Host="example.org")[0] == 403
+            assert post(base, "/api/stop", {}, token, Origin=base) == (200, {"stopping": True})
+            thread.join(3)
+            assert not thread.is_alive()
+            assert not (home / ".modernize/config.json").exists()
+        finally:
+            server.shutdown()
+
+
+def test_serve_stop_finds_the_last_port_and_checks_the_project(home: Path):
+    from cm import cli
+
+    with dashboard.make_server(home, 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_port
+            core.event(home, cmd="serve", note=f"http://127.0.0.1:{port}/")
+            core.event(home, cmd="doctor", code=0)
+            with pytest.raises(core.Problem, match="作業フォルダ"):
+                dashboard.stop(home / "documents", port)
+            assert thread.is_alive()
+            assert cli.main(["--home", str(home), "serve", "--stop"]) == 0
+            thread.join(3)
+            assert not thread.is_alive()
+        finally:
+            server.shutdown()
 
 
 def test_only_the_page_with_its_token_and_a_local_origin_can_write(home: Path):

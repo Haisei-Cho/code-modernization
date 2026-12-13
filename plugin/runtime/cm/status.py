@@ -59,7 +59,8 @@ def model(home: Path) -> dict:
         row = {"id": f["id"], "name": f["name"], **flow.stage(home, cfg, g, f)}
         if row["stage"] in ("done", "decide"):
             row["hardening"] = harden.state(home, f["id"])
-        row["proof"] = proof.current(home, f["id"])
+        # A new baseline can invalidate the comparison without changing any target files.
+        row["proof"] = proof.current(home, f["id"]) if row["stage"] in ("done", "decide") else None
         row["todo"] = HINT_FOR(row)
         row["command"] = row_command(row)
         rows.append(row)

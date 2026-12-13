@@ -7,11 +7,28 @@ class Node { constructor(t){this.nodeType=1;this.tag=t;this.children=[];this.att
   replaceChildren(...k){this.children=[];this.append(...k)}
   setAttribute(k,v){this.attrs[k]=v} set textContent(v){this.children=[];this.text=String(v)} get textContent(){return this.text+this.children.map(c=>c.textContent).join('')}}
 const ids = {}; const doc = {getElementById:id=>ids[id]??=new Node(id),createElement:t=>new Node(t),createTextNode:t=>Object.assign(new Node('#text'),{text:t})};
-globalThis.document = doc; 
+doc.createElementNS = (_,t)=>new Node(t);
+globalThis.document = doc;
+globalThis.location = {hash:''};
 globalThis.fetch = async () => ({ text: async () => JSON.stringify(model) });
 globalThis.setInterval = () => 0;
 const src = fs.readFileSync(jsPath, 'utf8');
-await new Promise(r => { globalThis.__done = r; new Function(src + ';tick().then(()=>__done())')(); });
+const driver = `
+  await tick();
+  if (model.modules) {
+    location.hash='#feature/F-002';
+    route();
+    location.hash='#map';
+    route();
+    const graph=$('graph').textContent;
+    const lines=$('graph').children[0].children[0].children.length;
+    $('common').checked=true;
+    $('common').onchange();
+    return {graph, lines, filtered:$('graph').textContent, detail:$('detail').textContent};
+  }
+  return {};
+`;
+const views = await new Function('return (async()=>{'+src+';'+driver+'})()')();
 const out = {};
 for (const id of ['sys','goal','flow','prog','waiting','waitingNote','next','systems','seal','rows','events','assess','notes','stamp','drawer']) out[id] = (ids[id]?.textContent) ?? null;
-console.log(JSON.stringify(out, null, 1));
+console.log(JSON.stringify({...out,...views}, null, 1));
