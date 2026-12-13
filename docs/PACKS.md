@@ -1,25 +1,25 @@
-# パックの契約
+# パックの仕様
 
-パックは「特定の技術の知識」を、コアを変えずに差し込むための skill である。旧側（`legacy`）、新側（`target`）、組み合わせ（`combination`）の 3 種類がある。
+パックは「特定の技術に関する知識」を、コアを変更せずに追加するための skill である。旧側（`legacy`）、新側（`target`）、特定の組み合わせ用（`combination`）の 3 種類がある。
 
-## 置き場所
+## 配置場所
 
 | 場所 | 用途 |
 |---|---|
-| `plugin/skills/pack-<id>/` | プラグインに同梱（検出スクリプトを実行してよい） |
-| `<Home Repo>/.github/skills/pack-<id>/` | プロジェクト固有。検出スクリプトは `config.trustedPacks` に ID を入れたときだけ実行 |
+| `plugin/skills/pack-<id>/` | プラグインに同梱するパック（検出スクリプトを実行してよい） |
+| `<作業フォルダ>/.github/skills/pack-<id>/` | プロジェクト固有のパック。検出スクリプトは、`config.trustedPacks` に ID を入れた場合だけ実行する |
 
-`<id>` は小文字・数字・`-`。フォルダ名と `pack.json` の `id` は `pack-` を除いて一致させる。
+`<id>` には小文字・数字・`-` だけを使う。フォルダ名から `pack-` を除いた部分と、`pack.json` の `id` を一致させる。
 
 ## 構成
 
 ```
 pack-<id>/
-├── SKILL.md          必須。name は pack-<id>。説明文は「いつ使うか」を具体的に（自動読み込みの鍵）
-├── pack.json         必須。コアが読む宣言（下）
-├── references/       段階ごとの指針（discover / baseline / migrate / verify / harden）。SKILL.md から案内する
+├── SKILL.md          必須。name は pack-<id>。説明文には「いつ使うか」を具体的に書く（自動読み込みの決め手になる）
+├── pack.json         必須。コアが読み込む宣言（後述）
+├── references/       段階ごとのガイド（discover / baseline / migrate / verify / harden）。SKILL.md から案内する
 └── scripts/
-    └── detect.py     任意。読み取り専用の決定的な検出
+    └── detect.py     任意。読み取り専用で、決定的な結果を返す検出スクリプト
 ```
 
 ## pack.json
@@ -42,7 +42,7 @@ pack-<id>/
     "verify":   "references/verify.md",
     "harden":   "references/harden.md"
   },
-  "questions": ["ActionServlet の URL パターンと、独自 RequestProcessor の有無は？"],
+  "questions": ["ActionServlet の URL パターンと、独自の RequestProcessor の有無を教えてください。"],
   "normalize": [
     {"name": "jsessionid", "applies": ["url", "location", "body"], "pattern": ";jsessionid=[A-Za-z0-9._-]+", "replace": ""}
   ],
@@ -53,16 +53,16 @@ pack-<id>/
 
 | 項目 | 意味 |
 |---|---|
-| `side` | `legacy` / `target` / `combination`（`combination` は `requires` が必須） |
-| `detect.stack` | G1 で人が答えた技術名（`component.stack`）に、語の境界付きで一致したら有効（「Struts 1」が「Struts 10」に一致しない） |
-| `detect.files` | 旧コード内のファイルパターン（`fnmatch`、大文字小文字を区別しない）に一致したら有効 |
-| `phases` | 段階 → 指針ファイル。`cm guide <段階>` が有効なパックの分を連結して出す |
-| `questions` | G1 の取り込みで追加で聞くこと |
-| `normalize` | 観測の揺れを消す規則。**データ**であり、コードではない。`applies`: `url` / `location` / `header:<名前>` / `body`。任意の `side`（`legacy` / `target`）で、片側にだけ適用する（新側のパックの規則は `target` にする） |
-| `requires` | 同時に有効であるべきパックの ID（組み合わせ用） |
-| `tools.detect` | 検出スクリプト。`python detect.py <コンポーネントのルート>` が JSON を標準出力に出す |
+| `side` | `legacy` / `target` / `combination`（`combination` の場合は `requires` が必須） |
+| `detect.stack` | G1 で人が答えた技術名（`component.stack`）に語の境界付きで一致すれば、パックが有効になる（「Struts 1」は「Struts 10」には一致しない） |
+| `detect.files` | 旧コード内のファイルがこのパターン（`fnmatch`、大文字・小文字を区別しない）に一致すれば、パックが有効になる |
+| `phases` | 段階 → ガイドファイル。`cm guide <段階>` が、有効なパックの該当ファイルを連結して出力する |
+| `questions` | G1 の初期設定で追加で聞く質問 |
+| `normalize` | 観測結果の揺れを取り除くルール。**データ**であり、コードではない。`applies` には `url` / `location` / `header:<名前>` / `body` を指定する。`side`（`legacy` / `target`）は任意で、指定すると片側にだけ適用される（新側のパックのルールは `target` にする） |
+| `requires` | 同時に有効になっている必要があるパックの ID（組み合わせ用） |
+| `tools.detect` | 検出スクリプト。`python detect.py <コンポーネントのルート>` を実行すると、JSON を標準出力に出力する |
 
-`cm packs check` が、これらの形式・指針ファイルの実在・正規表現の妥当性・`requires` の解決を検査する。
+`cm packs check` が、これらの形式、ガイドファイルの存在、正規表現の妥当性、`requires` の解決を検査する。
 
 ## detect.py の出力
 
@@ -75,26 +75,26 @@ pack-<id>/
 }
 ```
 
-- **証拠が無いものは出さない。** 推測は `gaps` に書く。
-- 辺の種類: `call` / `dispatch` / `render` / `include` / `forward` / `read` / `write`。データ資源は `db:` `file:` `queue:` `service:` で始める。
-- 読み取り専用。ネットワークも書き込みも行わない。
+- **根拠のないものは出力しない。** 推測は `gaps` に書く。
+- 依存関係の種類: `call` / `dispatch` / `render` / `include` / `forward` / `read` / `write`。データリソースは `db:` `file:` `queue:` `service:` のいずれかで始める。
+- 読み取り専用とする。ネットワークへのアクセスも、ファイルへの書き込みも行わない。
 
-## 書き方の指針
+## ガイドの書き方
 
-- **指針は短く、理由付きで。** 「必ず」より「なぜそれが問題か」を書く。モデルは理由が分かれば未知の場合にも応用できる。
-- **段階ごとに分ける。** 1 ファイルに全部書かない。必要な段階だけ読み込まれる。
-- **決定的に分かることはスクリプトに。** モデルに頼る部分は `gaps` と指針に回す。
-- **実例を 1 つ付ける。** 抽象的な注意だけでは使われない。
+- **短く、理由を添えて書く。** 「必ず〜する」よりも「なぜそれが問題になるか」を書く。理由が分かれば、モデルは想定外のケースにも応用できる。
+- **段階ごとにファイルを分ける。** 1 つのファイルにすべてを書かない。必要な段階のファイルだけが読み込まれる。
+- **決定的に分かることはスクリプトに任せる。** モデルに頼る部分は、`gaps` とガイドに回す。
+- **具体例を 1 つ載せる。** 抽象的な注意書きだけでは活用されない。
 - 作り方は `create-pack` skill に従う。
 
 ## 最初のパック: Struts 1（旧側）
 
-`plugin/skills/pack-struts1/`。これが契約の実例である。取り上げている論点:
+`plugin/skills/pack-struts1/` が、この仕様の実例である。扱っている論点は次のとおり。
 
-- 入口の特定（`web.xml` → ActionServlet → `config` → `action-mappings`、モジュール接頭辞、URL パターン）
-- `DispatchAction` 系（`parameter` で分岐、`LookupDispatchAction` はボタン表示名の逆引き、`MappingDispatchAction`）
-- ActionForm（**既定のスコープは session**、`reset()`、チェックボックス、インデックス付きプロパティ、`validate` と cancel）
-- Validator（`validation.xml`、サーバーとクライアントの二重、メッセージの順序）
+- 入口の特定（`web.xml` → ActionServlet → `config` → `action-mappings`、モジュールの接頭辞、URL パターン）
+- `DispatchAction` 系（`parameter` による分岐、`LookupDispatchAction` のボタン表示名からの逆引き、`MappingDispatchAction`）
+- ActionForm（**既定のスコープは session**、`reset()`、チェックボックス、インデックス付きプロパティ、`validate` とキャンセル）
+- Validator（`validation.xml`、サーバー側とクライアント側の二重チェック、メッセージの表示順）
 - 二重送信対策（`saveToken` / `isTokenValid`）、`redirect` と `forward` の違い、Tiles、メッセージリソースとロケール
-- 観測の揺れ（`;jsessionid=`、トークン値、文字コード）と、新側での対応（Bean Validation、PRG、MessageSource 等）
-- 強化（クラスローダー操作の脆弱性 CVE-2014-0114 の系統、EOL）
+- 観測結果の揺れ（`;jsessionid=`、トークンの値、文字コード）と、新側での対応（Bean Validation、PRG、MessageSource など）
+- セキュリティ強化（ClassLoader 操作の脆弱性 CVE-2014-0114 系、サポート終了）
