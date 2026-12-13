@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "id": "struts1",
+  "version": "1.0.0",
+  "side": "legacy",
+  "title": "Apache Struts 1",
+  "detect": {
+    "stack": ["struts 1", "struts v1", "struts1"],
+    "files": ["*/struts-config.xml", "*/struts-config-*.xml"]
+  },
+  "phases": {
+    "discover": "references/discover.md",
+    "baseline": "references/baseline.md",
+    "migrate": "references/migrate.md",
+    "verify": "references/verify.md",
+    "harden": "references/harden.md"
+  },
+  "questions": [
+    "ActionServlet の URL パターン（*.do など）と、web.xml が複数の struts-config（モジュール）を持つかを教えてください。",
+    "独自の RequestProcessor / ActionServlet / 共通の基底 Action はありますか。ログイン判定はどこ（フィルター、基底 Action、roles 属性）で行っていますか。",
+    "画面の文字コード（Shift_JIS / Windows-31J / UTF-8）と、表示言語の切り替えはありますか。"
+  ],
+  "normalize": [
+    {"name": "jsessionid", "applies": ["url", "location", "body"], "pattern": ";jsessionid=[A-Za-z0-9._-]+", "replace": ""},
+    {"name": "token-hidden-name-first", "applies": ["body"], "pattern": "(name=\"org\\.apache\\.struts\\.taglib\\.html\\.TOKEN\"[^>]*?value=\")[^\"]*", "replace": "\\1<TOKEN>"},
+    {"name": "token-hidden-value-first", "applies": ["body"], "pattern": "(value=\")[^\"]*(\"[^>]*?name=\"org\\.apache\\.struts\\.taglib\\.html\\.TOKEN\")", "replace": "\\1<TOKEN>\\2"},
+    {"name": "token-query", "applies": ["url", "location", "body"], "pattern": "(org\\.apache\\.struts\\.taglib\\.html\\.TOKEN=)[0-9A-Za-z]+", "replace": "\\1<TOKEN>"}
+  ],
+  "tools": {"detect": "scripts/detect.py"}
+}

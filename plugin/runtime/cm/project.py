@@ -1,0 +1,128 @@
+"""Home Repo configuration (``.modernize/config.json``) and the managed part of AGENTS.md."""
+
+from __future__ import annotations
+
+import re
+import urllib.parse
+from pathlib import Path
+
+from .core import CONFIG, Problem, identifier, inside, read, require, save, write_text
+
+MARK_BEGIN = "<!-- code-modernization begin -->"
+MARK_END = "<!-- /code-modernization -->"
+COMMANDS = {"analyze", "build", "start", "test", "reset", "observe", "batch", "canary"}
+SECRET_WORD = re.compile(r"(?i)(?:^|[^a-z0-9])(?:password|passwd|pwd|secret|token|api[-_]?key|authorization|cookie)(?:$|[^a-z0-9])")
+SECRET_VALUE = re.compile(r"(?i)(?:password|passwd|secret|token|api[-_]?key)\s*[:=]\s*[^\s,;]+|://[^\s/@]+:[^\s/@]*@|-----BEGIN [A-Z ]*PRIVATE KEY")
+
+
+def validate_url(url: str) -> str:
+    p = urllib.parse.urlsplit(url)
+    require(p.scheme in ("http", "https") and p.hostname and p.username is None and p.password is None
+            and not p.query and not p.fragment and not any(c.isspace() for c in url),
+            f"URL は認証情報・クエリを含まない HTTP(S) のベース URL にしてください: {url}")
+    return url.rstrip("/")
+
+
+def no_secrets(value, where="config") -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if SECRET_WORD.search(str(key)):
+                require(isinstance(item, dict) and set(item) == {"env"}, f"認証情報は環境変数名で指定してください（{where}.{key}）")
+            no_secrets(item, f"{where}.{key}")
+    elif isinstance(value, list):
+        for item in value:
+            no_secrets(item, where)
+    elif isinstance(value, str):
+        require(not SECRET_VALUE.search(value), f"認証情報の可能性がある値を拒否しました（{where}）。環境変数名を使ってください。")
+
+
+def validate(home: Path, cfg: dict) -> dict:
+    require(isinstance(cfg, dict) and cfg.get("version") == 1, "設定のバージョンが不正です（version: 1）。")
+    no_secrets(cfg)
+    identifier(cfg.get("system"))
+    comps = cfg.get("components", [])
+    require(isinstance(comps, list), "components は配列です。")
+    seen: set[str] = set()
+    for c in comps:
+        require(isinstance(c, dict), "components の要素が不正です。")
+        key = identifier(c.get("id")).casefold()
+        require(key not in seen, f"コンポーネント ID が重複しています: {c['id']}")
+        seen.add(key)
+        require(c.get("side") in ("legacy", "target"), f"{c['id']}: side は legacy か target です。")
+        require(isinstance(c.get("path"), str) and c["path"].strip(), f"{c['id']}: path が必要です。")
+        inside(home, c["path"])
+        if c.get("url"):
+            c["url"] = validate_url(c["url"])
+        require(type(c.get("testOnly", False)) is bool, f"{c['id']}: testOnly は真偽値です。")
+        for name, args in (c.get("commands") or {}).items():
+            require(name in COMMANDS and isinstance(args, list) and args and all(isinstance(a, str) for a in args),
+                    f"{c['id']}: コマンド {name} は引数の配列で指定してください。")
+    for name in ("documents", "trustedPacks", "constraints"):
+        require(isinstance(cfg.get(name, []), list) and all(isinstance(x, str) for x in cfg.get(name, [])),
+                f"{name} は文字列の配列です。")
+    return cfg
+
+
+def load(home: Path) -> dict:
+    data = read(inside(home, CONFIG))
+    require(data is not None, "設定がありません。先に /code-modernization:modernize を実行してください。")
+    return validate(home, data)
+
+
+def component(cfg: dict, key: str, side: str | None = None) -> dict:
+    for c in cfg["components"]:
+        if c["id"] == key and (side is None or c["side"] == side):
+            return c
+    raise Problem(f"登録されていないコンポーネントです: {key}")
+
+
+def sole(cfg: dict, side: str) -> dict:
+    found = [c for c in cfg["components"] if c["side"] == side]
+    require(len(found) == 1, f"{side} のコンポーネントが一つに決まりません。シナリオで指定してください。")
+    return found[0]
+
+
+def guide_block(cfg: dict, packs: list[dict]) -> str:
+    rows = [f"# {cfg['system']}", "", cfg.get("goal", "") or "目的: 未記入", "", "## リポジトリの地図"]
+    for c in cfg["components"]:
+        role = "旧・読み取り専用" if c["side"] == "legacy" else "新・移行先"
+        rows.append(f"- {c['id']}（{role}） `{c['path']}/` {c.get('stack', '')}".rstrip())
+        if c.get("url"):
+            rows.append(f"  - 動作確認 URL: {c['url']}" + ("（テスト環境・リセット可）" if c.get("testOnly") else ""))
+    rows += ["", "## 作業規則",
+             "- 旧コードは変更しない。成果物は `analysis/` と `migration/` と新コードにだけ書く。",
+             "- 機能（`analysis/features.json`）の単位で進める。基準は動いている旧システムの観測。",
+             "- 判定は `cm` が計算する。報告を事実にする前に `cm` で検査する。",
+             "- 迷ったら `/code-modernization:modernize-status`。"]
+    if packs:
+        rows += ["", "## 有効なパック"] + [f"- {p['id']} {p['version']}（{p['title']}）" for p in packs]
+    if cfg.get("documents"):
+        rows += ["", "## 設計資料"] + [f"- `{d}`" for d in cfg["documents"]]
+    if cfg.get("constraints"):
+        rows += ["", "## 制約"] + [f"- {x}" for x in cfg["constraints"]]
+    return "\n".join(rows)
+
+
+def managed(path: Path, body: str, begin: str = MARK_BEGIN, end: str = MARK_END) -> str:
+    """Replace (or append) the block between the markers and leave the rest of the file as the person wrote it."""
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    require(old.count(begin) == old.count(end) <= 1, f"{path.name} の管理範囲マーカーを確認してください。")
+    block = f"{begin}\n{body}\n{end}"
+    if begin in old:
+        return old[:old.index(begin)] + block + old[old.index(end) + len(end):]
+    return old + ("\n\n" if old else "") + block + "\n"
+
+
+def init(home: Path, answers: dict, packs: list[dict] | None = None) -> dict:
+    """Write the config from the person's answers and refresh AGENTS.md. Never overwrites a different system."""
+    old = read(inside(home, CONFIG))
+    cfg = {"version": 1, "components": [], "documents": [], "trustedPacks": [], "constraints": [], **(old or {}), **answers}
+    require(not old or old.get("system") == cfg.get("system"), "別のシステムの設定が既にあります。")
+    validate(home, cfg)
+    save(inside(home, CONFIG), cfg)
+    path = inside(home, "AGENTS.md")
+    write_text(path, managed(path, guide_block(cfg, packs or [])))
+    ignore = inside(home, ".gitignore")
+    ignored = ["/.modernize/state/", "/migration/*/observed/", "/REPORT.html"] + [f"/{c['path'].strip('/')}/" for c in cfg["components"]]
+    write_text(ignore, managed(ignore, "\n".join(ignored), "# code-modernization begin", "# code-modernization end"))
+    return cfg

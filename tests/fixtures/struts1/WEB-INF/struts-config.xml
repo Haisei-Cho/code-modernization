@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE struts-config PUBLIC "-//Apache Software Foundation//DTD Struts Configuration 1.3//EN" "http://struts.apache.org/dtds/struts-config_1_3.dtd">
+<struts-config>
+  <form-beans>
+    <form-bean name="orderForm" type="app.OrderForm"/>
+  </form-beans>
+  <global-forwards>
+    <forward name="error" path="/pages/error.jsp"/>
+  </global-forwards>
+  <action-mappings>
+    <action path="/order" type="app.OrderAction" name="orderForm" parameter="method" input="/pages/order.jsp">
+      <forward name="done" path="/done.do" redirect="true"/>
+      <forward name="form" path="/pages/order.jsp"/>
+    </action>
+    <action path="/logon" type="app.LogonAction" name="orderForm" validate="false">
+      <forward name="ok" path="/pages/order.jsp"/>
+    </action>
+  </action-mappings>
+</struts-config>

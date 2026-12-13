@@ -1,0 +1,165 @@
+"""The feature inventory. Modules per feature are computed from the evidence graph, never stored."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import core
+from .core import EVIDENCE, FEATURES, Problem, digest, identifier, inside, read, require, save
+
+STATUSES = ("proposed", "confirmed", "excluded")
+LEVELS = ("triple", "document", "code", "runtime")  # which of document / code / running system back the feature
+FOLLOW = ("call", "dispatch", "render", "include", "forward")  # edges that carry a feature into more modules
+DATA = ("read", "write")
+
+
+def graph(home: Path) -> dict:
+    """Merge every evidence file (detector output and validated agent reports) into one graph."""
+    entries: dict[str, dict] = {}
+    edges: list[dict] = []
+    gaps: list[str] = []
+    seen: set[tuple] = set()
+    folder = inside(home, EVIDENCE)
+    for file in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        data = read(file)
+        for e in data.get("entries", []):
+            entries.setdefault(e["id"], e)
+        for e in data.get("edges", []):
+            key = (e["from"], e["to"], e["kind"])
+            if key not in seen:
+                seen.add(key)
+                edges.append(e)
+        gaps += data.get("gaps", [])
+    return {"entries": entries, "edges": edges, "gaps": sorted(set(gaps))}
+
+
+def closure(g: dict, entry_ids: list[str]) -> tuple[list[str], list[str]]:
+    """Modules reached from the entries through call-like edges, and the data resources they read or write."""
+    out: dict[str, list[str]] = {}
+    data: dict[str, list[str]] = {}
+    for e in g["edges"]:
+        (out if e["kind"] in FOLLOW else data).setdefault(e["from"], []).append(e["to"])
+    seen: list[str] = []
+    stack = [g["entries"][i]["module"] for i in reversed(entry_ids) if i in g["entries"]]
+    while stack:
+        node = stack.pop()
+        if node in seen:
+            continue
+        seen.append(node)
+        stack.extend(reversed(out.get(node, [])))
+    resources = sorted({r for n in seen for r in data.get(n, []) if core.is_resource(r)})
+    return sorted(seen), resources
+
+
+def needs(g: dict, feature: dict) -> dict:
+    modules, resources = closure(g, list(feature.get("entries", [])))
+    return {"modules": modules, "resources": resources}
+
+
+def fingerprint(g: dict, feature: dict) -> str:
+    """Changes when this feature's own entries or the modules it needs change, and not when another feature does."""
+    entries = [g["entries"].get(i, {"id": i}) for i in feature.get("entries", [])]
+    return digest({"entries": sorted((e["id"], e.get("module"), e.get("path"), e.get("line")) for e in entries),
+                   "modules": needs(g, feature)["modules"]})
+
+
+def load(home: Path) -> dict:
+    data = read(inside(home, FEATURES))
+    require(isinstance(data, dict) and isinstance(data.get("features"), list), "機能一覧がありません。先に `cm features derive` を実行してください。")
+    return data
+
+
+def derive(home: Path, system: str) -> dict:
+    """A first inventory: one proposed feature per entry. The analyst merges them by user outcome."""
+    g = graph(home)
+    require(g["entries"], "入口の証拠がありません。先に `cm detect` か `cm evidence add` を実行してください。")
+    rows = [{"id": f"F-{n:03d}", "name": e["name"], "entries": [i], "source": "derived", "evidence": "code",
+             "status": "proposed"} for n, (i, e) in enumerate(sorted(g["entries"].items()), start=1)]
+    return {"system": system, "features": rows}
+
+
+def check(home: Path, doc: dict) -> list[str]:
+    """Every problem. A confirmed inventory must claim every entry or exclude it with a reason."""
+    g = graph(home)
+    problems: list[str] = []
+    ids: set[str] = set()
+    claimed: dict[str, str] = {}
+    for f in doc["features"]:
+        try:
+            key = identifier(f.get("id"))
+        except Problem as exc:
+            problems.append(str(exc))
+            continue
+        if key in ids:
+            problems.append(f"機能 ID が重複しています: {key}")
+        ids.add(key)
+        if not isinstance(f.get("name"), str) or not f["name"].strip():
+            problems.append(f"{key}: 名前がありません。")
+        if f.get("status") not in STATUSES:
+            problems.append(f"{key}: status は {'/'.join(STATUSES)} です。")
+        if f.get("evidence") not in LEVELS:
+            problems.append(f"{key}: evidence は {'/'.join(LEVELS)} です。")
+        if f.get("status") == "excluded" and not str(f.get("reason", "")).strip():
+            problems.append(f"{key}: 除外には理由が必要です。")
+        entries = f.get("entries")
+        if not isinstance(entries, list) or not entries:
+            problems.append(f"{key}: 入口がありません。")
+            continue
+        for i in entries:
+            if i not in g["entries"]:
+                problems.append(f"{key}: 入口 {i} が証拠にありません。")
+            elif i in claimed:
+                problems.append(f"{key}: 入口 {i} は {claimed[i]} にも属しています。")
+            else:
+                claimed[i] = key
+    for i, e in sorted(g["entries"].items()):
+        if i not in claimed:
+            problems.append(f"どの機能にも属さない入口: {i}（{e['name']}）")
+    return problems
+
+
+def pending_review(doc: dict) -> list[dict]:
+    """Proposed features that a person has to look at: everything not backed by all three sources."""
+    return [f for f in doc["features"] if f["status"] == "proposed" and f.get("evidence") != "triple"]
+
+
+def confirm(doc: dict, ids: list[str] | None, auto: bool) -> list[str]:
+    done = []
+    for f in doc["features"]:
+        if f["status"] == "proposed" and ((auto and f.get("evidence") == "triple") or (ids and f["id"] in ids)):
+            f["status"] = "confirmed"
+            done.append(f["id"])
+    return done
+
+
+def active(doc: dict) -> list[dict]:
+    return [f for f in doc["features"] if f["status"] == "confirmed"]
+
+
+def shared(g: dict, doc: dict) -> dict[str, list[str]]:
+    users: dict[str, list[str]] = {}
+    for f in active(doc):
+        for m in needs(g, f)["modules"]:
+            users.setdefault(m, []).append(f["id"])
+    return {m: ids for m, ids in sorted(users.items()) if len(ids) > 1}
+
+
+def order(g: dict, doc: dict, skip: set[str] | None = None) -> list[dict]:
+    """Fewest modules not yet built first; the first feature is the pilot. ``skip`` are already finished."""
+    skip = skip or set()
+    pending = {f["id"]: (f, set(needs(g, f)["modules"])) for f in active(doc)}
+    built: set[str] = set()
+    for key in skip:
+        if key in pending:
+            built |= pending.pop(key)[1]
+    result = []
+    while pending:
+        key = min(pending, key=lambda i: (len(pending[i][1] - built), len(pending[i][1]), i))
+        f, mods = pending.pop(key)
+        result.append({"id": key, "name": f["name"], "new": sorted(mods - built), "reused": sorted(mods & built)})
+        built |= mods
+    return result
+
+
+def save_doc(home: Path, doc: dict) -> None:
+    save(inside(home, FEATURES), doc)

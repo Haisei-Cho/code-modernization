@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<form-validation>
+  <formset>
+    <form name="orderForm">
+      <field property="id" depends="required,integer"/>
+    </form>
+  </formset>
+</form-validation>

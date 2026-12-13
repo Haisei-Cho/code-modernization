@@ -1,0 +1,214 @@
+"""Baseline the old system, register the new code, compare: the heart of the product, against two local HTTP servers."""
+
+from __future__ import annotations
+
+import json
+import sys
+
+import pytest
+
+from conftest import FakeSystem, Home, page
+
+RESET = [sys.executable, "-c", "pass"]
+
+
+def redirect(location: str):
+    return lambda s: (302, {"Location": location, "Set-Cookie": "JSESSIONID=x; Path=/; HttpOnly"}, "")
+
+
+def routes(system: FakeSystem, post_status=302):
+    system.routes[("GET", "/order.do?method=form")] = page
+    if post_status == 302:
+        system.routes[("POST", "/order.do")] = redirect("/done.do")
+    else:
+        system.routes[("POST", "/order.do")] = lambda s: (200, {"Content-Type": "text/html"}, "<html>done</html>")
+    system.routes[("GET", "/done.do")] = lambda s: (200, {"Content-Type": "text/html"}, "<html>done</html>")
+
+
+@pytest.fixture
+def ready(struts_home: Home, systems):
+    """A confirmed one-feature inventory (the order feature), both systems up, a new-code file to register."""
+    old, new = systems
+    routes(old)
+    routes(new)
+    spec = {"system": "orders", "goal": "g", "components": [
+        {"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 1.3", "url": old.url, "testOnly": True,
+         "commands": {"reset": RESET}},
+        {"id": "new-web", "side": "target", "path": "modernized/orders", "stack": "Spring Boot", "url": new.url, "testOnly": True,
+         "commands": {"reset": RESET, "test": [sys.executable, "-c", "print('ok')"]}}]}
+    struts_home.cm("init", "--file", "-", stdin=json.dumps(spec))
+    struts_home.cm("detect")
+    struts_home.cm("features", "derive")
+    ids = {e["name"]: e["id"] for f in (struts_home.root / "analysis/evidence").glob("detect-*.json")
+           for e in json.loads(f.read_text(encoding="utf-8"))["entries"]}
+    entries = [ids["/order.do?method=form"], ids["/order.do?method=cancel"]]
+    struts_home.json_file("analysis/features.json", {"system": "orders", "features": [
+        {"id": "F-001", "name": "注文の取消", "entries": entries, "source": "derived", "evidence": "triple", "status": "confirmed"},
+        {"id": "F-002", "name": "ログオン", "entries": [ids["/logon.do"]], "source": "derived", "evidence": "triple", "status": "confirmed"}]}
+    )
+    struts_home.file("modernized/orders/src/OrderController.java", "class OrderController {}\n")
+    struts_home.json_file("migration/F-001/scenarios.json", {"scenarios": [{
+        "id": "cancel", "entries": entries, "writes": True,
+        "steps": [{"id": "open", "path": "/order.do?method=form", "expect": 200},
+                  {"id": "submit", "method": "POST", "path": "/order.do", "form": {"method": "cancel", "id": "1"}, "expect": 302}]}]})
+    struts_home.entries = entries
+    return struts_home
+
+
+def register(home: Home):
+    return home.cm("migrate", "F-001", "--file", "-", stdin=json.dumps({
+        "summary": "注文の取消を実装", "files": ["modernized/orders/src/OrderController.java"],
+        "mapping": {e: ["modernized/orders/src/OrderController.java"] for e in home.entries}}))
+
+
+def stage(home: Home, fid="F-001"):
+    return next(r for r in home.cm("status", "--json").json()["features"] if r["id"] == fid)
+
+
+def test_the_baseline_is_stable_when_volatile_values_are_normalised_away(ready: Home):
+    result = ready.cm("baseline", "F-001")
+    assert result.code == 0, result.err
+    # the session id changes on every request; the pack's rule removes it, so the two legacy runs agree
+    assert result.json()["usable"] is True
+    baseline = ready.read("migration/F-001/baseline.json")
+    hop = baseline["observed"]["cancel"]["steps"]["submit"]["hops"][0]
+    assert hop["status"] == 302 and hop["location"] == "/done.do"
+    assert hop["cookies"] == [{"name": "JSESSIONID", "attrs": ["httponly", "path=/"]}]  # attributes, never values
+
+
+def test_an_unnormalised_volatile_value_makes_the_baseline_unusable_and_says_where(ready: Home, systems):
+    old, _ = systems
+    old.routes[("GET", "/order.do?method=form")] = lambda s: (200, {"Content-Type": "text/html"}, f"<html>time {s.counter}</html>")
+    result = ready.cm("baseline", "F-001")
+    assert result.code == 1
+    drift = result.json()["drift"]
+    assert drift[0]["path"].endswith("open/0/body") and drift[0]["excerpt"]
+    assert stage(ready)["stage"] == "baseline" and "揺れ" in stage(ready)["detail"]
+
+    # a narrow, named rule in the scenario fixes it
+    doc = ready.read("migration/F-001/scenarios.json")
+    doc["scenarios"][0]["normalize"] = [{"name": "request-counter", "applies": ["body"], "pattern": "time \\d+", "replace": "time N"}]
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    assert ready.cm("baseline", "F-001", "--restart").code == 0
+
+
+def test_a_fixed_baseline_is_not_silently_retaken(ready: Home):
+    ready.cm("baseline", "F-001")
+    again = ready.cm("baseline", "F-001")
+    assert again.code == 2 and "--restart" in again.err
+
+
+def test_every_entry_needs_a_scenario_and_updates_need_a_resettable_test_environment(ready: Home):
+    doc = ready.read("migration/F-001/scenarios.json")
+    doc["scenarios"][0]["entries"] = doc["scenarios"][0]["entries"][:1]
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    assert "足りない入口" in ready.cm("baseline", "F-001").err
+
+    cfg = ready.read(".modernize/config.json")
+    cfg["components"][0]["testOnly"] = False
+    ready.json_file(".modernize/config.json", cfg)
+    doc["scenarios"][0]["entries"] = ready.entries
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    assert "testOnly" in ready.cm("baseline", "F-001").err
+
+
+def test_credentials_are_never_accepted_in_a_scenario(ready: Home):
+    doc = ready.read("migration/F-001/scenarios.json")
+    doc["scenarios"][0]["steps"][1]["form"] = {"user": "u", "password": "hunter2"}
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    assert "環境変数" in ready.cm("baseline", "F-001").err
+
+
+def test_verify_passes_when_the_new_system_matches_the_baseline(ready: Home):
+    ready.cm("baseline", "F-001")
+    assert register(ready).code == 0
+    result = ready.cm("verify", "F-001")
+    assert result.code == 0, result.out + result.err
+    assert result.json()["verdict"] == "PASS" and result.json()["tests"] == {"new-web": "ok"}
+    assert stage(ready)["stage"] == "done"
+
+
+def test_a_missing_redirect_is_a_difference_even_though_the_final_page_is_the_same(ready: Home, systems):
+    _, new = systems
+    routes(new, post_status=200)  # the new system answers the POST directly instead of redirecting
+    ready.cm("baseline", "F-001")
+    register(ready)
+    result = ready.cm("verify", "F-001")
+    assert result.code == 1
+    paths = {d["path"]: d for d in result.json()["differences"]}
+    status = paths["cancel/submit/0/status"]
+    assert (status["old"], status["new"]) == (302, 200)
+    assert "cancel/submit/0/location" in paths and "cancel/submit/0/cookies" in paths
+    assert stage(ready)["stage"] == "decide"
+
+
+def test_differences_are_accepted_only_with_a_reason_for_each_and_the_acceptance_goes_stale_with_the_result(ready: Home, systems):
+    _, new = systems
+    routes(new, post_status=200)
+    ready.cm("baseline", "F-001")
+    register(ready)
+    diffs = ready.cm("verify", "F-001").json()["differences"]
+
+    no_reason = [{"path": d["path"], "reason": ""} for d in diffs]
+    assert ready.cm("accept", "F-001", "--file", "-", stdin=json.dumps(no_reason)).code == 2
+
+    ok = [{"path": d["path"], "reason": "PRG をやめて直接応答にした。仕様変更として了承済み"} for d in diffs]
+    assert ready.cm("accept", "F-001", "--file", "-", stdin=json.dumps(ok)).code == 0
+    assert stage(ready)["stage"] == "done"
+
+    routes(new)  # fixed afterwards: a new verify is a new result, and the old acceptance no longer applies to anything
+    ready.cm("verify", "F-001")
+    assert stage(ready)["stage"] == "done" and "一致" in stage(ready)["detail"]
+
+
+def test_changing_a_registered_file_sends_the_feature_back_before_anything_is_compared(ready: Home):
+    ready.cm("baseline", "F-001")
+    register(ready)
+    ready.cm("verify", "F-001")
+    ready.file("modernized/orders/src/OrderController.java", "class OrderController { int changed; }\n")
+
+    assert stage(ready)["stage"] == "migrate" and "OrderController.java" in stage(ready)["detail"]
+    assert ready.cm("verify", "F-001").code == 2
+
+
+def test_regression_follows_shared_new_code_not_the_legacy_layout(ready: Home):
+    ready.cm("baseline", "F-001")
+    register(ready)
+    ready.cm("verify", "F-001")
+    # another feature registers the same new file: that is the overlap, and it is reported
+    ready.json_file("migration/F-002/scenarios.json", {"scenarios": []})
+    other = ready.cm("migrate", "F-002", "--file", "-", stdin=json.dumps({
+        "summary": "ログオン", "files": ["modernized/orders/src/OrderController.java"],
+        "mapping": {e: ["modernized/orders/src/OrderController.java"] for e in
+                    [x for x in ready.read("analysis/features.json")["features"][1]["entries"]]}}))
+    assert other.json()["sharesFilesWith"] == ["F-001"]
+    # an edit to the shared file by F-002's work invalidates F-001's recorded digest automatically
+    ready.file("modernized/orders/src/OrderController.java", "class OrderController { void logon() {} }\n")
+    assert stage(ready, "F-001")["stage"] == "migrate"
+
+
+def test_editing_one_features_name_does_not_invalidate_another_features_baseline(ready: Home):
+    ready.cm("baseline", "F-001")
+    register(ready)
+    ready.cm("verify", "F-001")
+    doc = ready.read("analysis/features.json")
+    doc["features"][1]["name"] = "ログオン（名称変更）"
+    ready.json_file("analysis/features.json", doc)
+    assert stage(ready, "F-001")["stage"] == "done"
+
+
+def test_a_legacy_status_that_differs_from_what_was_expected_stops_the_baseline(ready: Home, systems):
+    old, _ = systems
+    old.routes[("POST", "/order.do")] = lambda s: (500, {}, "boom")
+    result = ready.cm("baseline", "F-001")
+    assert result.code == 2 and "想定 302、実際 500" in result.err
+
+
+def test_a_redirect_to_another_host_is_refused(ready: Home, systems):
+    old, _ = systems
+    old.routes[("POST", "/order.do")] = redirect("http://example.invalid/x")
+    doc = ready.read("migration/F-001/scenarios.json")
+    doc["scenarios"][0]["steps"][1]["follow"] = True
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    result = ready.cm("baseline", "F-001")
+    assert result.code == 2 and "別ホスト" in result.err

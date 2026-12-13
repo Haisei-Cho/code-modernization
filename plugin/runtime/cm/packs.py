@@ -1,0 +1,176 @@
+"""Packs: skills that carry one technology's knowledge. Found, checked and activated here; never named in the core."""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from . import core
+from .core import EDGE_KINDS, Problem, identifier, inside, read, require, walk
+
+BUILTIN = Path(__file__).resolve().parents[2] / "skills"
+LOCAL = ".github/skills"
+PHASES = ("discover", "baseline", "migrate", "verify", "harden")
+APPLIES = ("url", "location", "body")
+KEYS = {"schema", "id", "version", "side", "title", "detect", "phases", "questions", "normalize", "requires", "tools"}
+
+
+def _manifest(folder: Path, builtin: bool) -> dict:
+    path, guide = folder / "pack.json", folder / "SKILL.md"
+    require(guide.is_file() and not core.linked(path) and not core.linked(guide), f"パックが不正です（SKILL.md が必要）: {folder.name}")
+    data = read(path)
+    require(isinstance(data, dict) and data.get("schema") == 1, f"{folder.name}: pack.json の schema は 1 です。")
+    require(set(data) <= KEYS, f"{folder.name}: 未定義の項目 {sorted(set(data) - KEYS)}")
+    require(folder.name == "pack-" + identifier(data.get("id")), f"{folder.name}: フォルダ名は pack-{data['id']} にしてください。")
+    require(isinstance(data.get("version"), str) and re.fullmatch(r"\d+\.\d+\.\d+", data["version"]), f"{data['id']}: version が不正です。")
+    require(data.get("side") in ("legacy", "target", "combination") and data.get("title"), f"{data['id']}: side / title が不正です。")
+    return {**data, "builtin": builtin, "folder": folder}
+
+
+def catalog(home: Path) -> dict[str, dict]:
+    result: dict[str, dict] = {}
+    for base, builtin in ((BUILTIN, True), (inside(home, LOCAL), False)):
+        if not base.is_dir():
+            continue
+        for folder in sorted(base.glob("pack-*")):
+            if (folder / "pack.json").is_file():
+                pack = _manifest(folder, builtin)
+                require(pack["id"] not in result, f"パック ID が重複しています: {pack['id']}")
+                result[pack["id"]] = pack
+    return result
+
+
+def valid_rule(rule: object) -> bool:
+    """A normalisation rule is data: a name, a regex, a replacement and where it applies (url, location, body, header:<name>)."""
+    try:
+        re.compile(rule["pattern"])  # type: ignore[index]
+        return (isinstance(rule["name"], str) and isinstance(rule["replace"], str)  # type: ignore[index]
+                and isinstance(rule["applies"], list) and bool(rule["applies"])  # type: ignore[index]
+                and all(a in APPLIES or (isinstance(a, str) and a.startswith("header:")) for a in rule["applies"]))  # type: ignore[index]
+    except (KeyError, TypeError, re.error):
+        return False
+
+
+def check(home: Path) -> list[str]:
+    """Every problem in every pack (a malformed pack is reported, not fatal)."""
+    problems: list[str] = []
+    found: dict[str, dict] = {}
+    for base, builtin in ((BUILTIN, True), (inside(home, LOCAL), False)):
+        for folder in sorted(base.glob("pack-*")) if base.is_dir() else []:
+            try:
+                pack = _manifest(folder, builtin)
+            except Problem as exc:
+                problems.append(str(exc))
+                continue
+            if pack["id"] in found:
+                problems.append(f"パック ID が重複しています: {pack['id']}")
+            found[pack["id"]] = pack
+    for pack in found.values():
+        name, folder = pack["id"], pack["folder"]
+        for phase, rel in (pack.get("phases") or {}).items():
+            if phase not in PHASES:
+                problems.append(f"{name}: 未定義の段階 {phase}")
+            elif not (folder / rel).is_file():
+                problems.append(f"{name}: 指針ファイルがありません: {rel}")
+        detect = pack.get("detect", {})
+        if not isinstance(detect, dict) or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in detect.values()):
+            problems.append(f"{name}: detect の形式が不正です。")
+        for rule in pack.get("normalize", []):
+            if not valid_rule(rule):
+                problems.append(f"{name}: normalize の規則が不正です: {rule.get('name', rule) if isinstance(rule, dict) else rule}")
+        tool = (pack.get("tools") or {}).get("detect")
+        if tool and not (folder / tool).is_file():
+            problems.append(f"{name}: 検出スクリプトがありません: {tool}")
+        if pack["side"] == "combination" and not pack.get("requires"):
+            problems.append(f"{name}: combination には requires が必要です。")
+        for req in pack.get("requires", []):
+            if req not in found:
+                problems.append(f"{name}: requires のパックがありません: {req}")
+    return problems
+
+
+def _stack_match(pack: dict, stack: str) -> str | None:
+    for name in pack.get("detect", {}).get("stack", []):
+        parts = re.findall(r"[a-z]+|[0-9]+|[^\s\w/-]", name.lower())
+        if parts and re.search(r"(?<![a-z0-9])" + r"[\s_/-]*".join(map(re.escape, parts)) + r"(?![a-z0-9])", stack.lower()):
+            return f"技術名 {name}"
+    return None
+
+
+def _file_match(pack: dict, files: list[str]) -> str | None:
+    for pattern in pack.get("detect", {}).get("files", []):
+        hit = next((f for f in files if fnmatch.fnmatchcase("/" + f.casefold(), pattern.casefold())
+                    or fnmatch.fnmatchcase(f.casefold(), pattern.casefold())), None)
+        if hit:
+            return f"ファイル {hit}"
+    return None
+
+
+def resolve(home: Path, cfg: dict) -> list[dict]:
+    """Active packs, each with the component and the reason. Combination packs follow their ``requires``."""
+    available = catalog(home)
+    active: dict[str, dict] = {}
+    for comp in cfg["components"]:
+        root = inside(home, comp["path"])
+        files = [p.relative_to(root).as_posix() for p in walk(root)] if root.is_dir() else []
+        for pack in available.values():
+            if pack["side"] != comp["side"]:
+                continue
+            reason = _stack_match(pack, comp.get("stack", "")) or (_file_match(pack, files) if comp["side"] == "legacy" else None)
+            if reason:
+                active.setdefault(pack["id"], {**pack, "components": [], "reason": reason})["components"].append(comp["id"])
+    for pack in available.values():
+        if pack["side"] == "combination" and all(r in active for r in pack.get("requires", [])):
+            active.setdefault(pack["id"], {**pack, "components": [], "reason": "要件のパックが揃っています"})
+    return sorted(active.values(), key=lambda p: p["id"])
+
+
+def can_run(cfg: dict, pack: dict) -> bool:
+    return pack["builtin"] or pack["id"] in cfg.get("trustedPacks", [])
+
+
+def run_detect(home: Path, cfg: dict, pack: dict, comp: dict) -> dict:
+    """Run a pack's read-only detector on one component and return its validated, Home-relative result."""
+    tool = (pack.get("tools") or {}).get("detect")
+    require(tool and can_run(cfg, pack), f"{pack['id']}: 検出スクリプトは実行できません（同梱でなく、trustedPacks にもありません）。")
+    root = inside(home, comp["path"])
+    try:
+        proc = subprocess.run([sys.executable, "-I", "-X", "utf8", str(pack["folder"] / tool), str(root)],
+                              capture_output=True, text=True, encoding="utf-8", timeout=180, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise Problem(f"{pack['id']}: 検出に失敗しました（{exc}）") from exc
+    require(proc.returncode == 0, f"{pack['id']}: 検出が異常終了しました: {proc.stderr.strip()[:300]}")
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError as exc:
+        raise Problem(f"{pack['id']}: 検出の出力が JSON ではありません。") from exc
+    return normalise(home, comp, data, source=f"pack:{pack['id']}")
+
+
+def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
+    """Validate a detector's or an agent's findings and make every path Home-relative. Evidence must point at real lines."""
+    require(isinstance(data, dict), "検出結果はオブジェクトです。")
+    prefix = comp["path"].strip("/")
+    out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "gaps": []}
+    gaps = data.get("gaps", [])
+    require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列です。")
+    out["gaps"] = gaps
+    for kind in ("entries", "rules"):
+        for item in data.get(kind, []):
+            require(isinstance(item, dict) and isinstance(item.get("module"), str) and item["module"]
+                    and isinstance(item.get("path"), str) and (item.get("name") or item.get("text")), f"{kind} の形式が不正です。")
+            identifier(item.get("id"))
+            file = inside(home, f"{prefix}/{item['path']}")
+            require(file.is_file(), f"根拠のファイルがありません: {item['path']}")
+            length = len(file.read_bytes().splitlines())
+            require(type(item.get("line")) is int and 1 <= item["line"] <= max(length, 1), f"{item['path']} の行番号が範囲外です（1〜{length}）。")
+            out[kind].append({**item, "path": f"{prefix}/{item['path']}", "module": core.qualify(item["module"], prefix), "component": comp["id"]})
+    for edge in data.get("edges", []):
+        require(isinstance(edge, dict) and edge.get("kind") in EDGE_KINDS and all(isinstance(edge.get(k), str) and edge[k] for k in ("from", "to")),
+                f"依存辺の形式が不正です（種類: {sorted(EDGE_KINDS)}）。")
+        out["edges"].append({"from": core.qualify(edge["from"], prefix), "to": core.qualify(edge["to"], prefix), "kind": edge["kind"]})
+    return out

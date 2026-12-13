@@ -1,0 +1,24 @@
+#!/bin/sh
+# Launcher for the code-modernization runtime (macOS / Linux / Git Bash).
+# Finds a Python >= 3.14 and runs the runtime. Search order:
+#   python, py -3, python3, python3.14 ... python3.20, then a uv-managed Python 3.14 ... 3.20
+#   (`uv python find`, which only looks and never downloads).
+#   The oldest matching version wins: it is the most stable one and the one the runtime is tested on.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+entry="$here/../runtime/run.py"
+check='import sys; sys.exit(0 if sys.version_info >= (3, 14) else 1)'
+for cand in "python" "py -3" "python3" "python3.14" "python3.15" "python3.16" "python3.17" "python3.18" "python3.19" "python3.20"; do
+  if $cand -c "$check" >/dev/null 2>&1; then
+    exec $cand -I -X utf8 "$entry" "$@"
+  fi
+done
+if command -v uv >/dev/null 2>&1; then
+  for v in 3.14 3.15 3.16 3.17 3.18 3.19 3.20; do
+    found=$(UV_PYTHON_DOWNLOADS=never uv python find --no-project "$v" 2>/dev/null)
+    if [ -n "$found" ] && "$found" -c "$check" >/dev/null 2>&1; then
+      exec "$found" -I -X utf8 "$entry" "$@"
+    fi
+  done
+fi
+echo "code-modernization: Python 3.14 以上が見つかりません（python / py -3 / python3 / python3.1x / uv を確認しました）。https://www.python.org/downloads/ からインストールし、PATH に追加してから再実行してください。uv を使っている場合は \`uv python install 3.14\` でも使えるようになります。" >&2
+exit 3

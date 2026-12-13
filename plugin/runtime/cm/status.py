@@ -1,0 +1,75 @@
+"""The current position and the next command, computed from disk; and REPORT.html."""
+
+from __future__ import annotations
+
+import html
+from pathlib import Path
+
+from . import features, flow, packs, project
+from .core import CONFIG, EVIDENCE, FEATURES, Problem, inside, read, write_text
+
+PREFIX = "/code-modernization:"
+LABEL = {"baseline": "基準を固定", "migrate": "実装", "verify": "比較", "decide": "差異の判断", "done": "完了"}
+
+
+def model(home: Path) -> dict:
+    if not inside(home, CONFIG).exists():
+        return {"system": None, "phase": "intake", "features": [], "active": [],
+                "next": {"command": PREFIX + "modernize", "reason": "最初に、旧コード・設計書・旧システムの URL・新コードの場所を伝えてください。"}}
+    cfg = project.load(home)
+    active = [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in packs.resolve(home, cfg)]
+    base = {"system": cfg["system"], "active": active, "features": []}
+    evidence = inside(home, EVIDENCE)
+    if not (evidence.is_dir() and any(evidence.glob("*.json"))):
+        return {**base, "phase": "discover", "next": {"command": PREFIX + "modernize-discover",
+                "reason": "機能一覧のもとになる、旧コードの入口の調査がまだです。"}}
+    if not inside(home, FEATURES).exists():
+        return {**base, "phase": "discover", "next": {"command": PREFIX + "modernize-discover", "reason": "機能一覧が未作成です。"}}
+    doc = features.load(home)
+    g = features.graph(home)
+    problems = features.check(home, doc)
+    review = features.pending_review(doc)
+    proposed = [f for f in doc["features"] if f["status"] == "proposed"]
+    if problems or proposed:
+        reason = (f"機能一覧に問題があります（{len(problems)} 件）: {problems[0]}" if problems
+                  else f"確認が必要な機能が {len(review)} 件、未確定が {len(proposed)} 件あります（関門 G2）。")
+        return {**base, "phase": "discover", "gaps": g["gaps"], "review": [f["id"] for f in review],
+                "next": {"command": PREFIX + "modernize-discover", "reason": reason}}
+    rows = []
+    for f in features.active(doc):
+        rows.append({"id": f["id"], "name": f["name"], **flow.stage(home, cfg, g, f)})
+    done = {r["id"] for r in rows if r["stage"] == "done"}
+    order = features.order(g, doc, skip=done)
+    by_id = {r["id"]: r for r in rows}
+    nxt = {"command": None, "reason": "すべての機能が完了しています。"}
+    for item in order:
+        r = by_id[item["id"]]
+        nxt = {"command": f"{PREFIX}modernize-{r['stage'] if r['stage'] != 'decide' else 'verify'} {r['id']}",
+               "reason": f"{r['id']} {r['name']}: {r['detail']}（新規モジュール {len(item['new'])}、再利用 {len(item['reused'])}）"}
+        break
+    return {**base, "phase": "migrate" if order else "finished", "features": rows, "order": order, "gaps": g["gaps"], "next": nxt,
+            "counts": {"total": len(rows), "done": len(done)}}
+
+
+def report(home: Path, data: dict) -> Path:
+    e = html.escape
+    rows = "".join(f"<tr class='{r['stage']}'><td>{e(r['id'])}</td><td>{e(r['name'])}</td><td>{e(LABEL[r['stage']])}</td><td>{e(r['detail'])}</td></tr>"
+                   for r in data["features"]) or "<tr><td colspan='4'>機能一覧は未確定です</td></tr>"
+    packs_html = "".join(f"<li>{e(p['title'])} <small>({e(p['reason'])})</small></li>" for p in data["active"]) or "<li>有効なパックはありません</li>"
+    gaps = "".join(f"<li>{e(g)}</li>" for g in data.get("gaps", [])[:30])
+    counts = data.get("counts")
+    progress = f"{counts['done']} / {counts['total']} 機能が完了" if counts else "—"
+    page = f"""<!doctype html><html lang="ja"><meta charset="utf-8"><title>{e(str(data['system'] or 'code-modernization'))}</title>
+<style>body{{font:15px/1.6 system-ui,'Yu Gothic UI',sans-serif;margin:2rem auto;max-width:960px;padding:0 1rem;color:#1b1f24}}
+h1{{font-size:1.4rem}}.next{{background:#eef6ff;border-left:4px solid #2f6fdb;padding:.8rem 1rem;margin:1rem 0}}
+code{{background:#f2f4f7;padding:.1rem .4rem;border-radius:4px}}table{{border-collapse:collapse;width:100%}}
+td,th{{border-bottom:1px solid #e3e6ea;padding:.4rem .6rem;text-align:left}}tr.done td:nth-child(3){{color:#1a7f37}}
+tr.decide td:nth-child(3){{color:#b54708;font-weight:600}}small{{color:#6a737d}}</style>
+<h1>{e(str(data['system'] or '未設定'))} — {e(progress)}</h1>
+<div class="next"><b>次の操作</b><br><code>{e(data['next']['command'] or '—')}</code><br>{e(data['next']['reason'])}</div>
+<h2>機能</h2><table><tr><th>ID</th><th>機能</th><th>段階</th><th>状況</th></tr>{rows}</table>
+<h2>有効なパック</h2><ul>{packs_html}</ul>
+{"<h2>未解決の点（調査の gaps）</h2><ul>" + gaps + "</ul>" if gaps else ""}</html>"""
+    path = inside(home, "REPORT.html")
+    write_text(path, page)
+    return path
