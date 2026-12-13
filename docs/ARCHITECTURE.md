@@ -35,7 +35,8 @@ GitHub Copilot CLI で、レガシーシステムを**機能単位**で新しい
 │  - guard    : 旧コードの封印（取り込み時の内容と比べて変更を検出）       │
 │  - doctor   : 事前の点検（起動・リセット・試験・canary・権限）          │
 │  - assess   : 規模・入口・モジュール・多くから使われる箇所の概況         │
-│  - dashboard: ライブ画面（`cm serve`。2 秒ごとに更新、読み取り専用）    │
+│  - dashboard: ライブ画面（`cm serve`。2 秒ごとに更新。書くのは取り込みだけ）│
+│  - intake   : 取り込みフォーム（画面から `cm init` と同じ設定を作る）   │
 │  - status   : 現在地の計算と REPORT.html の再生成                   │
 ├─ パック層（技術ごと。差し替え・追加できる）───────────────────┤
 │ skills/pack-<id>/ : SKILL.md + pack.json + references/ + scripts/ │

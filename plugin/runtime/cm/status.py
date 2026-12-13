@@ -23,6 +23,14 @@ def HINT_FOR(row: dict) -> list[str]:
     return [f"{c['name']}: {HINTS.get(c['id'], c['detail'])}" for c in checks if c["status"] != "pass"]
 
 
+def row_command(row: dict) -> str | None:
+    """The command to paste into the agent for this feature, whatever the others are doing."""
+    stage = row["stage"]
+    if stage == "done":
+        return f"{PREFIX}modernize-verify {row['id']}" if row.get("todo") else None
+    return f"{PREFIX}modernize-{'verify' if stage == 'decide' else stage} {row['id']}"
+
+
 def model(home: Path) -> dict:
     if not inside(home, CONFIG).exists():
         return {"system": None, "phase": "intake", "features": [], "active": [],
@@ -53,6 +61,7 @@ def model(home: Path) -> dict:
             row["hardening"] = harden.state(home, f["id"])
         row["proof"] = proof.current(home, f["id"])
         row["todo"] = HINT_FOR(row)
+        row["command"] = row_command(row)
         rows.append(row)
     done = {r["id"] for r in rows if r["stage"] == "done"}
     order = features.order(g, doc, skip=done)

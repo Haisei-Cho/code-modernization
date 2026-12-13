@@ -1,12 +1,15 @@
 """The live page: ``cm serve`` shows progress, proof and activity, read from the files on disk (never from memory).
 
-Read-only, on 127.0.0.1 only, and it answers only to a Host that is the machine itself (a page on another site cannot read it
-through DNS rebinding). Everything the page draws from the model goes in as text, never as markup.
+On 127.0.0.1 only, and it answers only to a Host that is the machine itself (a page on another site cannot read it through DNS
+rebinding). Everything the page draws from the model goes in as text, never as markup. The page is read-only except for the intake
+form (gate G1): its two POST routes need the per-run token, a local Origin and a JSON body, and they only write what ``cm init`` writes.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
+import secrets
 import threading
 import time
 import urllib.parse
@@ -14,7 +17,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import core, flow, guard, observe, status
+from . import core, flow, guard, intake, observe, project, status
 from .core import CONFIG, inside, read
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -44,7 +47,6 @@ def build_model(home: Path, up_cache: dict | None = None) -> dict:
         r["detail_ext"] = feature_detail(home, r["id"])
     systems = []
     if inside(home, CONFIG).exists():
-        from . import project
         cfg = project.load(home)
         for c in cfg["components"]:
             if not c.get("url"):
@@ -70,7 +72,9 @@ def build_model(home: Path, up_cache: dict | None = None) -> dict:
 
 def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
     cache: dict = {}
+    token = secrets.token_urlsafe(24)
     lock = threading.Lock()
+    write_lock = threading.Lock()
     memo: dict = {"at": 0.0, "body": b""}
 
     class Handler(BaseHTTPRequestHandler):
@@ -89,13 +93,50 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             self.end_headers()
             self.wfile.write(body)
 
+        def _local(self) -> bool:
+            host = self.headers.get("Host") or ""
+            host = "[::1]" if host.startswith("[") else host.rsplit(":", 1)[0]
+            return host in LOCAL_HOSTS
+
+        def _json(self, code: int, data) -> None:
+            self._send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def do_POST(self):  # noqa: N802
+            path = urllib.parse.urlsplit(self.path).path
+            origin = self.headers.get("Origin")
+            same = origin is None or (urllib.parse.urlsplit(origin).hostname in LOCAL_HOSTS | {"::1"} and urllib.parse.urlsplit(origin).port == self.server.server_port)
+            ok = (self._local() and same and path in ("/api/intake/check", "/api/intake/apply")
+                  and (self.headers.get("Content-Type") or "").split(";")[0].strip() == "application/json"
+                  and hmac.compare_digest(self.headers.get("X-CM-Token") or "", token))
+            if not ok:
+                return self._send(403, "Forbidden".encode(), "text/plain; charset=utf-8")
+            size = int(self.headers.get("Content-Length") or 0)
+            if size > 262144:
+                return self._json(413, {"error": "入力が大きすぎます。"})
+            try:
+                form = json.loads(self.rfile.read(size).decode("utf-8"))
+                with write_lock:
+                    if path.endswith("/check"):
+                        return self._json(200, intake.check(home, form))
+                    result = intake.apply(home, form)
+                    memo["at"] = 0.0
+                core.event(home, cmd="intake", code=0, note=f"設定を保存しました（{result['system']}）")
+                return self._json(200, result)
+            except (core.Problem, ValueError) as exc:
+                return self._json(400, {"error": str(exc)})
+
         def do_GET(self):  # noqa: N802
-            host = (self.headers.get("Host") or "").rsplit(":", 1)[0] if not (self.headers.get("Host") or "").startswith("[") else "[::1]"
-            if host not in LOCAL_HOSTS:
+            if not self._local():
                 return self._send(403, "Forbidden".encode(), "text/plain; charset=utf-8")
             path = urllib.parse.urlsplit(self.path).path
             if path == "/":
                 return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            if path == "/api/intake":
+                try:
+                    cfg = project.load(home) if inside(home, CONFIG).exists() else None
+                except core.Problem:
+                    cfg = None
+                return self._json(200, {"token": token, "exists": cfg is not None, "scan": intake.scan(home), "form": intake.to_form(cfg)})
             if path == "/healthz":
                 return self._send(200, b"ok", "text/plain")
             if path == "/api/model":
@@ -160,17 +201,25 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:
 .ev{display:grid;grid-template-columns:5.2rem 6rem 1fr;gap:.5rem;padding:.25rem 0;border-bottom:1px dashed var(--line);font-size:.85rem}.ev:last-child{border:0}
 .sys{display:flex;align-items:center;gap:.5rem;padding:.2rem 0}.banner{display:none;background:var(--badbg);color:var(--bad);padding:.5rem 1.4rem;font-weight:600}
 ul{margin:.2rem 0;padding-left:1.2rem}li{margin:.15rem 0}.kv{display:grid;grid-template-columns:auto 1fr;gap:.2rem .8rem}.kv b{font-weight:600}
+.tabs{display:flex;gap:.3rem;padding:.5rem 1.4rem 0;background:var(--card);border-bottom:1px solid var(--line)}.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:.4rem .9rem;background:none;font-weight:600;color:var(--mute)}
+.tabs button.on{color:var(--ink);border-color:var(--info)}.stack{display:grid;gap:1rem}.two{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.fld{display:flex;flex-direction:column;gap:.15rem;margin:.35rem 0}.fld span{font-size:.78rem;font-weight:600;color:var(--mute)}.fld small{color:var(--mute)}.fld.chk{flex-direction:row;align-items:center}
+input:not([type=checkbox]),textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:.35rem .5rem;width:100%}
+.sub{border:1px dashed var(--line);border-radius:8px;padding:.5rem .8rem;margin:.5rem 0}.hit{padding:.2rem 0}.ck{padding:.15rem 0}.res{padding:.5rem .7rem;border-radius:6px;margin:.5rem 0}.res.ok{background:var(--okbg);color:var(--ok)}.res.bad{background:var(--badbg);color:var(--bad)}
+button.primary{background:var(--info);color:#fff;border-color:var(--info);padding:.35rem .9rem}
 </style>
 <div class="banner" id="banner">サーバーに接続できません。`cm serve` が止まっていないか確認してください。</div>
 <header><h1 id="sys">code-modernization</h1><div class="goal" id="goal"></div><div class="live"><span class="dot" id="dot"></span><span id="stamp">接続中…</span></div></header>
-<main>
+<nav class="tabs"><button id="tab-dash" class="on" onclick="show('dash')">ダッシュボード</button><button id="tab-intake" onclick="show('intake')">取り込み・設定</button></nav>
+<main id="intakeView" style="display:none"></main>
+<main id="dash">
 <div class="row">
  <div class="card"><h2>進捗</h2><div class="big" id="prog">—</div><div class="bar" id="bar"></div>
   <div class="legend"><span><b class="b-proven"></b>証明済み</span><span><b class="b-done"></b>検収済み</span><span><b class="b-wip"></b>作業中</span></div></div>
  <div class="card"><h2>次の操作</h2><div id="next"></div></div>
  <div class="card"><h2>システム</h2><div id="systems"></div><h2 style="margin-top:.8rem">旧コード</h2><div id="seal"></div></div>
 </div>
-<div class="card"><h2>機能（クリックで詳細）</h2><table><thead><tr><th>ID</th><th>機能</th><th>流れ</th><th>証明</th><th>状況</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="card"><h2>機能（クリックで詳細）</h2><table><thead><tr><th>ID</th><th>機能</th><th>流れ</th><th>証明</th><th>状況</th><th>コマンド</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="row">
  <div class="card"><h2>動き（新しい順）</h2><div id="events"></div></div>
  <div class="card"><h2>概況</h2><div id="assess"></div></div>
@@ -188,6 +237,7 @@ function verdictChip(v){if(!v)return chip('未検証','none');return v==='PROVEN
 function pipe(stage){const i=stage==='decide'?2:STAGES.indexOf(stage);return el('div',{class:'pipe',title:LABEL[stage]||stage},STAGES.map((s,k)=>el('span',{class:stage==='done'?'fin':k<i?'on':k===i?'now':''})))}
 function time(t){return t?t.slice(11,19):''}
 function render(m){
+ if(!m.error&&!m.system&&!autoShown){autoShown=true;show('intake')}
  if(m.error){$('sys').textContent='エラー';$('notes').replaceChildren(el('div',null,m.error));return}
  $('sys').textContent=m.system||'未設定';$('goal').textContent=m.goal||'';
  const c=m.counts||{total:0,done:0,proven:0},pr=c.proven||0,dn=(c.done||0)-pr,wip=(c.total||0)-(c.done||0),T=c.total||1;
@@ -201,8 +251,8 @@ function render(m){
  for(const f of m.features||[]){
   const p=f.proof,o=open.has(f.id);
   tb.append(el('tr',{class:'f'+(o?' open':''),onclick:()=>{o?open.delete(f.id):open.add(f.id);render(JSON.parse(last))}},
-   el('td',null,f.id),el('td',null,f.name),el('td',null,pipe(f.stage)),el('td',null,verdictChip(p&&p.verdict)),el('td',{class:'mute'},LABEL[f.stage]+'：'+f.detail)));
-  if(o)tb.append(el('tr',{class:'open'},el('td',{colspan:5},detail(f))));
+   el('td',null,f.id),el('td',null,f.name),el('td',null,pipe(f.stage)),el('td',null,verdictChip(p&&p.verdict)),el('td',{class:'mute'},LABEL[f.stage]+'：'+f.detail),el('td',null,f.command?el('button',{title:f.command,onclick:ev=>{ev.stopPropagation();navigator.clipboard&&navigator.clipboard.writeText(f.command);ev.target.textContent='コピー済み'}},'コピー'):'—')));
+  if(o)tb.append(el('tr',{class:'open'},el('td',{colspan:6},detail(f))));
  }
  $('events').replaceChildren(...(m.events||[]).slice(0,20).map(e=>el('div',{class:'ev'},el('span',{class:'mute'},time(e.time)),el('span',null,chip(e.cmd+(e.id?' '+e.id:''),e.code>0?'fail':'info')),el('span',null,e.note||e.error||(e.code>0?'終了コード '+e.code:'完了')))));
  if(!(m.events||[]).length)$('events').textContent='まだ動きがありません。';
@@ -235,6 +285,65 @@ async function tick(){
   $('stamp').textContent='更新 '+time(m.generatedAt)+'（2 秒ごと）'}
  catch(e){$('banner').style.display='block';$('dot').className='dot off';$('stamp').textContent='切断'}
 }
+let tab='dash',IN=null,TOKEN='',FORM=null,RESULT=null,autoShown=false;
+function show(t){tab=t;$('dash').style.display=t==='dash'?'':'none';$('intakeView').style.display=t==='intake'?'':'none';
+ $('tab-dash').className=t==='dash'?'on':'';$('tab-intake').className=t==='intake'?'on':'';if(t==='intake'&&!IN)loadIntake()}
+async function loadIntake(){try{const r=await fetch('/api/intake',{cache:'no-store'});IN=await r.json();TOKEN=IN.token;FORM=IN.form;drawIntake()}catch(e){IN=null}}
+function inp(obj,key,label,ph,area,help){const i=el(area?'textarea':'input',{placeholder:ph||'',rows:area?'3':'1'});i.value=obj[key]||'';i.oninput=()=>{obj[key]=i.value};
+ return el('label',{class:'fld'},el('span',null,label),i,help?el('small',null,help):null)}
+function chk(obj,key,label){const i=el('input',{type:'checkbox'});i.checked=!!obj[key];i.onchange=()=>{obj[key]=i.checked};return el('label',{class:'fld chk'},i,' ',label)}
+function compCard(c,side){
+ const legacy=side==='legacy';
+ const card=el('div',{class:'sub'},
+  el('div',{class:'two'},inp(c,'id','名前（英数字）','old-web'),inp(c,'path',legacy?'旧コードの場所（この作業フォルダからの相対）':'新コードの場所','legacy/old-web')),
+  el('div',{class:'two'},inp(c,'stack','技術とバージョン','言語・フレームワーク・版'),inp(c,'url',legacy?'動いている旧システムの URL（ベースのみ）':'新システムを動かす URL','http://localhost:8080')),
+  el('div',{class:'two'},inp(c,'start','起動コマンド（任意）','コマンドと引数。空白を含む部分は "" で囲む'),inp(c,'reset','データのリセットコマンド（テスト環境のみ）','')),
+  legacy?el('div',null,chk(c,'testOnly','この URL はテスト環境で、更新してよい'),inp(c,'entryPaths','巡回の入口 path（任意・1 行 1 件）','/ で始まる path',true)):
+         el('div',{class:'two'},inp(c,'test','試験コマンド','コマンドと引数'),inp(c,'testReports','試験の報告ファイル（glob、1 行 1 件）','',true)),
+  el('button',{onclick:()=>{FORM.components=FORM.components.filter(x=>x!==c);drawIntake()}},'この行を削除'));
+ return card}
+function fillSide(path,side){const c=FORM.components.find(x=>x.side===side&&!x.path)||(()=>{const n={id:side==='legacy'?'old-'+FORM.components.length:'new-'+FORM.components.length,side,path:'',stack:'',url:'',testOnly:false,start:'',reset:'',test:'',testReports:'',entryPaths:''};FORM.components.push(n);return n})();c.path=path;drawIntake()}
+function drawIntake(){
+ const v=$('intakeView'),f=FORM,sc=IN.scan,box=el('div',{class:'stack'});
+ box.append(el('div',{class:'card'},el('h2',null,'取り込み（関門 G1）— 最初に 1 回'),
+  el('div',null,'旧コード・設計書・動いている旧システムの URL・新コードの場所を入力します。保存すると、設定と AGENTS.md（CLAUDE.md から参照）を作ります。'),
+  el('div',{class:'mute'},'パスワードや鍵は入力しません。データベースとログインは、値ではなく環境変数の名前だけを書きます。'+(IN.exists?'（既に設定があります。変更して保存できます。手書きの AGENTS.md の文章は残ります）':''))));
+ const hits=el('div');
+ if(sc.repos.length||sc.documents.length){
+  hits.append(el('h2',null,'作業フォルダで見つかったもの'));
+  for(const r of sc.repos)hits.append(el('div',{class:'hit'},el('code',null,r.path),' ',el('span',{class:'mute'},(r.git?'Git ':'')+r.markers.join(' ')),' ',
+   el('button',{onclick:()=>fillSide(r.path,'legacy')},'旧に使う'),' ',el('button',{onclick:()=>fillSide(r.path,'target')},'新に使う')));
+  for(const d of sc.documents)hits.append(el('div',{class:'hit'},el('code',null,d.path),' ',el('span',{class:'mute'},d.count+' 件の資料'),' ',
+   el('button',{onclick:()=>{const a=f.documents.split(String.fromCharCode(10)).filter(Boolean);if(!a.includes(d.path))a.push(d.path);f.documents=a.join(String.fromCharCode(10));drawIntake()}},'設計資料に追加')))}
+ else hits.append(el('div',{class:'mute'},'リポジトリや資料はまだ見つかっていません。場所は手で入力できます。'));
+ box.append(el('div',{class:'card'},hits));
+ box.append(el('div',{class:'card'},el('h2',null,'システム'),el('div',{class:'two'},inp(f,'system','システム名（英数字・ハイフン）','my-system'),inp(f,'goal','移行の目的','例: 旧技術から新技術へ。画面の挙動は変えない'))));
+ for(const side of ['legacy','target']){
+  const sec=el('div',{class:'card'},el('h2',null,side==='legacy'?'旧システム（読み取り専用）':'新システム（移行先）'));
+  for(const c of f.components.filter(x=>x.side===side))sec.append(compCard(c,side));
+  sec.append(el('button',{onclick:()=>{f.components.push({id:(side==='legacy'?'old-':'new-')+(f.components.length+1),side,path:'',stack:'',url:'',testOnly:false,start:'',reset:'',test:'',testReports:'',entryPaths:''});drawIntake()}},'＋ '+(side==='legacy'?'旧':'新')+'コンポーネントを追加'));
+  box.append(sec)}
+ box.append(el('div',{class:'card'},el('h2',null,'設計書・制約'),
+  inp(f,'documents','設計書・資料の場所（1 行 1 件。無ければ空）','documents/基本設計書',true,'無い場合は、コードと実動作から機能を推定します。'),
+  inp(f,'constraints','制約・規約（1 行 1 件）','触ってはいけない範囲、命名規則、使えない技術、文字コード、日付・金額の扱いなど',true)));
+ box.append(el('div',{class:'card'},el('h2',null,'データベースとログイン（環境変数の名前だけ）'),
+  el('div',{class:'two'},inp(f.database,'kind','データベースの種類','種類・版'),inp(f.database,'url','接続先を入れた環境変数名','DB_URL')),
+  el('div',{class:'two'},inp(f.database,'user','ユーザーの環境変数名','DB_USER'),inp(f.database,'password','パスワードの環境変数名','DB_PASSWORD')),
+  el('div',{class:'two'},inp(f.login,'user','試験用ログイン ID の環境変数名','APP_USER'),inp(f.login,'password','試験用パスワードの環境変数名','APP_PASSWORD'))));
+ const out=el('div',{id:'intakeOut'});
+ box.append(el('div',{class:'card'},el('button',{class:'primary',onclick:()=>run('check')},'点検する（ファイルは書きません）'),' ',el('button',{class:'primary',onclick:()=>run('apply')},'保存して AGENTS.md を作る'),out));
+ v.replaceChildren(box);drawResult()}
+function drawResult(){const out=$('intakeOut');if(!out||!RESULT)return;out.replaceChildren();
+ if(RESULT.error)out.append(el('div',{class:'res bad'},RESULT.error));
+ for(const k of RESULT.checks||[])out.append(el('div',{class:'ck'},chip({ok:'OK',warn:'注意',fail:'要対応',info:'情報'}[k.level],k.level==='ok'?'ok':k.level==='fail'?'fail':k.level==='warn'?'warn':'info'),' ',k.text));
+ if(RESULT.system){out.append(el('div',{class:'res ok'},'保存しました: '+RESULT.files.join('、')+'（有効なパック: '+(RESULT.activePacks.join('、')||'なし')+'）'));
+  out.append(el('div',null,'次の操作: ',el('code',null,'/code-modernization:modernize-discover'),' ',el('button',{onclick:()=>navigator.clipboard&&navigator.clipboard.writeText('/code-modernization:modernize-discover')},'コピー')));
+  for(const [id,qs] of Object.entries(RESULT.morePacksQuestions||{}))if(qs.length)out.append(el('div',null,el('b',null,id+' の追加の質問'),el('ul',null,qs.map(q=>el('li',null,q)))))}}
+async function run(kind){RESULT={checks:[{level:'info',text:'実行中…'}]};drawResult();
+ try{const r=await fetch('/api/intake/'+kind,{method:'POST',headers:{'Content-Type':'application/json','X-CM-Token':TOKEN},body:JSON.stringify(FORM)});RESULT=await r.json();
+  if(kind==='apply'&&!RESULT.error){IN.exists=true;lastV='';tick()}}catch(e){RESULT={error:'送信できませんでした。cm serve が動いているか確認してください。'}}
+ drawResult()}
+
 tick();setInterval(tick,2000);
 </script></html>
 """

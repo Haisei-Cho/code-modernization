@@ -99,6 +99,12 @@ def guide_block(cfg: dict, packs: list[dict]) -> str:
              "- 機能（`analysis/features.json`）の単位で進める。基準は動いている旧システムの観測。",
              "- 判定は `cm` が計算する。報告を事実にする前に `cm` で検査する。",
              "- 迷ったら `/code-modernization:modernize-status`。"]
+    if cfg.get("database"):
+        db = cfg["database"]
+        names = "、".join(f"{k}={v['env']}" for k, v in db.items() if isinstance(v, dict))
+        rows += ["", "## データベース", f"- 種類: {db.get('kind') or '未記入'}", f"- 接続情報は環境変数から読む（値は書かない）: {names or '未記入'}"]
+    if cfg.get("login"):
+        rows += ["", "## ログイン（試験用）", "- " + "、".join(f"{k}={v['env']}" for k, v in cfg["login"].items()) + "（環境変数の名前。値は書かない）"]
     if packs:
         rows += ["", "## 有効なパック"] + [f"- {p['id']} {p['version']}（{p['title']}）" for p in packs]
     if cfg.get("documents"):
