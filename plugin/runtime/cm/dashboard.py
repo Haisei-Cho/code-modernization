@@ -125,7 +125,7 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
     for path, module in modules.items():
         module["lines"] = _module_lines(home, roots, path.partition("#")[0])
     model["modules"] = modules
-    model["edges"] = [e for e in graph["edges"] if e["from"] in modules and
+    model["edges"] = [{k: e[k] for k in ("from", "to", "kind")} for e in graph["edges"] if e["from"] in modules and
                       ((e["kind"] in features.FOLLOW and e["to"] in modules)
                        or (e["kind"] in features.DATA and core.is_resource(e["to"])))]
 

@@ -145,6 +145,7 @@ def _detect(home, a):
 
 
 def _evidence(home, a):
+    require(not a.source.startswith("pack:"), "出典 pack: は検出スクリプト（cm detect）の結果のためのものです。--source には agent の名前などを指定してください。")
     cfg = project.load(home)
     result = packs.normalise(home, project.component(cfg, a.component, "legacy"), data(a.file), source=a.source)
     save(inside(home, EVIDENCE / f"agent-{uuid.uuid4().hex[:10]}.json"), result)
@@ -205,7 +206,9 @@ def _features(home, a):
         out({"features": rows, "shared": shared, "needsReview": [f["id"] for f in features.pending_review(doc)]})
     else:
         for r in rows:
-            print(f"{r['id']} [{r['status']}/{r['evidence']}] {r['name']} — モジュール {len(r['modules'])}、共有 {len(r['shared'])}")
+            only = len(r["agentOnly"]["modules"])
+            print(f"{r['id']} [{r['status']}/{r['evidence']}] {r['name']} — モジュール {len(r['modules'])}"
+                  + (f"（agent の報告だけによるもの {only}）" if only else "") + f"、共有 {len(r['shared'])}")
     return 0
 
 
