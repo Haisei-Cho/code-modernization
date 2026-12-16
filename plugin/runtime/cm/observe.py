@@ -21,6 +21,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import env as envfile
 from . import project
 from .core import Problem, digest, identifier, inside, require, save, write_text
 from .packs import valid_rule
@@ -145,7 +146,10 @@ def apply_rules(text: str, rules: list[dict], where: str) -> str:
 
 
 def _env() -> dict:
-    return {k: v for k, v in os.environ.items() if k.upper() in ENV_NAMES}
+    """The system's own variables, plus the names in the Home's .env and the names the configuration uses."""
+    keep = {k: v for k, v in os.environ.items() if k.upper() in ENV_NAMES}
+    keep.update({k: os.environ[k] for k in envfile.passed if os.environ.get(k)})
+    return keep
 
 
 def run_process(home: Path, comp: dict, argv: list[str], what: str, timeout: int = 600) -> subprocess.CompletedProcess:

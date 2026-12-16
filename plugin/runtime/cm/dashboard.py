@@ -390,7 +390,8 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                     cfg = project.load(home) if inside(home, CONFIG).exists() else None
                 except core.Problem:
                     cfg = None
-                return self._json(200, {"token": token, "exists": cfg is not None, "scan": intake.scan(home), "form": intake.to_form(cfg)})
+                form = intake.to_form(cfg) if cfg is not None else intake.draft(home)["form"]  # nothing saved yet: what the folder suggests
+                return self._json(200, {"token": token, "exists": cfg is not None, "scan": intake.scan(home), "form": form})
             if path == "/healthz":
                 return self._send(200, b"ok", "text/plain")
             if path == "/api/model":

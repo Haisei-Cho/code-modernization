@@ -6,11 +6,14 @@ import re
 import urllib.parse
 from pathlib import Path
 
+from . import env as envfile
 from .core import CONFIG, Problem, identifier, inside, read, require, save, write_text
 
 MARK_BEGIN = "<!-- code-modernization begin -->"
 MARK_END = "<!-- /code-modernization -->"
-COMMANDS = {"analyze", "build", "start", "test", "reset", "observe", "batch", "canary"}
+COMMANDS = {"start", "test", "reset", "observe", "batch"}
+# No longer read: cm runs the canary itself, and nothing ever ran analyze/build or read a component's kind.
+OBSOLETE_COMMANDS = {"analyze", "build", "canary"}
 SECRET_WORD = re.compile(r"(?i)(?:^|[^a-z0-9])(?:password|passwd|pwd|secret|token|api[-_]?key|authorization|cookie)(?:$|[^a-z0-9])")
 SECRET_VALUE = re.compile(r"(?i)(?:password|passwd|secret|token|api[-_]?key)\s*[:=]\s*[^\s,;]+|://[^\s/@]+:[^\s/@]*@|-----BEGIN [A-Z ]*PRIVATE KEY")
 
@@ -36,15 +39,25 @@ def no_secrets(value, where="config") -> None:
         require(not SECRET_VALUE.search(value), f"認証情報と思われる値が含まれているため、受け付けません（{where}）。環境変数名で指定してください。")
 
 
+def system_name(value: object) -> str:
+    """The system's name is only shown (AGENTS.md, the pages), so any one line of text will do."""
+    require(isinstance(value, str) and value.strip() and len(value) <= 80 and value.isprintable(),
+            f"システム名は 1 行・80 文字以内で指定してください: {value!r}")
+    return value.strip()  # type: ignore[union-attr]
+
+
 def validate(home: Path, cfg: dict) -> dict:
     require(isinstance(cfg, dict) and cfg.get("version") == 1, "設定のバージョンが不正です（version: 1）。")
     no_secrets(cfg)
-    identifier(cfg.get("system"))
+    cfg["system"] = system_name(cfg.get("system"))
     comps = cfg.get("components", [])
     require(isinstance(comps, list), "components は配列にしてください。")
     seen: set[str] = set()
     for c in comps:
         require(isinstance(c, dict), "components の要素が不正です。")
+        c.pop("kind", None)
+        for name in OBSOLETE_COMMANDS & set(c.get("commands") or {}):
+            c["commands"].pop(name)
         key = identifier(c.get("id")).casefold()
         require(key not in seen, f"コンポーネント ID が重複しています: {c['id']}")
         seen.add(key)
@@ -69,6 +82,12 @@ def validate(home: Path, cfg: dict) -> dict:
     for name in ("documents", "trustedPacks", "constraints"):
         require(isinstance(cfg.get(name, []), list) and all(isinstance(x, str) for x in cfg.get(name, [])),
                 f"{name} は文字列の配列にしてください。")
+    answers = cfg.get("packAnswers", [])
+    require(isinstance(answers, list) and all(isinstance(a, dict) and set(a) == {"pack", "question", "answer"}
+                                              and all(isinstance(v, str) for v in a.values()) for a in answers),
+            "packAnswers は {pack, question, answer}（文字列）の配列にしてください。")
+    for name in envfile.names(cfg):
+        require(envfile.NAME.fullmatch(name), f"環境変数名が不正です: {name!r}")
     return cfg
 
 
@@ -95,7 +114,9 @@ def guide_block(cfg: dict, packs: list[dict]) -> str:
     rows = [f"# {cfg['system']}", "", cfg.get("goal", "") or "目的: 未記入", "", "## リポジトリ構成"]
     for c in cfg["components"]:
         role = "旧側・読み取り専用" if c["side"] == "legacy" else "新側"
-        rows.append(f"- {c['id']}（{role}） `{c['path']}/` {c.get('stack', '')}".rstrip())
+        found = "、".join(p["id"] for p in packs if c["id"] in p.get("components", []))
+        stack = c.get("stack", "") or (f"（パックが判定: {found}）" if found else "")
+        rows.append(f"- {c['id']}（{role}） `{c['path']}/` {stack}".rstrip())
         if c.get("url"):
             rows.append(f"  - 動作確認 URL: {c['url']}" + ("（テスト環境・リセット可）" if c.get("testOnly") else ""))
     rows += ["", "## 作業ルール",
@@ -103,18 +124,22 @@ def guide_block(cfg: dict, packs: list[dict]) -> str:
              "- 機能（`analysis/features.json`）単位で進める。ベースラインは、動いている旧システムを観測して作る。",
              "- 判定は `cm` が計算する。エージェントの報告は、`cm` で検証してから事実として扱う。",
              "- 迷ったら `/code-modernization:modernize-status`。"]
-    if cfg.get("database"):
-        db = cfg["database"]
-        names = "、".join(f"{k}={v['env']}" for k, v in db.items() if isinstance(v, dict))
-        rows += ["", "## データベース", f"- 種類: {db.get('kind') or '未記入'}", f"- 接続情報は環境変数から読む（値は書かない）: {names or '未記入'}"]
-    if cfg.get("login"):
-        rows += ["", "## ログイン（テスト用）", "- " + "、".join(f"{k}={v['env']}" for k, v in cfg["login"].items()) + "（環境変数の名前。値は書かない）"]
+    if cfg.get("constraints"):
+        rows += ["", "## ルール・注意事項"] + [f"- {x}" for x in cfg["constraints"]]
+    db, login = cfg.get("database") or {}, cfg.get("login") or {}
+    if db or login:
+        rows += ["", "## 環境変数（値は .env か環境変数に置く。ここには名前だけを書く）"]
+        refs = lambda d: "、".join(v["env"] for v in d.values() if isinstance(v, dict))  # noqa: E731
+        if db:
+            rows.append(f"- データベース（{db.get('kind') or '種類は未記入'}）: {refs(db) or '名前は未記入'}")
+        if login:
+            rows.append(f"- テスト用ログイン: {refs(login)}")
     if packs:
         rows += ["", "## 有効なパック"] + [f"- {p['id']} {p['version']}（{p['title']}）" for p in packs]
     if cfg.get("documents"):
         rows += ["", "## 設計資料"] + [f"- `{d}`" for d in cfg["documents"]]
-    if cfg.get("constraints"):
-        rows += ["", "## 制約"] + [f"- {x}" for x in cfg["constraints"]]
+    if cfg.get("packAnswers"):
+        rows += ["", "## パックの質問への回答"] + [f"- {a['pack']}: {a['question']}\n  - {a['answer']}" for a in cfg["packAnswers"]]
     return "\n".join(rows)
 
 
@@ -128,16 +153,46 @@ def managed(path: Path, body: str, begin: str = MARK_BEGIN, end: str = MARK_END)
     return old + ("\n\n" if old else "") + block + "\n"
 
 
-def init(home: Path, answers: dict, packs: list[dict] | None = None) -> dict:
-    """Write the config from the person's answers and refresh AGENTS.md. Never overwrites a different system."""
+def merge_components(old: list, new: list) -> list:
+    """Each component of ``new`` updates the one with its id (its commands one by one; null removes a key), or is added.
+    Components that ``new`` does not name stay as they were."""
+    result = [dict(c) for c in old]
+    for item in new:
+        require(isinstance(item, dict) and isinstance(item.get("id"), str), "components の要素には id が必要です。")
+        at = next((i for i, c in enumerate(result) if c.get("id") == item["id"]), None)
+        base = result[at] if at is not None else {}
+        merged = {**base, **item}
+        if isinstance(item.get("commands"), dict):
+            merged["commands"] = {**(base.get("commands") or {}), **item["commands"]}
+            merged["commands"] = {k: v for k, v in merged["commands"].items() if v is not None}
+        merged = {k: v for k, v in merged.items() if v is not None}
+        if at is None:
+            result.append(merged)
+        else:
+            result[at] = merged
+    return result
+
+
+def init(home: Path, answers: dict, packs: list[dict] | None = None, *, whole: bool = False) -> dict:
+    """Write the config from the answers and refresh AGENTS.md. Never overwrites a different system.
+
+    The answers' components update the saved ones by id (an agent can register the new side's commands alone); with
+    ``whole`` (the page's form, which always sends every component) they replace them."""
     old = read(inside(home, CONFIG))
     cfg = {"version": 1, "components": [], "documents": [], "trustedPacks": [], "constraints": [], **(old or {}), **answers}
-    require(not old or old.get("system") == cfg.get("system"), "別のシステムの設定がすでにあります。")
+    if old and "components" in answers and not whole:
+        cfg["components"] = merge_components(old.get("components", []), answers["components"])
+    require(not old or old.get("system") == system_name(cfg.get("system")), "別のシステムの設定がすでにあります。")
     validate(home, cfg)
     save(inside(home, CONFIG), cfg)
     path = inside(home, "AGENTS.md")
     write_text(path, managed(path, guide_block(cfg, packs or [])))
     ignore = inside(home, ".gitignore")
-    ignored = ["/.modernize/state/", "/migration/*/observed/", "/REPORT.html"] + [f"/{c['path'].strip('/')}/" for c in cfg["components"]]
+    ignored = ["/.modernize/state/", "/migration/*/observed/", "/REPORT.html", "/" + envfile.FILE.as_posix()]
+    ignored += [f"/{c['path'].strip('/')}/" for c in cfg["components"]]
     write_text(ignore, managed(ignore, "\n".join(ignored), "# code-modernization begin", "# code-modernization end"))
+    example = inside(home, envfile.EXAMPLE)
+    if envfile.names(cfg) or example.exists():
+        write_text(example, managed(example, envfile.example(cfg), "# code-modernization begin", "# code-modernization end"))
+    envfile.load(home)
     return cfg

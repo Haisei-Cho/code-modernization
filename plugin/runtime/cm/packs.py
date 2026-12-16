@@ -17,7 +17,7 @@ BUILTIN = Path(__file__).resolve().parents[2] / "skills"
 LOCAL = ".github/skills"
 PHASES = ("discover", "baseline", "migrate", "verify", "harden")
 APPLIES = ("url", "location", "body")
-KEYS = {"schema", "id", "version", "side", "title", "detect", "phases", "questions", "normalize", "requires", "tools"}
+KEYS = {"schema", "id", "version", "side", "title", "detect", "phases", "questions", "normalize", "requires", "tools", "canary"}
 DETECT_SECONDS = 180  # a detector's time limit unless its pack sets tools.detectTimeout
 CHECK_SECONDS = 60
 
@@ -58,6 +58,30 @@ def valid_rule(rule: object) -> bool:
         return False
 
 
+def canary_problems(canary: object) -> list[str]:
+    """``canary`` (new side): rules that change one line of the new code ({find: regex, replace}), and the files they
+    apply to (``files`` / ``exclude`` globs relative to the component, ``skip``: a regex for lines left alone)."""
+    if canary is None:
+        return []
+    if not isinstance(canary, dict) or not set(canary) <= {"rules", "files", "exclude", "skip"}:
+        return ["canary は rules / files / exclude / skip のオブジェクトにしてください。"]
+    problems = []
+    for key in ("files", "exclude"):
+        if not (isinstance(canary.get(key, []), list) and all(isinstance(g, str) and g for g in canary.get(key, []))):
+            problems.append(f"canary.{key} は glob の配列にしてください。")
+    patterns = [canary["skip"]] if "skip" in canary else []
+    rules = canary.get("rules", [])
+    if not isinstance(rules, list) or not all(isinstance(r, dict) and set(r) == {"find", "replace"} and all(isinstance(v, str) for v in r.values())
+                                              for r in rules):
+        return problems + ["canary.rules は {find, replace}（文字列）の配列にしてください。"]
+    for pattern in patterns + [r["find"] for r in rules]:
+        try:
+            re.compile(pattern)
+        except (re.error, TypeError):
+            problems.append(f"canary に不正な正規表現があります: {pattern}")
+    return problems
+
+
 def check(home: Path) -> list[str]:
     """Every problem in every pack (a malformed pack is reported, not fatal)."""
     problems: list[str] = []
@@ -85,6 +109,7 @@ def check(home: Path) -> list[str]:
         for rule in pack.get("normalize", []):
             if not valid_rule(rule):
                 problems.append(f"{name}: 不正な正規化ルールがあります: {rule.get('name', rule) if isinstance(rule, dict) else rule}")
+        problems += [f"{name}: {p}" for p in canary_problems(pack.get("canary"))]
         for key, what in (("detect", "検出スクリプト"), ("check", "事前チェックのスクリプト")):
             tool = (pack.get("tools") or {}).get(key)
             if tool and not (folder / tool).is_file():

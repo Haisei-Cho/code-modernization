@@ -14,7 +14,7 @@ LABEL = {"baseline": "ベースライン確定", "migrate": "実装", "verify": 
 
 HINTS = {"tests": "commands.test と testReports を登録してください", "rules": "シナリオに、確認する業務ルールの ID（rules）を付けてください",
          "same": "差異を修正するか、理由を記録して受け入れてください（`cm accept`）", "fresh": "`cm probe` で、ベースラインにない入力を 10 ステップ以上、旧と新で比較してください",
-         "canary": "commands.canary を登録してください（実装を意図的に壊し、テストが失敗するかを確認します）", "untouched": "旧コードの変更を確認してください（`cm doctor`）",
+         "canary": "この機能の誤りで失敗するテストを追加して、`cm verify` をやり直してください", "untouched": "旧コードの変更を確認してください（`cm doctor`）",
          "baseline": "ベースラインを取り直してください（`cm baseline`）"}
 
 

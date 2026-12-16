@@ -122,3 +122,17 @@ def test_a_pack_s_scripts_must_exist(home: Home):
     home.file(".github/skills/pack-tools/scripts/detect.py", "print('[]')\n")
     result = home.cm("packs", "check")
     assert result.code == 2 and "事前チェックのスクリプトがありません: scripts/check.py" in result.err
+
+
+def test_a_new_side_pack_s_canary_rules_are_checked(home: Home):
+    canary = {"files": ["**/*.java"], "skip": "(", "rules": [{"find": "==", "replace": "!="}, {"find": "[", "replace": "x"}]}
+    home.json_file(".github/skills/pack-mut/pack.json", {"schema": 1, "id": "mut", "version": "1.0.0", "side": "target", "title": "M",
+                                                        "detect": {"stack": ["mutlang"]}, "canary": canary})
+    home.file(".github/skills/pack-mut/SKILL.md", "---\nname: pack-mut\n---\n")
+    result = home.cm("packs", "check")
+    assert result.code == 2 and "不正な正規表現があります: (" in result.err and "不正な正規表現があります: [" in result.err
+    canary.update(skip="^#", rules=[{"find": "=="}])
+    home.json_file(".github/skills/pack-mut/pack.json", {"schema": 1, "id": "mut", "version": "1.0.0", "side": "target", "title": "M",
+                                                        "detect": {"stack": ["mutlang"]}, "canary": canary})
+    result = home.cm("packs", "check")
+    assert result.code == 2 and "canary.rules" in result.err

@@ -1,4 +1,4 @@
-"""The intake form of the live page (gate G1): scan, check, apply, and who is allowed to post."""
+"""Intake (gate G1): what the folder suggests, the form of the live page (check, apply, who may post), and .env."""
 
 from __future__ import annotations
 
@@ -10,19 +10,27 @@ from pathlib import Path
 
 import pytest
 
-from cm import core, dashboard, intake
+from cm import cli, core, dashboard, env, intake
 
 
 def form(**over) -> dict:
     base = {"system": "shop", "goal": "旧から新へ", "documents": "documents", "constraints": "旧コードは触らない\n文字コードは UTF-8",
             "database": {"kind": "sql", "url": "DB_URL", "user": "DB_USER", "password": "DB_PASSWORD"}, "login": {"user": "APP_USER", "password": "APP_PASSWORD"},
             "components": [
-                {"id": "old-web", "side": "legacy", "path": "legacy/web", "stack": "old", "url": "http://localhost:18080", "testOnly": True,
-                 "start": 'run-old "with space" 1', "reset": "reset-old", "test": "", "testReports": "", "entryPaths": "/a\n/b"},
-                {"id": "new-web", "side": "target", "path": "modernized/web", "stack": "new", "url": "", "testOnly": False,
-                 "start": "", "reset": "", "test": "run-tests", "testReports": "target/*.xml", "entryPaths": ""}]}
+                {"id": "old-web", "side": "legacy", "path": "legacy/web", "stack": "old", "artifacts": "", "url": "http://localhost:18080",
+                 "entryPaths": "/a\n/b", "start": 'run-old "with space" 1', "testOnly": True, "reset": "reset-old"},
+                {"id": "new-web", "side": "target", "path": "modernized/web", "stack": "new"}],
+            "packAnswers": []}
     base.update(over)
     return base
+
+
+@pytest.fixture(autouse=True)
+def nothing_answers(monkeypatch):
+    """The form's URLs point nowhere; on Windows a refused connection to localhost takes four seconds. Say so at once."""
+    from cm import observe
+
+    monkeypatch.setattr(observe, "is_up", lambda url: False)
 
 
 @pytest.fixture
@@ -53,20 +61,89 @@ def test_apply_writes_config_and_agents_md_and_keeps_the_persons_own_text(home: 
     text = (home / "AGENTS.md").read_text(encoding="utf-8")
     assert preview["agents"] in text and preview["activePacks"] == result["activePacks"]
     assert "大事な話" in text and "DB_PASSWORD" in text and "旧コードは触らない" in text and "hunter2" not in text
+    # saved, then checked: the new code does not exist yet and that is fine; the old code is not recorded until the baseline
+    rows = {r["id"]: r for r in result["doctor"]["checks"]}
+    assert rows["new-web-path"]["level"] == "ok" and "modernize-migrate" in rows["new-web-path"]["text"]
+    assert rows["old-web-start"]["level"] == "ok" and "記録はまだありません" in rows["seal"]["text"]
     # the form shows the saved configuration back, so it can be edited
     again = intake.to_form(core.read(home / ".modernize/config.json"))
     assert again["components"][0]["start"] == 'run-old "with space" 1' and again["database"]["user"] == "DB_USER"
 
 
 def test_editing_keeps_the_settings_the_form_does_not_show(home: Path):
+    """The new side's commands are the agent's (registered with the new project): saving the form never drops them."""
     intake.apply(home, form())
     path = home / ".modernize/config.json"
     cfg = json.loads(path.read_text(encoding="utf-8"))
-    cfg["components"][1]["commands"]["canary"] = ["break-it"]
+    cfg["components"][1].update(url="http://localhost:9090", testReports=["target/*.xml"], commands={"test": ["run-tests"]})
+    cfg["components"][0]["commands"]["observe"] = ["dump"]
     path.write_text(json.dumps(cfg), encoding="utf-8")
     intake.apply(home, form(goal="目的を変えた"))
     cfg = json.loads(path.read_text(encoding="utf-8"))
-    assert cfg["goal"] == "目的を変えた" and cfg["components"][1]["commands"]["canary"] == ["break-it"]
+    new = cfg["components"][1]
+    assert cfg["goal"] == "目的を変えた" and new["commands"] == {"test": ["run-tests"]} and new["url"] == "http://localhost:9090"
+    assert new["testReports"] == ["target/*.xml"] and cfg["components"][0]["commands"]["observe"] == ["dump"]
+
+
+def test_the_folder_suggests_the_answers_before_anyone_is_asked(home: Path):
+    found = intake.draft(home)
+    legacy, target = found["form"]["components"]
+    assert found["form"]["system"] == home.name and legacy["path"] == "legacy/web" and target["path"] == "modernized/web"
+    assert found["form"]["documents"] == "documents" and found["answers"]["documents"] == ["documents"]
+    assert "old-web: 稼働中の旧システムの URL" in found["missing"] and "new-web: 新側の技術とバージョン" in found["missing"]
+    assert not (home / ".modernize/config.json").exists()
+    # with answers: what they give (the packs they turn on and their questions), still without writing
+    answers = {"system": "受注管理", "goal": "g", "components": [
+        {"id": "old-web", "side": "legacy", "path": "legacy/web", "url": "http://localhost:1"},
+        {"id": "new-web", "side": "target", "path": "modernized/web", "stack": "Spring Boot 3"}]}
+    found = intake.draft(home, answers)
+    assert found["missing"] == [] and "spring-boot" in [p["id"] for p in found["detected"]]
+    assert any(q["pack"] == "spring-boot" for q in found["questions"]) and not (home / ".modernize/config.json").exists()
+
+
+def test_a_system_name_may_be_any_one_line_and_obsolete_settings_are_dropped(home: Path):
+    intake.apply(home, form(system="受注管理システム"))
+    path = home / ".modernize/config.json"
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    assert cfg["system"] == "受注管理システム" and "# 受注管理システム" in (home / "AGENTS.md").read_text(encoding="utf-8")
+    cfg["components"][1].update(kind="web", commands={"canary": ["x"], "analyze": ["y"], "test": ["t"]})
+    path.write_text(json.dumps(cfg), encoding="utf-8")
+    intake.apply(home, form(system="受注管理システム"))
+    new = json.loads(path.read_text(encoding="utf-8"))["components"][1]
+    assert "kind" not in new and new["commands"] == {"test": ["t"]}
+    with pytest.raises(core.Problem, match="1 行"):
+        intake.apply(home, form(system="二行の\n名前"))
+
+
+def test_rules_the_environment_and_the_packs_answers_go_to_agents_md_but_never_a_value(home: Path):
+    (home / ".env").write_text("DB_PASSWORD=hunter2\nexport DB_URL='jdbc:x'\n", encoding="utf-8")
+    answer = {"pack": "java", "question": "jar は手に入りますか", "answer": "lib/ に置いた"}
+    intake.apply(home, form(packAnswers=[answer, {"pack": "java", "question": "空", "answer": " "}]))
+    text = (home / "AGENTS.md").read_text(encoding="utf-8")
+    assert "## ルール・注意事項\n- 旧コードは触らない" in text and "DB_URL、DB_USER、DB_PASSWORD" in text
+    assert "jar は手に入りますか" in text and "lib/ に置いた" in text and "空" not in text.split("パックの質問への回答")[1]
+    assert "hunter2" not in text and "jdbc:x" not in text
+    assert "/.env" in (home / ".gitignore").read_text(encoding="utf-8")
+    example = (home / ".env.example").read_text(encoding="utf-8")
+    assert "DB_PASSWORD=\n" in example and "APP_USER=" in example and "hunter2" not in example
+    checked = intake.check(home, form())
+    assert any("DB_PASSWORD は設定されています（.env）" in c["text"] for c in checked["checks"])
+    assert any("APP_USER" in c["text"] and ".env に書いて" in c["text"] for c in checked["checks"])
+
+
+def test_an_agent_registers_the_new_sides_commands_alone(home: Path, capsys):
+    intake.apply(home, form())
+    (home / "new.json").write_text(json.dumps({"components": [{"id": "new-web", "url": "http://localhost:9090", "testOnly": True,
+                                                              "testReports": ["target/*.xml"], "commands": {"test": ["mvnw", "test"]}}]}), encoding="utf-8")
+    assert cli.main(["--home", str(home), "init", "--file", str(home / "new.json")]) == 0
+    out = json.loads(capsys.readouterr().out)
+    cfg = core.read(home / ".modernize/config.json")
+    old, new = cfg["components"]
+    assert old["commands"]["reset"] == ["reset-old"] and new["path"] == "modernized/web" and new["commands"] == {"test": ["mvnw", "test"]}
+    assert out["doctor"]["checks"] and not (home / ".modernize/state/seal.json").exists()  # checked, but nothing recorded yet
+    (home / "new.json").write_text(json.dumps({"components": [{"id": "new-web", "commands": {"test": None}}]}), encoding="utf-8")
+    cli.main(["--home", str(home), "init", "--file", str(home / "new.json")])
+    assert core.read(home / ".modernize/config.json")["components"][1]["commands"] == {}
 
 
 @pytest.mark.parametrize("secret", ["p@ss word", "hunter2!", "postgres://u:pw@host/db"])
@@ -82,7 +159,7 @@ def test_check_reports_what_is_wrong_without_writing_anything(home: Path):
     assert out["ok"] is False and any("見つからない" in c["text"] for c in out["checks"])
     good = intake.check(home, form())
     assert good["ok"] and any(c["level"] == "ok" and "legacy/web" in c["text"] for c in good["checks"])
-    assert any("run-tests" in c["text"] and c["level"] == "warn" for c in good["checks"])
+    assert any(c["level"] == "info" and "modernize-migrate" in c["text"] for c in good["checks"])  # the new code comes later
     assert not (home / ".modernize/config.json").exists()
 
 
@@ -171,7 +248,9 @@ def test_only_the_page_with_its_token_and_a_local_origin_can_write(home: Path):
     server, base = serve(home)
     try:
         info = json.loads(urllib.request.urlopen(base + "/api/intake", timeout=10).read())
-        assert info["exists"] is False and info["form"]["components"][0]["side"] == "legacy" and info["token"]
+        assert info["exists"] is False and info["token"]
+        legacy = info["form"]["components"][0]
+        assert legacy["side"] == "legacy" and legacy["path"] == "legacy/web" and info["form"]["system"] == home.name  # suggested
         token = info["token"]
         assert post(base, "/api/intake/apply", form(), None)[0] == 403                                  # no token
         assert post(base, "/api/intake/apply", form(), "wrong")[0] == 403                               # wrong token

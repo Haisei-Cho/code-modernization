@@ -102,12 +102,28 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
     else:
         add("fresh", name, "pass", f"{probe['steps']} ステップを旧と新で実行し、差異はありませんでした。")
 
-    # 5 canary: the tests are able to fail
-    states = [r.get("canary") for r in tests.values() if isinstance(r, dict)]
-    if states and all(s == "detected" for s in states):
-        add("canary", "テストが失敗を検出できる（canary）", "pass", "実装を意図的に壊すとテストが失敗すること、その後実装が元に戻ったことを確認しました。")
+    # 5 canary: the tests notice a wrong change to this feature's code (cm changes it, runs the tests, puts it back)
+    name = "テストが失敗を検出できる（canary）"
+    runs = [r for r in tests.values() if isinstance(r, dict) and r.get("canary") != "skipped"]
+    missed = [m for r in runs for m in r.get("mutants", []) if m.get("result") == "survived"]
+    if not runs:
+        add("canary", name, "gap", "この機能の実装があるコンポーネントで、新システムのテストが実行されていないため、確認できません。",
+            "modernize-migrate で commands.test を登録してください")
+    elif all(r.get("canary") == "detected" for r in runs):
+        n = sum(len(r.get("mutants", [])) for r in runs)
+        add("canary", name, "pass", f"この機能の実装を {n} か所意図的に変えると、いずれもテストが失敗しました（変えた箇所は元に戻しました）。")
+    elif missed:
+        where = "、".join(f"{m['path']}:{m['line']}（{m['from']} → {m['to']}）" for m in missed)
+        add("canary", name, "gap", f"実装を変えてもテストが失敗しない箇所があります: {where}",
+            f"この変更で失敗するテストを追加してください（{missed[0]['path']}:{missed[0]['line']}）")
+    elif any(r.get("canary") == "unbuilt" for r in runs):
+        add("canary", name, "gap", "実装を変えるとビルドできず、テストの結果が出ませんでした。",
+            "新側のパックの canary の規則（変更の仕方）を確認してください")
+    elif any(r.get("canary") == "none" for r in runs):
+        add("canary", name, "gap", "この機能の実装に、変えて確かめられる箇所が見つかりませんでした。",
+            "実装ファイルを登録し直すか、新側のパックの canary の規則を確認してください")
     else:
-        add("canary", "テストが失敗を検出できる（canary）", "gap", "commands.canary が登録されていないか、実行されていません。テストが形だけになっていないか確認できません。")
+        add("canary", name, "gap", "canary がまだ実行されていません。", "`cm verify` をやり直してください")
 
     # 6 the legacy code is untouched
     seal = guard.check(home, cfg)

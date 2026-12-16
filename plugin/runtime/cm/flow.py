@@ -194,11 +194,11 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
     tests, warnings = {}, []
     for comp in (c for c in cfg["components"] if c["side"] == "target"):
         if "test" in (comp.get("commands") or {}):
-            record, notes = quality.run(home, comp, impl["files"], lambda: current_files(home, impl))
+            record, notes = quality.run(home, comp, impl["files"], lambda: current_files(home, impl), fid, active)
             tests[comp["id"]] = record
             warnings += notes
     if not tests:
-        warnings.append("新側のテストコマンド（commands.test）が登録されていないため、テストは実行していません。")
+        warnings.append("新側のテストコマンド（commands.test）が登録されていないため、テストと canary は実行していません（modernize-migrate で登録します）。")
     obs_dir = base / "observed"
     tag = f"target-{uuid.uuid4().hex[:8]}"
     with observe.running(home, cfg, "target"):

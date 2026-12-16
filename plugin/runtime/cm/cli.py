@@ -10,7 +10,7 @@ from pathlib import Path
 
 import time
 
-from . import assess, dashboard, doctor, features, flow, harden, hook, packs, proof, project, sources, status
+from . import assess, dashboard, doctor, env, features, flow, harden, hook, intake, packs, proof, project, quality, sources, status
 from .core import CONFIG, EVIDENCE, Problem, event, inside, read, require, save, take_notes
 
 
@@ -30,7 +30,10 @@ def parser() -> argparse.ArgumentParser:
         p.set_defaults(handler=handler)
         return p
 
-    add("init", "record the person's answers: config, AGENTS.md, .gitignore", _init, file=True)
+    ini = sub.add_parser("init", help="record the person's answers: config, AGENTS.md, .gitignore (then check them)")
+    ini.add_argument("--file", help="JSON file, or - for standard input")
+    ini.add_argument("--draft", action="store_true", help="write nothing: what the folder suggests (with --file: what those answers give)")
+    ini.set_defaults(handler=_init)
     pk = sub.add_parser("packs", help="technology packs")
     pk.add_argument("op", choices=["list", "active", "check"])
     pk.set_defaults(handler=_packs)
@@ -96,12 +99,18 @@ def refresh(home: Path) -> None:
 
 
 def _init(home, a):
+    if a.draft:
+        out(intake.draft(home, data(a.file) if a.file else None))
+        return 0
+    require(a.file, "--file（回答の JSON）か --draft を指定してください。")
     cfg = project.init(home, data(a.file))
     active = packs.resolve(home, cfg)
-    project.init(home, {}, active)  # second pass: AGENTS.md lists the packs that the files now match
-    questions = {p["id"]: p.get("questions", []) for p in active}
+    cfg = project.init(home, {}, active)  # second pass: AGENTS.md lists the packs that the files now match
+    answered = {(x["pack"], x["question"]) for x in cfg.get("packAnswers", [])}
+    questions = {p["id"]: [q for q in p.get("questions", []) if (p["id"], q) not in answered] for p in active}
+    checked = doctor.run(home, cfg, seal=False)
     out({"system": cfg["system"], "files": ["AGENTS.md", ".gitignore", str(CONFIG)], "activePacks": [p["id"] for p in active],
-         "morePacksQuestions": questions})
+         "morePacksQuestions": {k: v for k, v in questions.items() if v}, "doctor": checked})
 
 
 def _packs(home, a):
@@ -333,6 +342,8 @@ def main(argv: list[str] | None = None) -> int:
     code, error = 0, None
     try:
         require(home.is_dir(), f"作業フォルダがありません: {home}")
+        env.load(home)
+        quality.recover(home)  # a canary interrupted half-way left a changed file: put it back first
         code = args.handler(home, args) or 0
     except Problem as exc:
         print(str(exc), file=sys.stderr)
