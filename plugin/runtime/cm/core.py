@@ -22,6 +22,7 @@ ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".idea", ".vscode", ".modernize"}
 RESOURCE_PREFIXES = ("db:", "file:", "queue:", "service:")
 EDGE_KINDS = {"call", "dispatch", "render", "include", "forward", "read", "write"}
+DATA_KINDS = ("read", "write")  # edges to a data resource; every other kind goes from module to module
 
 
 class Problem(ValueError):
@@ -108,11 +109,6 @@ def walk(root: Path):
 
 def is_resource(name: str) -> bool:
     return name.startswith(RESOURCE_PREFIXES)
-
-
-def qualify(ref: str, prefix: str) -> str:
-    """Prefix the path part of ``path#symbol`` with the component path (resources stay as they are)."""
-    return ref if is_resource(ref) or not prefix else f"{prefix}/{ref}"
 
 
 _NOTE: list[str] = []

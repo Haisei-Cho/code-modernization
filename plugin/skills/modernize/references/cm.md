@@ -19,14 +19,14 @@
 | `packs list / active / check` | パックの一覧、有効なパックの表示、パックのチェック | — |
 | `guide <段階>` | 有効なパックの、その段階のガイドを出力する（discover / baseline / migrate / verify / harden） | — |
 | `detect` | パックの検出スクリプトで、入口と依存関係を抽出する | — |
-| `evidence add --component C --file F` | agent の調査結果を実際のファイルと照合し、証拠として保存する | — |
+| `evidence add --component C --file F` | agent の調査結果を実際のファイルと照合し、証拠として保存する（確認できない依存関係は除外し、理由を `rejected` に出す） | — |
 | `features derive / check / show / confirm / order` | 機能一覧の作成・チェック・表示・確定・実施順序 | — |
 | `sources documents / crawl / all` | 資料からの候補の抽出と、稼働中の旧システムの GET による巡回（結果は `analysis/sources/` に保存され、`features derive` が照合に使う） | — |
 | `baseline <ID> [--restart]` | 旧システムでシナリオを 2 回実行し、ベースラインを確定する | 旧システムの出力に揺れがある（正規化を追加して `--restart`） |
 | `migrate <ID> --file 実装.json` | 新コードの変更ファイルを登録する | — |
 | `probe <ID> --file probe.json` | ベースラインにない入力で、旧（正解）と新を直接比較する（10 ステップ以上で証明の条件を満たす） | 旧と新に差異がある |
 | `proof <ID>` | 7 つのチェック項目から、証明（PROVEN / PARTLY PROVEN / NOT PROVEN）を計算する | PROVEN ではない（不足または失敗がある） |
-| `assess` | 規模・入口・モジュール・多くの機能から使われている箇所の概要（`analysis/assessment.json`） | — |
+| `assess` | 規模・入口・モジュール・多くの機能から使われている箇所の概要と、証拠のつながり（`map`）（`analysis/assessment.json`） | — |
 | `serve [--port 8765] [--open]` | ライブ画面をバックグラウンドで起動する。2 秒ごとに更新。起動時に表示された URL と、右上の「サーバーを停止」で終了できることを伝える | — |
 | `serve --stop [--port 番号]` | 同じ作業フォルダのライブ画面だけを停止する。ポートを省略すると最後に起動したポートを使う | — |
 | `verify <ID>` | 新システムでシナリオを実行してベースラインと比較し、判定を計算する | 差異がある（`DIFFERENCES`） |
