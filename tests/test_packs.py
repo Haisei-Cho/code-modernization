@@ -20,18 +20,18 @@ def test_the_bundled_packs_are_valid(home: Home):
 
 def test_a_pack_is_active_for_its_technology_name_with_version_boundaries(struts_home: Home):
     out = struts_home.cm("init", "--file", "-", stdin=json.dumps(answers())).json()
-    assert out["activePacks"] == ["struts1"]
+    assert out["activePacks"] == ["java", "struts1"]  # the Java pack maps the calls behind the Struts entries
 
     other = answers(components=[{"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 10"}])
     struts_home.root.joinpath(".modernize/config.json").unlink()
     names = struts_home.cm("init", "--file", "-", stdin=json.dumps({**other, "components": [{**other["components"][0], "path": "legacy"}]})).json()
     # "Struts 10" is not "Struts 1", but the struts-config.xml under legacy/ still activates the pack by its files
-    assert names["activePacks"] == ["struts1"]
+    assert names["activePacks"] == ["java", "struts1"]
 
 
 def test_a_pack_is_active_when_only_the_files_show_it(struts_home: Home):
     spec = answers(components=[{"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": ""}])
-    assert struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"] == ["struts1"]
+    assert struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"] == ["java", "struts1"]
 
 
 def test_no_pack_is_active_for_an_unknown_technology(home: Home):

@@ -30,7 +30,7 @@ def test_detect_finds_one_entry_per_dispatch_method(detected: Home):
 
 
 def test_evidence_paths_are_home_relative_and_point_at_real_lines(detected: Home):
-    data = next(json.loads(f.read_text(encoding="utf-8")) for f in (detected.root / "analysis/evidence").glob("detect-*.json"))
+    data = next(json.loads(f.read_text(encoding="utf-8")) for f in (detected.root / "analysis/evidence").glob("detect-*-struts1.json"))
     entry = next(e for e in data["entries"] if e["name"].endswith("cancel"))
     assert entry["path"] == "legacy/orders/WEB-INF/struts-config.xml"
     assert entry["module"] == "legacy/orders/WEB-INF/struts-config.xml#/order.cancel"
@@ -165,7 +165,7 @@ def test_modules_are_computed_from_the_entries_and_shared_modules_found(detected
     shown = detected.cm("features", "show", "--json").json()
     order, logon = shown["features"]
     assert "legacy/orders/src/app/OrderAction.java#cancel" in order["modules"]
-    assert "legacy/orders/src/app/LogonAction.java" in logon["modules"]
+    assert "legacy/orders/src/app/LogonAction.java#execute" in logon["modules"]
     # both features need the same form class and JSP, so those are shared and built once
     assert set(shown["shared"]) == {"legacy/orders/src/app/OrderForm.java", "legacy/orders/pages/order.jsp"}
 

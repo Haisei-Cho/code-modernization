@@ -201,6 +201,35 @@ def main(root: Path) -> dict:
         found.discard(None)
         return (found.pop(), "") if len(found) == 1 else (None, "ambiguous" if found else "")
 
+    def source_class(name: str, src: str) -> Path | None:
+        """The source of a class named in ``src`` (qualified, imported, same package or a wildcard import)."""
+        if "." in name:
+            return java.get(name)
+        imported = re.search(r"^\s*import\s+([\w.]+\." + re.escape(name) + r")\s*;", src, re.M)
+        if imported:
+            return java.get(imported.group(1))
+        pkg = re.search(r"\bpackage\s+([\w.]+)\s*;", src)
+        for scope in ([pkg.group(1)] if pkg else [""]) + re.findall(r"^\s*import\s+([\w.]+)\.\*\s*;", src, re.M):
+            if java.get(f"{scope}.{name}" if scope else name):
+                return java[f"{scope}.{name}" if scope else name]
+        return None
+
+    def ancestry(handler: Path) -> tuple[list[Path], str]:
+        """The Action's source and its superclasses' sources, nearest first, and the simple name of the library class
+        they extend (``DispatchAction`` for ``OrderAction extends BaseDispatchAction extends DispatchAction``)."""
+        chain: list[Path] = []
+        current: Path | None = handler
+        top = ""
+        while current is not None and current not in chain and len(chain) < 20:
+            chain.append(current)
+            src = java_src[current]
+            m = re.search(r"\bclass\s+" + re.escape(current.stem) + r"\s*(?:<[^{]*?>)?\s+extends\s+([\w.]+)", src)
+            if not m:
+                return chain, ""
+            top = m.group(1)
+            current = source_class(top, src)
+        return chain, top.rsplit(".", 1)[-1]
+
     entries, edges, rules, pending = [], [], [], []
     actions: dict[tuple[str, str], list[tuple[str, str]]] = {}  # (module prefix, action path) -> [(method, entry module)]
     dispatch_param: dict[tuple[str, str], str] = {}
@@ -236,7 +265,11 @@ def main(root: Path) -> dict:
             elif kind and not handler:
                 gaps.append(f"{cfg_path}:{at} {path}: Action {kind} のソースが見つかりません（外部ライブラリの可能性があります）。")
             src = java_src.get(handler, "") if handler else ""
-            variant = next((v for v in DISPATCH if re.search(r"\bextends\s+(?:[\w.]+\.)?" + v + r"\b", src)), "")
+            chain, top = ancestry(handler) if handler else ([], "")
+            variant = top if top in DISPATCH else ""
+            # the framework calls execute(); when the Action or a base class of the program writes it, the entry runs it
+            runs_execute = any(re.search(r"\bpublic\s+(?:final\s+)?(?:[\w.]+\.)?ActionForward\s+execute\s*\(", java_src[c]) for c in chain)
+            inherited = {f for c in chain[1:] for f in re.findall(r"findForward\s*\(\s*\"([^\"]+)\"", java_src[c])}
             param = a.get("parameter")
             if param and src and not variant:
                 gaps.append(f"{cfg_path}:{at} {path}: parameter={param} ですが、標準の DispatchAction ではありません。分岐の仕組みをソースで確認してください。")
@@ -252,10 +285,10 @@ def main(root: Path) -> dict:
             if a.get("name") and form is None:
                 gaps.append(f"{cfg_path}:{at} {path}: フォーム {a.get('name')} が form-beans に定義されていません。")
             local = forwards(a)
-            used = set(re.findall(r"findForward\s*\(\s*\"([^\"]+)\"", src))
+            used = set(re.findall(r"findForward\s*\(\s*\"([^\"]+)\"", src)) | inherited
             label = url(prefix, patterns, path)
             for method, mline in methods or [("", 0)]:
-                names = method_forwards(src, mline) if mline else set()
+                names = (method_forwards(src, mline) | inherited) if mline else set()
                 allowed = (lambda k: k in names) if names else (lambda k: True)  # noqa: E731
                 fwd = {**{k: v for k, v in globals_.items() if k in used and allowed(k)}, **{k: v for k, v in local.items() if allowed(k)}}
                 dests = [(v.get("path", ""), v.get("module")) for v in fwd.values()] + [(a.get(k) or "", None) for k in ("input", "forward", "include")]
@@ -270,7 +303,9 @@ def main(root: Path) -> dict:
                 entries.append({"id": "S-" + short(cfg_path, path, method), "name": shown, "module": module, "path": cfg_path,
                                 "line": at, "details": details})
                 if handler:
-                    edges.append({"from": module, "to": rel(handler) + (f"#{method}" if method else ""), "kind": "dispatch"})
+                    edges.append({"from": module, "to": rel(handler) + (f"#{method}" if method else "#execute" if runs_execute else ""), "kind": "dispatch"})
+                    if method and runs_execute:
+                        edges.append({"from": module, "to": rel(handler) + "#execute", "kind": "dispatch"})
                 if form is not None and java.get(form.get("type") or ""):
                     edges.append({"from": module, "to": rel(java[form.get("type")]), "kind": "call"})
                 checks = validations.get(a.get("name")) or validations.get(path)

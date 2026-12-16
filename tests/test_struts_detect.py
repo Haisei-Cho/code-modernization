@@ -38,9 +38,9 @@ def test_a_forward_that_names_the_dispatch_method_reaches_that_method_only(found
 
 
 def test_an_action_behind_spring_is_the_bean_named_after_its_path(found: dict):
-    assert (f"{CFG}#/report", "src/app/ReportAction.java", "dispatch") in found["pairs"]
+    assert (f"{CFG}#/report", "src/app/ReportAction.java#execute", "dispatch") in found["pairs"]
     # DelegatingRequestProcessor: the bean (through its parent) wins over the type in struts-config
-    assert (f"{ADMIN}#/users", "src/app/AdminUserAction.java", "dispatch") in found["pairs"]
+    assert (f"{ADMIN}#/users", "src/app/AdminUserAction.java#execute", "dispatch") in found["pairs"]
     assert not any(e[1] == "src/app/UserAction.java" for e in found["pairs"])
     assert "Spring の bean /missing" in found["gaptext"]
     assert "DelegatingActionProxy のソースが見つかりません" not in found["gaptext"]
@@ -78,3 +78,11 @@ def test_every_edge_the_detector_writes_passes_the_runtime_checks(home: Home):
     data = result.json()
     assert data["rejected"] == 0 and data["entries"] == 6
     assert data["map"]["edgesNoEntryReaches"] == 0
+
+
+def test_a_dispatch_action_behind_a_base_class_of_the_program_is_still_split_by_method(found: dict):
+    """OrderAction extends BaseDispatchAction (in the source) extends DispatchAction: one entry per method, and each
+    runs the base class's execute() (the login check) before the method."""
+    assert (f"{CFG}#/order/list.list", "src/app/OrderAction.java#list", "dispatch") in found["pairs"]
+    assert (f"{CFG}#/order/list.list", "src/app/OrderAction.java#execute", "dispatch") in found["pairs"]
+    assert "標準の DispatchAction ではありません" not in found["gaptext"]

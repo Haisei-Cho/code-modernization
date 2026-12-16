@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 from . import core
-from .core import EDGE_KINDS, Problem, identifier, inside, read, require, walk
+from .core import EDGE_KINDS, STATE, Problem, identifier, inside, read, require, walk
 
 BUILTIN = Path(__file__).resolve().parents[2] / "skills"
 LOCAL = ".github/skills"
 PHASES = ("discover", "baseline", "migrate", "verify", "harden")
 APPLIES = ("url", "location", "body")
 KEYS = {"schema", "id", "version", "side", "title", "detect", "phases", "questions", "normalize", "requires", "tools"}
+DETECT_SECONDS = 180  # a detector's time limit unless its pack sets tools.detectTimeout
 
 
 def _manifest(folder: Path, builtin: bool) -> dict:
@@ -85,6 +87,9 @@ def check(home: Path) -> list[str]:
         tool = (pack.get("tools") or {}).get("detect")
         if tool and not (folder / tool).is_file():
             problems.append(f"{name}: 検出スクリプトがありません: {tool}")
+        limit = (pack.get("tools") or {}).get("detectTimeout", DETECT_SECONDS)
+        if type(limit) is not int or limit <= 0:
+            problems.append(f"{name}: tools.detectTimeout は秒数（正の整数）で指定してください。")
         if pack["side"] == "combination" and not pack.get("requires"):
             problems.append(f"{name}: combination には requires が必要です。")
         for req in pack.get("requires", []):
@@ -134,13 +139,20 @@ def can_run(cfg: dict, pack: dict) -> bool:
 
 
 def run_detect(home: Path, cfg: dict, pack: dict, comp: dict) -> dict:
-    """Run a pack's read-only detector on one component and return its validated, Home-relative result."""
-    tool = (pack.get("tools") or {}).get("detect")
+    """Run a pack's detector on one component and return its validated, Home-relative result.
+
+    The detector reads the component and, from the environment, ``CM_ARTIFACTS`` (a JSON list of the component's
+    build artifacts, absolute paths) and ``CM_CACHE`` (the one folder it may write to, kept between runs)."""
+    tools = pack.get("tools") or {}
+    tool = tools.get("detect")
     require(tool and can_run(cfg, pack), f"{pack['id']}: 検出スクリプトを実行できません（同梱のパックではなく、trustedPacks にも登録されていません）。")
     root = inside(home, comp["path"])
+    env = {**os.environ, "CM_CACHE": str(inside(home, STATE / "cache" / f"{pack['id']}-{comp['id']}")),
+           "CM_ARTIFACTS": json.dumps([str(inside(home, a)) for a in comp.get("artifacts", [])])}
     try:
-        proc = subprocess.run([sys.executable, "-I", "-X", "utf8", str(pack["folder"] / tool), str(root)],
-                              capture_output=True, text=True, encoding="utf-8", timeout=180, stdin=subprocess.DEVNULL)
+        proc = subprocess.run([sys.executable, "-I", "-X", "utf8", str(pack["folder"] / tool), str(root)], env=env,
+                              capture_output=True, text=True, encoding="utf-8", timeout=tools.get("detectTimeout", DETECT_SECONDS),
+                              stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Problem(f"{pack['id']}: 検出に失敗しました（{exc}）") from exc
     require(proc.returncode == 0, f"{pack['id']}: 検出が異常終了しました: {proc.stderr.strip()[:300]}")
@@ -222,6 +234,8 @@ def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
     gaps = data.get("gaps", [])
     require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
     out["gaps"] = gaps
+    if isinstance(data.get("stats"), dict):  # what the detector read and how (shown, never judged)
+        out["stats"] = data["stats"]
     for kind in ("entries", "rules"):
         for item in data.get(kind, []):
             require(isinstance(item, dict) and isinstance(item.get("module"), str) and item["module"]

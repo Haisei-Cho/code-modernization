@@ -14,3 +14,4 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["plugin/runtime"]
+markers = ["javac: compiles Java with the JDK (skipped when there is none)"]

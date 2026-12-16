@@ -55,6 +55,14 @@ class Home:
         return Result(code, out.getvalue(), err.getvalue())
 
 
+@pytest.fixture(autouse=True)
+def no_javac(request, monkeypatch) -> None:
+    """The Java pack compiles with the JDK when there is one. That is slow and machine-dependent, so only the tests
+    marked ``javac`` do it; the rest read the class files committed with the fixtures (or none)."""
+    if "javac" not in request.keywords:
+        monkeypatch.setenv("CM_JAVAC", "none")
+
+
 @pytest.fixture
 def home(tmp_path: Path) -> Home:
     root = tmp_path / "home"

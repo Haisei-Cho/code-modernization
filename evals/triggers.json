@@ -64,6 +64,15 @@
     {"query": "Struts 1 の画面を移行したい", "should_trigger": false},
     {"query": "新しい Copilot の skill を作りたい（移行とは関係ない）", "should_trigger": false}
   ],
+  "pack-java": [
+    {"query": "機能の地図が Action で止まっていて、サービスや DAO、テーブルまでつながらない", "should_trigger": true},
+    {"query": "旧システムの Java のどのメソッドがどのテーブルを更新しているか洗い出したい", "should_trigger": true},
+    {"query": "サーバーから取ってきた ear を解析に使いたい。artifacts にどう登録する？", "should_trigger": true},
+    {"query": "cm detect で javac のコンパイルエラーが出て、見つからないパッケージがあると言われた", "should_trigger": true},
+    {"query": "Spring Boot のコントローラーを書いて", "should_trigger": false},
+    {"query": "struts-config.xml の action を機能一覧にしたい", "should_trigger": false},
+    {"query": "新システムの単体テストを書いて", "should_trigger": false}
+  ],
   "pack-struts1": [
     {"query": "struts-config.xml がある旧システムを移行したい", "should_trigger": true},
     {"query": "*.do の画面を新しい技術で作り直したい", "should_trigger": true},

@@ -112,7 +112,7 @@ def test_a_change_to_the_registered_code_makes_the_saved_proof_stale(ready: Home
 
 def test_rules_named_by_no_scenario_are_a_gap_and_naming_them_closes_it(ready: Home):
     ready.json_file("analysis/evidence/agent-rule.json", {"component": "old-web", "source": "t", "entries": [], "edges": [], "gaps": [], "rules": [
-        {"id": "R-1", "text": "出荷済みは取消できない", "module": ready.read("analysis/evidence/" + next(f.name for f in (ready.root / "analysis/evidence").glob("detect-*.json")))["entries"][0]["module"],
+        {"id": "R-1", "text": "出荷済みは取消できない", "module": ready.read("analysis/evidence/" + next(f.name for f in (ready.root / "analysis/evidence").glob("detect-*-struts1.json")))["entries"][0]["module"],
          "path": "legacy/orders/src/app/OrderAction.java", "line": 1, "component": "old-web"}]})
     graph_modules = {e["module"] for f in (ready.root / "analysis/evidence").glob("detect-*.json") for e in json.loads(f.read_text(encoding="utf-8"))["entries"]}
     rule = json.loads((ready.root / "analysis/evidence/agent-rule.json").read_text(encoding="utf-8"))["rules"][0]
