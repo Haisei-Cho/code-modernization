@@ -10,7 +10,9 @@ const ids = {}; const doc = {getElementById:id=>ids[id]??=new Node(id),createEle
 doc.createElementNS = (_,t)=>new Node(t);
 globalThis.document = doc;
 globalThis.location = {hash:''};
-globalThis.fetch = async () => ({ text: async () => JSON.stringify(model) });
+const asked = (globalThis.asked = []);  // the If-None-Match of each request; after the first, the server says 304 (nothing changed)
+globalThis.fetch = async (url, opt) => { const tag = opt?.headers?.['If-None-Match'] ?? null; asked.push(tag);
+  return tag ? { status: 304, text: async () => { throw new Error('a 304 has no body'); } } : { status: 200, text: async () => JSON.stringify(model) }; };
 globalThis.setInterval = () => 0;
 const find = (n, pred) => pred(n) ? n : n.children.map(c => find(c, pred)).find(Boolean);
 const count = (n, pred) => (pred(n) ? 1 : 0) + n.children.reduce((s, c) => s + count(c, pred), 0);
@@ -42,6 +44,10 @@ const driver = `
     out.dataAgent = count($('view'), n => classes(n).includes('mode') && classes(n).includes('agent'));
   }
   out.missing = go('#feature/F-404');
+  const before = $('view').textContent;
+  await tick();  // the model has not changed: a 304, nothing parsed or redrawn, no error shown
+  out.unchanged = $('view').textContent === before && $('banner').hidden !== false;
+  out.asked = asked;
   return out;
 `;
 const views = await new Function('find', 'count', 'classes', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes);
