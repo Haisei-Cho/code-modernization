@@ -151,11 +151,74 @@ def run_detect(home: Path, cfg: dict, pack: dict, comp: dict) -> dict:
     return normalise(home, comp, data, source=f"pack:{pack['id']}")
 
 
+def resolve_ref(home: Path, prefix: str, ref: str, memo: dict | None = None) -> tuple[str | None, str]:
+    """A node id made Home-relative and checked against the files: ``path`` or ``path#symbol``, where the path is a real
+    file of the component, or a data resource (``db:`` ...). Slips with one possible meaning are corrected, not refused:
+    backslashes, a leading ``./`` or ``/``, the component folder written twice, and a path without its extension when
+    exactly one file of that name is in the folder. Returns (id, "") or (None, the reason)."""
+    ref = ref.strip()
+    if core.is_resource(ref):
+        return (ref, "") if ref.partition(":")[2].strip() else (None, "データリソースの名前がありません")
+    path, _, symbol = ref.partition("#")
+    symbol = symbol.strip()
+    memo = {} if memo is None else memo
+    if path not in memo:
+        memo[path] = _resolve_path(home, prefix, path)
+    found, why = memo[path]
+    return (found + (f"#{symbol}" if symbol else ""), "") if found else (None, why)
+
+
+def _resolve_path(home: Path, prefix: str, path: str) -> tuple[str | None, str]:
+    path = path.strip().replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    path = path.strip("/")
+    if not path:
+        return None, "パスがありません"
+    tails = [path] + ([path[len(prefix) + 1:]] if prefix and path.startswith(prefix + "/") else [])
+    files = []
+    for tail in tails:
+        rel = f"{prefix}/{tail}" if prefix else tail
+        try:
+            file = inside(home, rel)
+        except Problem:
+            return None, "作業フォルダの外か、リンクを指しています"
+        if file.is_file():
+            return rel, ""
+        files.append((rel, file))
+    for rel, file in files:  # written without the extension
+        hits = sorted(p.name for p in file.parent.iterdir() if p.stem == file.name and p.is_file() and not core.linked(p)) if file.parent.is_dir() else []
+        if len(hits) == 1:
+            return rel[:len(rel) - len(file.name)] + hits[0], ""
+        if hits:
+            return None, f"拡張子を省いた名前に当たるファイルが複数あります（{', '.join(hits[:3])}）"
+    return None, "ファイルがありません"
+
+
+def _edge_problem(src: str | None, dst: str | None, kind: str, why_src: str, why_dst: str) -> str:
+    if src is None:
+        return f"from: {why_src}"
+    if dst is None:
+        return f"to: {why_dst}"
+    if core.is_resource(src):
+        return "from にデータリソースは使えません"
+    if kind in core.DATA_KINDS and not core.is_resource(dst):
+        return f"{kind} の先はデータリソース（{' '.join(core.RESOURCE_PREFIXES)}）にしてください"
+    if kind not in core.DATA_KINDS and core.is_resource(dst):
+        return f"{kind} の先にデータリソースは使えません（read か write にしてください）"
+    return ""
+
+
 def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
-    """Validate a detector's or an agent's findings and make every path Home-relative. Evidence must point at real lines."""
+    """Validate a detector's or an agent's findings and make every path Home-relative. Evidence must point at real lines.
+
+    Entries and rules are all or nothing: one that cannot be checked refuses the whole report, because they reach the
+    feature inventory and the proof. An edge only shapes the map, so one that cannot be checked is left out and listed
+    in ``rejected`` with its reason, and the rest of the report is kept."""
     require(isinstance(data, dict), "検出結果は JSON オブジェクトにしてください。")
     prefix = comp["path"].strip("/")
-    out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "gaps": []}
+    memo: dict = {}
+    out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "gaps": [], "rejected": []}
     gaps = data.get("gaps", [])
     require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
     out["gaps"] = gaps
@@ -168,9 +231,18 @@ def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
             require(file.is_file(), f"根拠のファイルがありません: {item['path']}")
             length = len(file.read_bytes().splitlines())
             require(type(item.get("line")) is int and 1 <= item["line"] <= max(length, 1), f"{item['path']} の行番号が範囲外です（1〜{length}）。")
-            out[kind].append({**item, "path": f"{prefix}/{item['path']}", "module": core.qualify(item["module"], prefix), "component": comp["id"]})
+            module, why = resolve_ref(home, prefix, item["module"], memo)
+            require(module is not None and not core.is_resource(module),
+                    f"{item['id']}: module {item['module']!r} を確認できません（{why or 'データリソースは使えません'}）。"
+                    "module は「コンポーネント内のパス（拡張子まで）」か「パス#シンボル」で書いてください。")
+            out[kind].append({**item, "path": f"{prefix}/{item['path']}", "module": module, "component": comp["id"]})
     for edge in data.get("edges", []):
         require(isinstance(edge, dict) and edge.get("kind") in EDGE_KINDS and all(isinstance(edge.get(k), str) and edge[k] for k in ("from", "to")),
                 f"依存関係（edges）の形式が不正です（kind は {sorted(EDGE_KINDS)} のいずれか）。")
-        out["edges"].append({"from": core.qualify(edge["from"], prefix), "to": core.qualify(edge["to"], prefix), "kind": edge["kind"]})
+        (src, why_src), (dst, why_dst) = resolve_ref(home, prefix, edge["from"], memo), resolve_ref(home, prefix, edge["to"], memo)
+        problem = _edge_problem(src, dst, edge["kind"], why_src, why_dst)
+        if problem:
+            out["rejected"].append({"from": edge["from"], "to": edge["to"], "kind": edge["kind"], "reason": problem})
+        elif src != dst:
+            out["edges"].append({"from": src, "to": dst, "kind": edge["kind"]})
     return out

@@ -58,6 +58,6 @@ def assess(home: Path, cfg: dict) -> dict:
             "modules": len({e["from"] for e in g["edges"]} | {e["to"] for e in g["edges"] if not e["to"].startswith(("db:", "file:", "queue:", "service:"))}),
             "resources": sorted({e["to"] for e in g["edges"] if e["to"].startswith(("db:", "file:", "queue:", "service:"))}),
             "hotspots": hotspots, "shared": [{"module": m, "features": ids} for m, ids in list(shared.items())[:10]],
-            "features": total, "gaps": g["gaps"], "packs": [p["id"] for p in packs.resolve(home, cfg)]}
+            "features": total, "gaps": g["gaps"], "packs": [p["id"] for p in packs.resolve(home, cfg)], "map": features.health(g)}
     save(inside(home, "analysis/assessment.json"), data)
     return data

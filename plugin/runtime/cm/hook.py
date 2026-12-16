@@ -53,5 +53,8 @@ def subagent_stop(home: Path, payload: dict) -> str | None:
     except Problem as exc:
         _log(home, {"agent": agent, "accepted": False, "reason": str(exc)})
         return f"調査報告を拒否しました（{agent}）: {exc} 報告を修正して `cm evidence add` で登録し直してください。"
-    _log(home, {"agent": agent, "accepted": True, "entries": len(result["entries"]), "edges": len(result["edges"])})
-    return f"調査報告を証拠として保存しました（{agent}）: 入口 {len(result['entries'])} 件、依存関係 {len(result['edges'])} 件。"
+    _log(home, {"agent": agent, "accepted": True, "entries": len(result["entries"]), "edges": len(result["edges"]),
+                "rejected": len(result["rejected"])})
+    left_out = (f" 確認できなかった依存関係 {len(result['rejected'])} 件は除外しました（例: {result['rejected'][0]['from']} → "
+                f"{result['rejected'][0]['to']}: {result['rejected'][0]['reason']}）。" if result["rejected"] else "")
+    return f"調査報告を証拠として保存しました（{agent}）: 入口 {len(result['entries'])} 件、依存関係 {len(result['edges'])} 件。{left_out}"

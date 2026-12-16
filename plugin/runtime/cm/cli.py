@@ -122,7 +122,7 @@ def _packs(home, a):
 
 def _detect(home, a):
     cfg = project.load(home)
-    count = {"entries": 0, "edges": 0}
+    count = {"entries": 0, "edges": 0, "rejected": 0}
     gaps: list[str] = []
     ran = 0
     for pack in packs.resolve(home, cfg):
@@ -134,10 +134,11 @@ def _detect(home, a):
             ran += 1
             count["entries"] += len(result["entries"])
             count["edges"] += len(result["edges"])
+            count["rejected"] += len(result["rejected"])
             gaps += result["gaps"]
     require(ran, "実行できる検出スクリプトがありません。有効なパックを確認してください（cm packs active）。")
     refresh(home)
-    out({**count, "gaps": sorted(set(gaps))})
+    out({**count, "gaps": sorted(set(gaps)), "map": features.health(features.graph(home))})
 
 
 def _evidence(home, a):
@@ -145,7 +146,8 @@ def _evidence(home, a):
     result = packs.normalise(home, project.component(cfg, a.component, "legacy"), data(a.file), source=a.source)
     save(inside(home, EVIDENCE / f"agent-{uuid.uuid4().hex[:10]}.json"), result)
     refresh(home)
-    out({"entries": len(result["entries"]), "edges": len(result["edges"]), "rules": len(result["rules"]), "gaps": result["gaps"]})
+    out({"entries": len(result["entries"]), "edges": len(result["edges"]), "rules": len(result["rules"]), "gaps": result["gaps"],
+         "rejected": result["rejected"], "map": features.health(features.graph(home))})
 
 
 def _guide(home, a):

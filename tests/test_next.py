@@ -263,6 +263,10 @@ def test_the_subagent_stop_hook_saves_a_valid_report_and_rejects_a_false_one(rea
     log = [json.loads(line) for line in (ready.root / ".modernize/state/hook-log.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [e["accepted"] for e in log] == [True, False]
 
+    loose = {**REPORT, "edges": [{"from": "src/app/LogonAction.java#execute", "to": "src/app/Gone.java", "kind": "call"}]}
+    out = ready.cm("hook", "subagent-stop", stdin=json.dumps({"cwd": str(ready.root), "response": agent_text(loose)}))
+    assert "保存しました" in json.loads(out.out)["reason"] and "除外" in json.loads(out.out)["reason"]
+
 
 def test_the_hook_never_fails_and_ignores_what_is_not_a_report(ready: Home):
     assert ready.cm("hook", "subagent-stop", stdin="not json").code == 0

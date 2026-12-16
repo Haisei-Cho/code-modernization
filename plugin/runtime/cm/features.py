@@ -10,7 +10,7 @@ from .core import EVIDENCE, FEATURES, Problem, digest, identifier, inside, read,
 STATUSES = ("proposed", "confirmed", "excluded")
 LEVELS = ("triple", "document", "code", "runtime")  # which of document / code / running system back the feature
 FOLLOW = ("call", "dispatch", "render", "include", "forward")  # edges that carry a feature into more modules
-DATA = ("read", "write")
+DATA = core.DATA_KINDS
 
 
 def graph(home: Path) -> dict:
@@ -20,6 +20,7 @@ def graph(home: Path) -> dict:
     edges: list[dict] = []
     gaps: list[str] = []
     seen: set[tuple] = set()
+    rejected = 0
     folder = inside(home, EVIDENCE)
     for file in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         data = read(file)
@@ -33,25 +34,70 @@ def graph(home: Path) -> dict:
                 seen.add(key)
                 edges.append(e)
         gaps += data.get("gaps", [])
-    return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps))}
+        rejected += len(data.get("rejected", []))
+    return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps)), "rejected": rejected}
+
+
+def _index(g: dict) -> tuple[dict, dict, dict]:
+    """Outgoing call-like edges, outgoing data edges, and for each file the symbols in it that have edges of their own.
+    Kept in the graph: one graph is asked for many closures."""
+    if "_index" not in g:
+        out: dict[str, list[str]] = {}
+        data: dict[str, list[str]] = {}
+        for e in g["edges"]:
+            (out if e["kind"] in FOLLOW else data).setdefault(e["from"], []).append(e["to"])
+        members: dict[str, list[str]] = {}
+        for node in sorted({*out, *data}):
+            file, sep, _ = node.partition("#")
+            if sep:
+                members.setdefault(file, []).append(node)
+        g["_index"] = (out, data, members)
+    return g["_index"]
 
 
 def closure(g: dict, entry_ids: list[str]) -> tuple[list[str], list[str]]:
-    """Modules reached from the entries through call-like edges, and the data resources they read or write."""
-    out: dict[str, list[str]] = {}
-    data: dict[str, list[str]] = {}
-    for e in g["edges"]:
-        (out if e["kind"] in FOLLOW else data).setdefault(e["from"], []).append(e["to"])
-    seen: list[str] = []
+    """Modules reached from the entries through call-like edges, and the data resources they read or write.
+
+    A node is ``path`` (a whole file) or ``path#symbol`` (a part of it), and the two are joined so that evidence written
+    at either grain meets: a symbol also does what its file does as a whole (the file's own edges), and reaching a whole
+    file reaches every symbol in it that has edges. A symbol never reaches the other symbols of its file: one large
+    legacy class must not tie every feature that uses a part of it to all the others."""
+    out, data, members = _index(g)
+    seen: set[str] = set()
+    whole: set[str] = set()  # files whose own edges were followed from one of their symbols
     stack = [g["entries"][i]["module"] for i in reversed(entry_ids) if i in g["entries"]]
     while stack:
         node = stack.pop()
         if node in seen:
             continue
-        seen.append(node)
-        stack.extend(reversed(out.get(node, [])))
-    resources = sorted({r for n in seen for r in data.get(n, []) if core.is_resource(r)})
-    return sorted(seen), resources
+        seen.add(node)
+        nxt = list(out.get(node, []))
+        file, sep, _ = node.partition("#")
+        if not sep:
+            nxt += members.get(node, [])
+        elif file in out or file in data:
+            whole.add(file)
+            nxt += out.get(file, [])
+        stack.extend(reversed(nxt))
+    reached = seen | whole
+    resources = sorted({r for n in reached for r in data.get(n, []) if core.is_resource(r)})
+    return sorted(reached), resources
+
+
+def health(g: dict) -> dict:
+    """How well the evidence holds together, as numbers to compare before and after each change to the map. An edge no
+    entry reaches usually means a misspelt id (or code nothing uses); an entry that reaches no data usually means the
+    map stops early."""
+    reached = set(closure(g, list(g["entries"]))[0])
+    loose: dict[str, int] = {}
+    for e in g["edges"]:
+        if e["from"] not in reached:
+            loose[e["from"]] = loose.get(e["from"], 0) + 1
+    with_data = sum(1 for i in g["entries"] if closure(g, [i])[1])
+    return {"entries": len(g["entries"]), "entriesReachingData": with_data, "edges": len(g["edges"]),
+            "edgesNoEntryReaches": sum(loose.values()),
+            "unreachedFrom": [n for n, _ in sorted(loose.items(), key=lambda kv: (-kv[1], kv[0]))[:10]],
+            "rejectedEdges": g.get("rejected", 0)}
 
 
 def needs(g: dict, feature: dict) -> dict:

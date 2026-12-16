@@ -52,6 +52,70 @@ def test_an_agent_report_is_checked_against_the_real_files(detected: Home):
     assert detected.cm("evidence", "add", "--component", "old-web", "--file", "-", stdin=json.dumps(bad_kind)).code == 2
 
 
+def add_evidence(home: Home, report: dict):
+    return home.cm("evidence", "add", "--component", "old-web", "--file", "-", stdin=json.dumps(report))
+
+
+def test_ids_with_one_possible_meaning_are_corrected_so_the_report_joins_the_map(detected: Home):
+    from cm import features
+
+    cancel = feature_entry(detected, "/order.do?method=cancel")
+    detected.file("legacy/orders/src/app/OrderDao.java", "class OrderDao {}\n")
+    result = add_evidence(detected, {"edges": [
+        {"from": "src/app/OrderAction#cancel", "to": "src\\app\\OrderDao#update", "kind": "call"},  # no extension, backslashes
+        {"from": "legacy/orders/src/app/OrderDao.java#update", "to": "db:orders", "kind": "write"}]})  # component folder twice
+    assert result.code == 0 and result.json()["rejected"] == []
+    saved = next(json.loads(f.read_text(encoding="utf-8")) for f in (detected.root / "analysis/evidence").glob("agent-*.json"))
+    assert saved["edges"] == [
+        {"from": "legacy/orders/src/app/OrderAction.java#cancel", "to": "legacy/orders/src/app/OrderDao.java#update", "kind": "call"},
+        {"from": "legacy/orders/src/app/OrderDao.java#update", "to": "db:orders", "kind": "write"}]
+    modules, resources = features.closure(features.graph(detected.root), [cancel])
+    assert "legacy/orders/src/app/OrderDao.java#update" in modules and resources == ["db:orders"]
+    assert result.json()["map"]["entriesReachingData"] >= 1
+
+
+def test_an_edge_that_cannot_be_checked_is_left_out_and_the_rest_of_the_report_is_kept(detected: Home):
+    detected.file("legacy/orders/src/app/Twin.java", "class Twin {}\n")
+    detected.file("legacy/orders/src/app/Twin.txt", "twin\n")
+    result = add_evidence(detected, {"edges": [
+        {"from": "src/app/OrderAction.java#cancel", "to": "db:orders", "kind": "write"},
+        {"from": "src/app/OrderAction.java#cancel", "to": "src/app/Nope.java", "kind": "call"},
+        {"from": "../../outside.java", "to": "src/app/OrderForm.java", "kind": "call"},
+        {"from": "src/app/OrderAction.java#cancel", "to": "src/app/Twin", "kind": "call"},
+        {"from": "src/app/OrderAction.java#cancel", "to": "db:orders", "kind": "call"},
+        {"from": "src/app/OrderAction.java#cancel", "to": "src/app/OrderForm.java", "kind": "read"},
+        {"from": "db:orders", "to": "src/app/OrderForm.java", "kind": "call"}]})
+    assert result.code == 0
+    data = result.json()
+    assert data["edges"] == 1 and len(data["rejected"]) == 6
+    reasons = " ".join(r["reason"] for r in data["rejected"])
+    for word in ("ファイルがありません", "作業フォルダの外", "複数", "データリソースは使えません", "データリソース（"):
+        assert word in reasons
+    assert data["map"]["rejectedEdges"] == 6
+
+    rule = {"rules": [{"id": "R-9", "text": "x", "module": "src/app/Nope#x", "path": "src/app/OrderAction.java", "line": 1}]}
+    refused = add_evidence(detected, rule)
+    assert refused.code == 2 and "module" in refused.err
+
+
+def test_a_symbol_does_what_its_file_does_and_a_whole_file_reaches_its_symbols():
+    from cm import features
+
+    g = {"entries": {"E": {"module": "c.xml#/a"}}, "rules": {}, "gaps": [], "edges": [
+        {"from": "c.xml#/a", "to": "A.java", "kind": "dispatch"},     # the detector knows the class only
+        {"from": "A.java#run", "to": "S.java#save", "kind": "call"},  # a report knows the method
+        {"from": "S.java", "to": "D.java#update", "kind": "call"},    # another report knows the class only
+        {"from": "S.java#other", "to": "X.java", "kind": "call"},     # another part of S that this entry never uses
+        {"from": "D.java#update", "to": "db:t", "kind": "write"},
+        {"from": "Z.java#q", "to": "Y.java", "kind": "call"}]}
+    modules, resources = features.closure(g, ["E"])
+    assert modules == sorted(["c.xml#/a", "A.java", "A.java#run", "S.java#save", "S.java", "D.java#update"])
+    assert resources == ["db:t"]
+    health = features.health(g)
+    assert health["entriesReachingData"] == 1 and health["edgesNoEntryReaches"] == 2
+    assert health["unreachedFrom"] == ["S.java#other", "Z.java#q"]
+
+
 def test_derive_and_check_wants_every_entry_claimed(detected: Home):
     assert detected.cm("features", "derive").code == 0
     assert detected.cm("features", "check").code == 0
