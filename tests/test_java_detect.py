@@ -1,0 +1,201 @@
+"""The Java pack: the call map read from class files (committed with the fixtures, or compiled by javac when a JDK is there)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from cm import features
+from conftest import FIXTURES, Home
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = FIXTURES / "java-app"
+def needs_javac(test):
+    return pytest.mark.javac(pytest.mark.skipif(shutil.which("javac") is None, reason="JDK（javac）がありません")(test))
+
+
+def load_detect():
+    spec = importlib.util.spec_from_file_location("java_detect", ROOT / "plugin/skills/pack-java/scripts/detect.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run(root: Path, cache: Path | None = None, artifacts: list[Path] | None = None) -> dict:
+    data = load_detect().main(root, cache, artifacts)
+    data["pairs"] = {(e["from"], e["to"], e["kind"]) for e in data["edges"]}
+    data["gaptext"] = "\n".join(data["gaps"])
+    return data
+
+
+@pytest.fixture(scope="module")
+def app() -> dict:
+    return run(APP)
+
+
+def web(name: str) -> str:
+    return f"src/shop/web/{name}"
+
+
+def test_the_committed_class_files_agree_with_their_sources(app: dict):
+    assert app["stats"]["sources"] == app["stats"]["classfiles"] == 14 and app["stats"]["none"] == 0
+
+
+def test_a_base_class_method_runs_each_subclass_s_own_overrides_and_no_other_s(app: dict):
+    pairs = app["pairs"]
+    assert (web("OrderAction.java#execute"), web("BaseAction.java#execute"), "call") in pairs
+    assert (web("OrderAction.java#execute"), web("OrderAction.java#doExecute"), "call") in pairs
+    assert (web("OrderAction.java#check"), web("OrderAction.java#permission"), "call") in pairs  # through a private method
+    assert (web("ListAction.java#check"), web("BaseAction.java#permission"), "call") in pairs   # not overridden
+    assert not any(f == web("BaseAction.java#doExecute") for f, _, _ in pairs)
+    assert not any(f.startswith(web("OrderAction")) and t.startswith(web("ListAction")) for f, t, _ in pairs)
+
+
+def test_a_call_through_an_interface_reaches_its_implementations(app: dict):
+    assert (web("OrderAction.java#doExecute"), "src/shop/service/OrderService.java#cancel", "call") in app["pairs"]
+    assert (web("OrderAction.java#doExecute"), "src/shop/service/OrderServiceImpl.java#cancel", "call") in app["pairs"]
+    assert (web("ReportAction.java#doExecute"), "src/shop/report/PdfExporter.java#export", "call") in app["pairs"]
+
+
+def test_lambdas_and_anonymous_classes_belong_to_the_method_that_writes_them(app: dict):
+    assert ("src/shop/service/OrderServiceImpl.java#cancel", "src/shop/dao/OrderDao.java#release", "call") in app["pairs"]
+    assert (web("ReportAction.java#doExecute"), "src/shop/report/CsvExporter.java#export", "call") in app["pairs"]
+    assert ("src/shop/service/OrderServiceImpl.java#list", "src/shop/service/OrderServiceImpl.java#Line.total", "call") in app["pairs"]
+
+
+def test_sql_in_strings_reads_and_writes_tables(app: dict):
+    dao = "src/shop/dao/OrderDao.java"
+    for edge in [(f"{dao}#findAll", "db:orders", "read"), (f"{dao}#findAll", "db:customers", "read"),  # a constant
+                 (f"{dao}#items", "db:order_items", "read"),                                         # a concatenation
+                 (f"{dao}#update", "db:orders", "write"),                                            # StringBuilder pieces
+                 (f"{dao}#release", "db:pkg_stock.release", "write"),                                # a stored procedure
+                 ("src/shop/service/OrderServiceImpl.java#Line.total", "db:order_lines", "read")]:
+        assert edge in app["pairs"]
+
+
+def test_a_static_initializer_runs_for_any_code_of_its_class(app: dict):
+    assert ("src/shop/util/Security.java", "src/shop/util/Security.java#static", "call") in app["pairs"]
+    assert ("src/shop/util/Security.java#static", "db:roles", "read") in app["pairs"]
+    assert ("src/shop/service/OrderServiceImpl.java", "src/shop/service/OrderServiceImpl.java#OrderServiceImpl", "call") in app["pairs"]
+
+
+def test_reflection_is_a_gap_not_a_guess(app: dict):
+    assert "実行時に決まる箇所" in app["gaptext"] and "src/shop/web/ReportAction.java:" in app["gaptext"]
+
+
+def test_too_many_implementations_link_the_declaration_only(monkeypatch):
+    detect = load_detect()
+    monkeypatch.setattr(detect.callgraph, "LIMIT", 1)
+    data = detect.main(APP)
+    pairs = {(e["from"], e["to"]) for e in data["edges"]}
+    assert (web("ReportAction.java#doExecute"), "src/shop/report/Exporter.java#export") in pairs
+    assert (web("ReportAction.java#doExecute"), "src/shop/report/PdfExporter.java#export") not in pairs
+    assert any("どれが動くかコードからは決まらない" in g and "Exporter.java#export" in g for g in data["gaps"])
+
+
+def test_class_files_older_than_the_source_are_not_used(tmp_path: Path):
+    root = tmp_path / "app"
+    shutil.copytree(APP, root)
+    for rel in ("src/shop/dao/OrderDao.java", "src/shop/service/OrderServiceImpl.java"):
+        path = root / rel
+        path.write_text(path.read_text(encoding="utf-8").replace("findAll", "findEverything"), encoding="utf-8")
+    data = run(root)
+    assert data["stats"]["none"] == 2
+    assert "ソースと一致しないクラスファイルが 2 件" in data["gaptext"] and "findAll がソースにありません" in data["gaptext"]
+    assert not any(f.startswith("src/shop/dao/OrderDao.java") for f, _, _ in data["pairs"])
+
+
+@needs_javac
+def test_compiling_the_sources_gives_the_same_map(tmp_path: Path, app: dict):
+    root = tmp_path / "app"
+    shutil.copytree(APP, root, ignore=shutil.ignore_patterns("build"))
+    data = run(root, tmp_path / "cache")
+    assert data["stats"]["compiled"] == 14 and data["stats"]["javac"]
+    assert data["pairs"] == app["pairs"]
+    assert run(root, tmp_path / "cache")["pairs"] == app["pairs"]  # the second run reuses the compiled classes
+
+
+@needs_javac
+def test_a_file_that_does_not_compile_is_left_out_and_its_missing_library_named(tmp_path: Path):
+    root = tmp_path / "app"
+    shutil.copytree(APP, root, ignore=shutil.ignore_patterns("build"))
+    (root / "src/shop/util/Mailer.java").write_text(
+        "package shop.util;\n\nimport org.missing.mail.Session;\n\npublic class Mailer {\n"
+        "    public void send() {\n        new Session().send();\n    }\n}\n", encoding="utf-8")
+    data = run(root, tmp_path / "cache")
+    assert data["stats"]["compiled"] == 14 and data["stats"]["none"] == 1
+    assert "org.missing.mail" in data["gaptext"] and "artifacts" in data["gaptext"]
+
+
+@needs_javac
+def test_artifacts_supply_the_libraries_javac_needs(tmp_path: Path, home: Home):
+    """The layered Struts project compiles once the (stand-in) Struts and servlet classes are given as an artifact."""
+    shutil.copytree(FIXTURES / "struts1-layered", home.root / "legacy" / "layered", ignore=shutil.ignore_patterns("classes"))
+    shutil.copytree(FIXTURES / "java-stubs", home.root / "libs" / "stubs-src")
+    import subprocess
+    sources = [str(p) for p in (home.root / "libs" / "stubs-src").rglob("*.java")]
+    subprocess.run(["javac", "-J-Duser.language=en", "-nowarn", "-d", str(home.root / "libs" / "stubs"), *sources], check=True, capture_output=True)
+    spec = {"system": "layered", "goal": "g", "components": [{"id": "old", "side": "legacy", "path": "legacy/layered",
+                                                              "stack": "Struts 1.3 / Java", "artifacts": ["libs/stubs"]}]}
+    assert home.cm("init", "--file", "-", stdin=json.dumps(spec)).code == 0
+    result = home.cm("detect")
+    assert result.code == 0, result.err
+    assert result.json()["stats"]["java:old"]["compiled"] == 14
+
+
+def test_with_the_struts_pack_every_entry_reaches_its_data(home: Home):
+    shutil.copytree(FIXTURES / "struts1-layered", home.root / "legacy" / "layered")
+    spec = {"system": "layered", "goal": "g", "components": [{"id": "old", "side": "legacy", "path": "legacy/layered", "stack": "Struts 1.3"}]}
+    assert home.cm("init", "--file", "-", stdin=json.dumps(spec)).code == 0
+    result = home.cm("detect")
+    assert result.code == 0, result.err
+    data = result.json()
+    assert data["rejected"] == 0
+    assert data["map"]["edgesNoEntryReaches"] == 0 and data["map"]["entriesReachingData"] == 5  # all but /missing.do
+    g = features.graph(home.root)
+    names = {e["name"]: i for i, e in g["entries"].items()}
+    modules, data_used = features.closure(g, [names["/order/list.do?method=list"]])
+    assert set(data_used) == {"db:orders", "db:sessions"}  # the login check in the base class, then the operation
+    assert "legacy/layered/src/app/BaseDispatchAction.java#execute" in modules
+    assert "legacy/layered/src/app/OrderAction.java#cancel" not in modules
+
+
+def war_of(path: Path, files: dict[str, bytes]) -> Path:
+    import zipfile
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return path
+
+
+def test_class_files_inside_a_war_are_read(tmp_path: Path):
+    layered = FIXTURES / "struts1-layered"
+    root = tmp_path / "legacy"
+    shutil.copytree(layered, root, ignore=shutil.ignore_patterns("classes"))
+    classes = {f"WEB-INF/classes/{p.relative_to(layered / 'WEB-INF/classes').as_posix()}": p.read_bytes()
+               for p in (layered / "WEB-INF/classes").rglob("*.class")}
+    inner = war_of(tmp_path / "inner.war", classes)
+    ear = war_of(tmp_path / "orders.ear", {"orders.war": inner.read_bytes(), "META-INF/application.xml": b"<application/>"})
+    data = run(root, artifacts=[ear])
+    assert data["stats"]["classfiles"] == 14 and data["stats"]["none"] == 0
+    assert ("src/app/OrderServiceImpl.java#cancel", "src/app/OrderDao.java#update", "call") in data["pairs"]
+
+
+@needs_javac
+def test_a_library_inside_a_war_is_unpacked_for_javac_once(tmp_path: Path):
+    import subprocess
+    stubs = tmp_path / "stubs"
+    subprocess.run(["javac", "-J-Duser.language=en", "-nowarn", "-d", str(stubs), *map(str, (FIXTURES / "java-stubs").rglob("*.java"))],
+                   check=True, capture_output=True)
+    jar = war_of(tmp_path / "stubs.jar", {p.relative_to(stubs).as_posix(): p.read_bytes() for p in stubs.rglob("*.class")})
+    war = war_of(tmp_path / "orders.war", {"WEB-INF/lib/stubs.jar": jar.read_bytes()})
+    root = tmp_path / "legacy"
+    shutil.copytree(FIXTURES / "struts1-layered", root, ignore=shutil.ignore_patterns("classes"))
+    first = run(root, tmp_path / "cache", [war])
+    assert first["stats"]["compiled"] == 14 and not first["stats"]["reused"]
+    second = run(root, tmp_path / "cache", [war])
+    assert second["stats"]["reused"] and second["pairs"] == first["pairs"]

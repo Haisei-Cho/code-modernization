@@ -308,6 +308,6 @@ def test_the_target_pack_is_valid_and_active_for_its_technology(struts_home: Hom
     spec = {"system": "orders", "goal": "g", "components": [
         {"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 1.3"},
         {"id": "new-web", "side": "target", "path": "modernized/orders", "stack": "Spring Boot 3.4"}]}
-    assert set(struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"]) == {"struts1", "spring-boot"}
+    assert set(struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"]) == {"struts1", "java", "spring-boot"}
     guide = struts_home.cm("guide", "migrate").out
     assert "リダイレクト" in guide and "Spring" in guide

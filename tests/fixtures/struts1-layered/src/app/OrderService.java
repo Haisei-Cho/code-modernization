@@ -1,2 +1,13 @@
 package app;
-public interface OrderService { java.util.List findAll(); void cancel(String id); void save(String id); int total(); }
+
+import java.util.List;
+
+public interface OrderService {
+    List findAll();
+
+    void cancel(String id);
+
+    void save(String id);
+
+    int total();
+}

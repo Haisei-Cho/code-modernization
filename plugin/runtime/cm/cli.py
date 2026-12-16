@@ -124,6 +124,7 @@ def _detect(home, a):
     cfg = project.load(home)
     count = {"entries": 0, "edges": 0, "rejected": 0}
     gaps: list[str] = []
+    stats: dict[str, dict] = {}
     ran = 0
     for pack in packs.resolve(home, cfg):
         if pack["side"] != "legacy" or not (pack.get("tools") or {}).get("detect"):
@@ -136,9 +137,11 @@ def _detect(home, a):
             count["edges"] += len(result["edges"])
             count["rejected"] += len(result["rejected"])
             gaps += result["gaps"]
+            if result.get("stats"):
+                stats[f"{pack['id']}:{cid}"] = result["stats"]
     require(ran, "実行できる検出スクリプトがありません。有効なパックを確認してください（cm packs active）。")
     refresh(home)
-    out({**count, "gaps": sorted(set(gaps)), "map": features.health(features.graph(home))})
+    out({**count, "gaps": sorted(set(gaps)), **({"stats": stats} if stats else {}), "map": features.health(features.graph(home))})
 
 
 def _evidence(home, a):

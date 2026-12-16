@@ -18,7 +18,7 @@
 | `init --file 回答.json` | 初期設定の回答から、config・AGENTS.md・.gitignore を作成する | — |
 | `packs list / active / check` | パックの一覧、有効なパックの表示、パックのチェック | — |
 | `guide <段階>` | 有効なパックの、その段階のガイドを出力する（discover / baseline / migrate / verify / harden） | — |
-| `detect` | パックの検出スクリプトで、入口と依存関係を抽出する | — |
+| `detect` | パックの検出スクリプトで、入口と依存関係を抽出する。`stats` には、パックごとに何をどの方法で読んだかが出る | — |
 | `evidence add --component C --file F` | agent の調査結果を実際のファイルと照合し、証拠として保存する（確認できない依存関係は除外し、理由を `rejected` に出す） | — |
 | `features derive / check / show / confirm / order` | 機能一覧の作成・チェック・表示・確定・実施順序 | — |
 | `sources documents / crawl / all` | 資料からの候補の抽出と、稼働中の旧システムの GET による巡回（結果は `analysis/sources/` に保存され、`features derive` が照合に使う） | — |

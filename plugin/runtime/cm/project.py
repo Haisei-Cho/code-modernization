@@ -57,6 +57,10 @@ def validate(home: Path, cfg: dict) -> dict:
         require(type(c.get("startTimeout", 1)) is int and c.get("startTimeout", 1) > 0, f"{c['id']}: startTimeout は秒数（正の整数）で指定してください。")
         require(isinstance(c.get("testReports", []), list) and all(isinstance(x, str) and x for x in c.get("testReports", [])),
                 f"{c['id']}: testReports は、component からの相対パスの glob（文字列）の配列で指定してください。")
+        require(isinstance(c.get("artifacts", []), list) and all(isinstance(x, str) and x for x in c.get("artifacts", [])),
+                f"{c['id']}: artifacts は、ビルド成果物とライブラリの、Home からの相対パスの配列で指定してください。")
+        for x in c.get("artifacts", []):
+            inside(home, x)
         require(isinstance(c.get("entryPaths", []), list) and all(isinstance(x, str) and x.startswith("/") for x in c.get("entryPaths", [])),
                 f"{c['id']}: entryPaths は / で始まる path の配列で指定してください。")
         for name, args in (c.get("commands") or {}).items():
