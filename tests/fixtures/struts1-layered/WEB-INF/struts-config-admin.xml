@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<struts-config>
+  <controller processorClass="org.springframework.web.struts.DelegatingRequestProcessor"/>
+  <action-mappings>
+    <action path="/users" type="app.UserAction">
+      <forward name="ok" path="/index.jsp"/>
+      <forward name="top" path="/report.do" module=""/>
+    </action>
+  </action-mappings>
+</struts-config>

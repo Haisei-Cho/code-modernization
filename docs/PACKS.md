@@ -95,6 +95,7 @@ pack-<id>/
 `plugin/skills/pack-struts1/` が、この仕様の実例である。扱っている論点は次のとおり。
 
 - 入口の特定（`web.xml` → ActionServlet → `config` → `action-mappings`、モジュールの接頭辞、URL パターン）
+- 遷移先の解決（入れ子のパスやモジュールをまたぐ action、DispatchAction のメソッド指定、web ルートからの JSP）、Spring が作る Action（`DelegatingActionProxy` / `DelegatingRequestProcessor`）、Tiles の継承、JSP の include
 - `DispatchAction` 系（`parameter` による分岐、`LookupDispatchAction` のボタン表示名からの逆引き、`MappingDispatchAction`）
 - ActionForm（**既定のスコープは session**、`reset()`、チェックボックス、インデックス付きプロパティ、`validate` とキャンセル）
 - Validator（`validation.xml`、サーバー側とクライアント側の二重チェック、メッセージの表示順）

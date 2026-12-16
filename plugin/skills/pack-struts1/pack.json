@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "struts1",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "side": "legacy",
   "title": "Apache Struts 1",
   "detect": {

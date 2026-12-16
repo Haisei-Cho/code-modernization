@@ -2,6 +2,9 @@
 
 Only what the files prove is reported as an entry or an edge. Anything that needs a running system or a human
 (wildcard mappings, custom request processors, unresolved forwards) goes to ``gaps``, with the file and line.
+
+Besides the Struts configuration this reads the web.xml mounts (module prefixes, URL patterns, web roots), Tiles
+definitions, the Spring beans behind DelegatingActionProxy / DelegatingRequestProcessor, and the includes in JSPs.
 """
 
 from __future__ import annotations
@@ -9,8 +12,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
 import re
 import sys
+import urllib.parse
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -23,6 +28,12 @@ NOTES = {
     "セッションの利用": r"\b(?:getSession|HttpSession)\b",
     "JNDI / JDBC の直接利用": r"\b(?:InitialContext|DataSource|DriverManager)\b",
 }
+# files a JSP pulls in: static and dynamic includes, JSTL imports, Tiles pages and templates
+INCLUDES = re.compile(r"""<%@\s*include\s+file\s*=\s*["']([^"']+)["']"""
+                      r"""|<jsp:directive\.include\s+file\s*=\s*["']([^"']+)["']"""
+                      r"""|<jsp:include\s[^>]*?\bpage\s*=\s*["']([^"']+)["']"""
+                      r"""|<(?:c:import|tiles:insert|tiles:insertTemplate)\s[^>]*?\b(?:url|page|template)\s*=\s*["']([^"']+)["']""", re.I)
+TILES_INSERT = re.compile(r"""<tiles:insert(?:Definition)?\s[^>]*?\bdefinition\s*=\s*["']([^"']+)["']""", re.I)
 
 
 def walk(root: Path):
@@ -63,6 +74,16 @@ def parse(raw: str):
     return root
 
 
+def action_path(target: str, patterns: list[str]) -> str:
+    """The action path a forward to a URL names: ``/order/edit.do`` -> ``/order/edit`` under ``*.do``."""
+    for pat in patterns or ["*.do"]:
+        if pat.startswith("*.") and target.endswith(pat[1:]):
+            return target[:len(target) - len(pat) + 1]
+        if pat.endswith("/*") and target.startswith(pat[:-2] + "/"):
+            return target[len(pat) - 2:]
+    return target
+
+
 def forwards(node) -> dict:
     return {f.get("name"): {k: f.get(k) for k in ("path", "redirect", "module") if f.get(k)}
             for f in node.findall("forward") if f.get("name")}
@@ -91,8 +112,11 @@ def main(root: Path) -> dict:
     rel = lambda p: p.relative_to(root).as_posix()  # noqa: E731
     java: dict[str, Path] = {}
     java_src: dict[Path, str] = {}
-    jsps = [rel(p) for p in files if p.suffix.lower() in (".jsp", ".jspf")]
-    configs, validations, tiles, webs = {}, {}, {}, []
+    known = {rel(p) for p in files}
+    by_name: dict[str, list[str]] = {}
+    for p in files:
+        by_name.setdefault(p.name, []).append(rel(p))
+    configs, validations, tiles, webs, beans = {}, {}, {}, [], {}
     gaps: list[str] = []
     for p in files:
         ext = p.suffix.lower()
@@ -103,13 +127,17 @@ def main(root: Path) -> dict:
             java_src[p] = src
         elif ext == ".xml":
             raw = text(p)
-            if not re.search(r"<(?:web-app|struts-config|form-validation|tiles-definitions)\b", raw):
+            if not re.search(r"<(?:web-app|struts-config|form-validation|tiles-definitions|beans)\b", raw):
                 continue
             tree = parse(raw)
             if tree is None:
                 gaps.append(f"{rel(p)}: XML を解析できません（実体定義を含むか、形式が不正です）。手作業で確認してください。")
             elif tree.tag == "web-app":
                 webs.append((rel(p), tree))
+            elif tree.tag == "beans":  # Spring: the Action behind DelegatingActionProxy / DelegatingRequestProcessor
+                for b in tree.iter("bean"):
+                    for n in [x for x in re.split(r"[,;\s]+", b.get("name") or "") if x] + ([b.get("id")] if b.get("id") else []):
+                        beans.setdefault(n, []).append((rel(p), b.get("class"), b.get("parent")))
             elif tree.tag == "struts-config":
                 configs[rel(p)] = (tree, raw)
             elif tree.tag == "form-validation":
@@ -119,10 +147,11 @@ def main(root: Path) -> dict:
             elif tree.tag == "tiles-definitions":
                 for d in tree.iter("definition"):
                     tiles[d.get("name")] = (rel(p), d.get("path") or d.get("page") or d.get("template"),
-                                            [i.get("value") for i in d.findall("put") if i.get("value", "").endswith((".jsp", ".jspf"))])
+                                            [i.get("value") for i in d.findall("put") if i.get("value")], d.get("extends"))
 
     # web.xml: which config files and URL patterns belong to which ActionServlet module
     mounts: dict[str, tuple[str, list[str]]] = {}
+    roots = sorted({name.rsplit("WEB-INF/", 1)[0] for name, _ in webs}, key=len, reverse=True)  # web roots, deepest first
     for name, tree in webs:
         base = name.rsplit("WEB-INF/", 1)[0]
         for servlet in tree.findall("servlet"):
@@ -147,13 +176,44 @@ def main(root: Path) -> dict:
         p = patterns[0]
         return prefix + path + p[1:] if p.startswith("*.") else (p[:-2] + prefix + path if p.endswith("/*") else prefix + path)
 
+    def web_root(path: str) -> str:
+        """The web application folder a file belongs to ("" when no web.xml says so)."""
+        return next((r for r in roots if path.startswith(r)), path.rsplit("WEB-INF/", 1)[0] if "WEB-INF/" in path else "")
+
+    def web_file(ref: str, base: str, prefix: str = "") -> tuple[str | None, int]:
+        """The file a web path names: under the module's folder of the web root first (Struts prefixes a module's
+        forwards with the module by default), then under the web root, then the only file anywhere whose path ends
+        with it. Returns (file, candidates); a path decided at run time names nothing."""
+        ref = ref.split("?")[0].strip()
+        if not ref or any(m in ref for m in ("<%", "${", "#{", "://")):
+            return None, 0
+        clean = posixpath.normpath(ref.lstrip("/"))
+        for cand in ([f"{base}{prefix.strip('/')}/{clean}"] if prefix else []) + [base + clean]:
+            if cand in known:
+                return cand, 1
+        hits = [f for f in by_name.get(posixpath.basename(clean), []) if f == clean or f.endswith("/" + clean)]
+        return (hits[0], 1) if len(hits) == 1 else (None, len(hits))
+
+    def bean_class(name: str, depth: int = 0) -> tuple[str | None, str]:
+        """The class of a Spring bean, following ``parent``. ("" when there is no such bean; "ambiguous" when the XML
+        files give it different classes.)"""
+        found = {cls or (bean_class(parent, depth + 1)[0] if parent and depth < 10 else None) for _, cls, parent in beans.get(name, [])}
+        found.discard(None)
+        return (found.pop(), "") if len(found) == 1 else (None, "ambiguous" if found else "")
+
     entries, edges, rules, pending = [], [], [], []
+    actions: dict[tuple[str, str], list[tuple[str, str]]] = {}  # (module prefix, action path) -> [(method, entry module)]
+    dispatch_param: dict[tuple[str, str], str] = {}
     for cfg_path, (tree, raw) in sorted(configs.items()):
         prefix, patterns = mounts.get(cfg_path, ("", []))
+        base = web_root(cfg_path)
         if cfg_path not in mounts:
             gaps.append(f"{cfg_path}: web.xml の ActionServlet から参照されていません。URL は推定値です。")
         forms = {f.get("name"): f for f in tree.findall("form-beans/form-bean")}
         globals_ = forwards(tree.find("global-forwards")) if tree.find("global-forwards") is not None else {}
+        controller = tree.find("controller")
+        delegating = (controller.get("processorClass") or "" if controller is not None else "").endswith(
+            ("DelegatingRequestProcessor", "DelegatingTilesRequestProcessor"))
         for a in tree.findall("action-mappings/action"):
             path = a.get("path") or ""
             if not path:
@@ -161,10 +221,21 @@ def main(root: Path) -> dict:
             at = line_of(raw, r"<action\s[^>]*path\s*=\s*[\"']" + re.escape(path) + r"[\"']")
             if "*" in path:
                 gaps.append(f"{cfg_path}:{at} {path}: ワイルドカードのマッピングです。実際の URL は動いているシステムで確認してください。")
-            handler = java.get(a.get("type") or "")
+            kind = a.get("type") or ""
+            handler = java.get(kind)
+            if kind.endswith("DelegatingActionProxy") or delegating:  # the Action is the Spring bean named after the URL path
+                cls, why = bean_class(prefix + path)
+                if cls and java.get(cls):
+                    handler = java[cls]
+                elif cls:
+                    gaps.append(f"{cfg_path}:{at} {path}: Spring の bean {prefix + path} のクラス {cls} のソースが見つかりません（外部ライブラリの可能性があります）。")
+                elif why:
+                    gaps.append(f"{cfg_path}:{at} {path}: Spring の bean {prefix + path} に、XML ごとに違うクラスが定義されています。どの設定が読み込まれるか（ContextLoaderPlugIn の contextConfigLocation）を確認してください。")
+                elif kind.endswith("DelegatingActionProxy") or not handler:
+                    gaps.append(f"{cfg_path}:{at} {path}: Action の実体は Spring の bean {prefix + path} ですが、その定義が見つかりません。ContextLoaderPlugIn の contextConfigLocation に書かれた XML を確認してください。")
+            elif kind and not handler:
+                gaps.append(f"{cfg_path}:{at} {path}: Action {kind} のソースが見つかりません（外部ライブラリの可能性があります）。")
             src = java_src.get(handler, "") if handler else ""
-            if a.get("type") and not handler:
-                gaps.append(f"{cfg_path}:{at} {path}: Action {a.get('type')} のソースが見つかりません（外部ライブラリの可能性があります）。")
             variant = next((v for v in DISPATCH if re.search(r"\bextends\s+(?:[\w.]+\.)?" + v + r"\b", src)), "")
             param = a.get("parameter")
             if param and src and not variant:
@@ -187,8 +258,11 @@ def main(root: Path) -> dict:
                 names = method_forwards(src, mline) if mline else set()
                 allowed = (lambda k: k in names) if names else (lambda k: True)  # noqa: E731
                 fwd = {**{k: v for k, v in globals_.items() if k in used and allowed(k)}, **{k: v for k, v in local.items() if allowed(k)}}
-                dests = [v.get("path", "") for v in fwd.values()] + [a.get(k) or "" for k in ("input", "forward", "include")]
+                dests = [(v.get("path", ""), v.get("module")) for v in fwd.values()] + [(a.get(k) or "", None) for k in ("input", "forward", "include")]
                 module = f"{cfg_path}#{path}" + (f".{method}" if method else "")
+                actions.setdefault((prefix, path), []).append((method, module))
+                if param and variant == "DispatchAction":
+                    dispatch_param[(prefix, path)] = param
                 shown = label + (f"?{param}={method}" if method and variant == "DispatchAction" else (f" #{method}" if method else ""))
                 details = {k: a.get(k) for k in ("name", "scope", "validate", "input", "parameter", "roles", "type") if a.get(k)}
                 details.update({"scope": a.get("scope", "session"), "validate": a.get("validate", "true"), "dispatch": variant or None,
@@ -206,34 +280,65 @@ def main(root: Path) -> dict:
                     edges.append({"from": module, "to": target, "kind": "call"})
                     rules.append({"id": "V-" + short(target), "module": target, "path": vfile, "line": vline,
                                   "text": "入力検証: " + ", ".join(p for p in props if p)})
-                for d in dests:
-                    d = d.split("?")[0]
-                    if d in tiles:
-                        tfile, tpath, parts = tiles[d]
-                        edges.append({"from": module, "to": f"{tfile}#{d}", "kind": "render"})
-                        for jsp in [tpath, *parts]:
-                            hit = [j for j in jsps if jsp and j.endswith("/" + jsp.lstrip("/"))]
-                            if len(hit) == 1:
-                                edges.append({"from": f"{tfile}#{d}", "to": hit[0], "kind": "render"})
-                    elif d.endswith((".jsp", ".jspf")):
-                        hit = [j for j in jsps if j.endswith("/" + d.lstrip("/")) or j == d.lstrip("/")]
-                        if len(hit) == 1:
-                            edges.append({"from": module, "to": hit[0], "kind": "render"})
+                for d, to_module in dests:
+                    target, _, query = d.partition("?")
+                    if target in tiles:
+                        edges.append({"from": module, "to": f"{tiles[target][0]}#{target}", "kind": "render"})
+                    elif target.endswith((".jsp", ".jspf")):
+                        hit, count = web_file(target, base, prefix)
+                        if hit:
+                            edges.append({"from": module, "to": hit, "kind": "render"})
                         else:
-                            gaps.append(f"{cfg_path}:{at} {path}: 遷移先 {d} を一意に特定できません（候補 {len(hit)} 件）。")
-                    elif d.endswith(".do") or (d and "/" in d and not d.endswith((".jsp", ".html"))):
-                        pending.append((module, cfg_path, at, path, d))
+                            gaps.append(f"{cfg_path}:{at} {path}: 遷移先 {target} を一意に特定できません（候補 {count} 件）。")
+                    elif target.endswith(".do") or (target and "/" in target and not target.endswith((".jsp", ".html"))):
+                        pending.append((module, cfg_path, prefix, patterns, at, path, target, query, to_module))
 
-    by_path: dict[tuple, list[str]] = {}
-    for e in entries:
-        by_path.setdefault((e["path"], "/" + e["module"].split("#/", 1)[1].split(".")[0]), []).append(e["module"])
-    for module, cfg_path, at, path, d in pending:
-        target = "/" + d.split("?")[0].rsplit("/", 1)[-1].split(".")[0]
-        hits = by_path.get((cfg_path, target))
-        if hits:
-            edges += [{"from": module, "to": m, "kind": "forward"} for m in hits]
-        else:
-            gaps.append(f"{cfg_path}:{at} {path}: 遷移先 {d} に対応する action が同じ設定ファイルにありません（別の設定ファイル、別の servlet、外部のいずれかの可能性があります）。")
+    for name, (tfile, tpath, parts, parent) in tiles.items():  # a Tiles definition renders its layout and its parts
+        for part in [parent, tpath, *parts]:
+            if part in tiles:  # another definition: the parent it extends, or a definition put in as a part
+                edges.append({"from": f"{tfile}#{name}", "to": f"{tiles[part][0]}#{part}", "kind": "render"})
+            elif part and part.endswith((".jsp", ".jspf")):
+                hit, _ = web_file(part, web_root(tfile))
+                if hit:
+                    edges.append({"from": f"{tfile}#{name}", "to": hit, "kind": "render"})
+
+    prefixes = sorted({p for p, _ in actions if p}, key=len, reverse=True)
+    for module, cfg_path, prefix, patterns, at, path, target, query, to_module in pending:
+        ap = action_path(target, patterns)
+        keys = [(to_module if to_module is not None else prefix, ap)]                   # module-relative (the default)
+        keys += [(p, ap[len(p):]) for p in prefixes if ap.startswith(p + "/")] + [("", ap)]  # context-relative
+        key = next((k for k in keys if k in actions), None)
+        if key is None:
+            gaps.append(f"{cfg_path}:{at} {path}: 遷移先 {target} に対応する action が見つかりません（別の servlet、外部、または実行時に決まる遷移の可能性があります）。")
+            continue
+        param = dispatch_param.get(key)
+        wanted = urllib.parse.parse_qs(query).get(param, [""])[0] if param else ""
+        chosen = [m for meth, m in actions[key] if wanted and meth == wanted] or [m for _, m in actions[key]]
+        edges += [{"from": module, "to": m, "kind": "forward"} for m in chosen if m != module]
+
+    for p in files:  # JSP includes: the page is built from these files as well
+        if p.suffix.lower() not in (".jsp", ".jspf", ".jspx", ".inc", ".tag"):
+            continue
+        page, src, dynamic = rel(p), text(p), 0
+        for m in INCLUDES.finditer(src):
+            ref = next(g for g in m.groups() if g is not None)
+            if any(x in ref for x in ("<%", "${", "#{")):
+                dynamic += 1
+                continue
+            if ref.startswith("/"):
+                hit, _ = web_file(ref, web_root(page))
+            else:
+                near = posixpath.normpath(posixpath.join(posixpath.dirname(page), ref.split("?")[0]))
+                hit = near if near in known else web_file(ref, web_root(page))[0]
+            if hit and hit != page:
+                edges.append({"from": page, "to": hit, "kind": "include"})
+            elif not hit and "://" not in ref:
+                gaps.append(f"注意: {page}:{src.count(chr(10), 0, m.start()) + 1} include 先 {ref} が見つかりません。")
+        for m in TILES_INSERT.finditer(src):
+            if m.group(1) in tiles:
+                edges.append({"from": page, "to": f"{tiles[m.group(1)][0]}#{m.group(1)}", "kind": "include"})
+        if dynamic:
+            gaps.append(f"注意: {page}: 読み込む JSP が実行時に決まる include が {dynamic} 件あります。どの画面が表示されるかは、動いているシステムで確認してください。")
 
     for p, src in java_src.items():
         for note, pattern in NOTES.items():

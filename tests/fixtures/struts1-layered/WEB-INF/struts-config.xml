@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<struts-config>
+  <action-mappings>
+    <action path="/order/list" type="app.OrderAction" parameter="method">
+      <forward name="ok" path="/pages/order/list.jsp"/>
+      <forward name="edit" path="/order/edit.do"/>
+    </action>
+    <action path="/order/edit" type="app.EditAction">
+      <forward name="ok" path="page.order.edit"/>
+      <forward name="back" path="/order/list.do?method=list"/>
+    </action>
+    <action path="/report" type="org.springframework.web.struts.DelegatingActionProxy">
+      <forward name="ok" path="/index.jsp"/>
+    </action>
+    <action path="/missing" type="org.springframework.web.struts.DelegatingActionProxy"/>
+  </action-mappings>
+  <plug-in className="org.springframework.web.struts.ContextLoaderPlugIn">
+    <set-property property="contextConfigLocation" value="/WEB-INF/applicationContext.xml"/>
+  </plug-in>
+</struts-config>

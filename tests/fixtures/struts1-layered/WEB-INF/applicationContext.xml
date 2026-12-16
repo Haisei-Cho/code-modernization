@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans">
+  <bean name="/report" class="app.ReportAction">
+    <property name="orderService" ref="orderService"/>
+  </bean>
+  <bean id="adminBase" abstract="true" class="app.AdminUserAction"/>
+  <bean name="/admin/users" parent="adminBase"/>
+  <bean id="orderService" class="app.OrderServiceImpl"/>
+</beans>

@@ -21,4 +21,4 @@ Struts 1 は 2013 年にサポートが終了している。画面の挙動の�
 
 ## 自動で分かること
 
-`scripts/detect.py` は、`web.xml`、`struts-config*.xml`、`validation.xml`、Tiles の定義、Java、JSP から、入口（アクションのパス。DispatchAction の場合は操作メソッドごと）と、Action・フォーム・入力チェック・遷移先 JSP への依存関係を抽出する。ワイルドカード、独自の処理、特定できない遷移先は `gaps` に出力される。**`gaps` は人が答えるべき質問であり、推測で埋めない。**
+`scripts/detect.py` は、`web.xml`、`struts-config*.xml`、`validation.xml`、Tiles の定義、Spring の bean 定義、Java、JSP から、入口（アクションのパス。DispatchAction の場合は操作メソッドごと）と、Action・フォーム・入力チェック・遷移先（JSP、Tiles、別の action）・JSP の include への依存関係を抽出する。ワイルドカード、独自の処理、特定できない遷移先は `gaps` に出力される。**`gaps` は人が答えるべき質問であり、推測で埋めない。**

@@ -6,7 +6,14 @@
 2. 同じ servlet の `init-param` の `config`。**複数定義されていることがある**（`config/admin` のように `config/<名前>` がモジュールを表し、その名前が URL の接頭辞になる）。見落とすと、そのモジュールの機能がまるごと一覧から漏れる。
 3. 各 `struts-config.xml` の `action-mappings/action`。`path` が URL、`type` が Action クラス、`name` が ActionForm、`input` が入力エラー時の戻り先を表す。
 
-`detect.py` が拾うのはここまで。`gaps` に出る「ワイルドカード」「ソースが見つかりません」「parameter があるが標準の DispatchAction ではない」は、**人に聞くべき質問**として G2 に回す。
+`detect.py` はこのほかに、次の対応も機械的に解決する。
+
+- **遷移先の action**: `/order/edit.do` のような URL を action のパスに直して探す。モジュール内の相対パス、`module` 属性、別モジュールの接頭辞付きのパスも見る。`?method=cancel` のように DispatchAction のメソッドを指定した遷移は、そのメソッドの入口にだけつなぐ。
+- **遷移先の JSP**: モジュールのフォルダ、web ルートの順に探す（同じ名前の JSP がほかのフォルダにあっても取り違えない）。
+- **Spring が作る Action**: `type` が `DelegatingActionProxy` の action と、`controller` が `DelegatingRequestProcessor` の設定ファイルの action は、URL のパス（モジュールの接頭辞付き）と同じ名前の Spring の bean を Action とする（`parent` もたどる）。
+- **画面の部品**: Tiles の `extends` と `put`、JSP の `<%@ include %>`・`<jsp:include>`・`<c:import>`・`<tiles:insert>`。
+
+`gaps` に出る「ワイルドカード」「ソースが見つかりません」「parameter があるが標準の DispatchAction ではない」「Spring の bean が見つからない」「実行時に決まる include」は、**人に聞くべき質問**として G2 に回す。
 
 ### 1 つの action が複数の機能になる場合
 
