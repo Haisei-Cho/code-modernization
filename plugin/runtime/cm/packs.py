@@ -183,7 +183,7 @@ def run_detect(home: Path, cfg: dict, pack: dict, comp: dict) -> dict:
         data = json.loads(proc.stdout)
     except ValueError as exc:
         raise Problem(f"{pack['id']}: 検出スクリプトの出力が JSON ではありません。") from exc
-    return normalise(home, comp, data, source=f"pack:{pack['id']}")
+    return normalise(home, comp, data, source=f"pack:{pack['id']}", agent=False)
 
 
 def resolve_ref(home: Path, prefix: str, ref: str, memo: dict | None = None) -> tuple[str | None, str]:
@@ -244,15 +244,52 @@ def _edge_problem(src: str | None, dst: str | None, kind: str, why_src: str, why
     return ""
 
 
-def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
+def names_of(ref: str) -> list[str]:
+    """The names a caller's text uses for ``ref``: a data resource's name; a symbol's own name (``Line.total`` is
+    called as ``total``); for a whole file, its name or stem. A symbol is not stood in for by its file's name: a real
+    class with a made-up method is the report to catch."""
+    if core.is_resource(ref):
+        name = ref.partition(":")[2].strip()
+        return list(dict.fromkeys(n for n in (name, re.split(r"[./\\]", name)[-1]) if n))
+    path, _, symbol = ref.partition("#")
+    if symbol:
+        return list(dict.fromkeys(n for n in (symbol, symbol.rsplit(".", 1)[-1]) if n))
+    file = path.rsplit("/", 1)[-1]
+    return list(dict.fromkeys(n for n in (file, file.rsplit(".", 1)[0]) if n))
+
+
+def text_of(file: Path) -> str:
+    raw = file.read_bytes()
+    for codec in ("utf-8-sig", "cp932", "euc_jp"):
+        try:
+            return raw.decode(codec)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1")
+
+
+def mentions(text: str, names: list[str]) -> bool:
+    """Is one of the names written in the text (a whole word where the name is a word; case ignored)?"""
+    for name in names:
+        pattern = rf"(?<![\w$]){re.escape(name)}(?![\w$])" if re.fullmatch(r"[\w$]+", name) else re.escape(name)
+        if re.search(pattern, text, re.I):
+            return True
+    return False
+
+
+def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = True) -> dict:
     """Validate a detector's or an agent's findings and make every path Home-relative. Evidence must point at real lines.
 
     Entries and rules are all or nothing: one that cannot be checked refuses the whole report, because they reach the
     feature inventory and the proof. An edge only shapes the map, so one that cannot be checked is left out and listed
-    in ``rejected`` with its reason, and the rest of the report is kept."""
+    in ``rejected`` with its reason, and the rest of the report is kept.
+
+    An agent's edge must also be written in its caller: the ``from`` file names the ``to`` (its symbol, its file, or the
+    data resource). A detector's edges are not asked this: a script computed them (``agent=False``)."""
     require(isinstance(data, dict), "検出結果は JSON オブジェクトにしてください。")
     prefix = comp["path"].strip("/")
     memo: dict = {}
+    texts: dict[str, str] = {}
     out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "gaps": [], "rejected": []}
     gaps = data.get("gaps", [])
     require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
@@ -278,6 +315,14 @@ def normalise(home: Path, comp: dict, data: dict, source: str) -> dict:
                 f"依存関係（edges）の形式が不正です（kind は {sorted(EDGE_KINDS)} のいずれか）。")
         (src, why_src), (dst, why_dst) = resolve_ref(home, prefix, edge["from"], memo), resolve_ref(home, prefix, edge["to"], memo)
         problem = _edge_problem(src, dst, edge["kind"], why_src, why_dst)
+        if not problem and agent and src != dst:
+            caller = src.partition("#")[0]
+            if caller not in texts:
+                texts[caller] = text_of(inside(home, caller))
+            names = names_of(dst)
+            if not mentions(texts[caller], names):
+                problem = (f"呼び出し元の {caller.removeprefix(prefix + '/')} に、呼び出し先の名前（{'、'.join(names)}）が書かれていません。"
+                           "依存関係は、呼び出し元のファイルに書かれた名前で確かめます")
         if problem:
             out["rejected"].append({"from": edge["from"], "to": edge["to"], "kind": edge["kind"], "reason": problem})
         elif src != dst:

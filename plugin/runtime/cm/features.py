@@ -19,20 +19,23 @@ def graph(home: Path) -> dict:
     rules: dict[str, dict] = {}
     edges: list[dict] = []
     gaps: list[str] = []
-    seen: set[tuple] = set()
+    seen: dict[tuple, dict] = {}
     rejected = 0
     folder = inside(home, EVIDENCE)
     for file in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         data = read(file)
+        source = data.get("source") or "agent"
         for e in data.get("entries", []):
             entries.setdefault(e["id"], e)
         for r in data.get("rules", []):
             rules.setdefault(r["id"], r)
-        for e in data.get("edges", []):
+        for e in data.get("edges", []):  # one edge, with every report that gave it
             key = (e["from"], e["to"], e["kind"])
             if key not in seen:
-                seen.add(key)
-                edges.append(e)
+                seen[key] = {"from": e["from"], "to": e["to"], "kind": e["kind"], "sources": []}
+                edges.append(seen[key])
+            if source not in seen[key]["sources"]:
+                seen[key]["sources"].append(source)
         gaps += data.get("gaps", [])
         rejected += len(data.get("rejected", []))
     return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps)), "rejected": rejected}
@@ -84,6 +87,17 @@ def closure(g: dict, entry_ids: list[str]) -> tuple[list[str], list[str]]:
     return sorted(reached), resources
 
 
+def computed(edge: dict) -> bool:
+    """Did a pack's detector (a script) find this edge? Otherwise it rests on agents' reports only."""
+    return any(s.startswith("pack:") for s in edge.get("sources", []))
+
+
+def _computed_only(g: dict) -> dict:
+    if "_computed" not in g:
+        g["_computed"] = {"entries": g["entries"], "edges": [e for e in g["edges"] if computed(e)]}
+    return g["_computed"]
+
+
 def health(g: dict) -> dict:
     """How well the evidence holds together, as numbers to compare before and after each change to the map. An edge no
     entry reaches usually means a misspelt id (or code nothing uses); an entry that reaches no data usually means the
@@ -95,14 +109,19 @@ def health(g: dict) -> dict:
             loose[e["from"]] = loose.get(e["from"], 0) + 1
     with_data = sum(1 for i in g["entries"] if closure(g, [i])[1])
     return {"entries": len(g["entries"]), "entriesReachingData": with_data, "edges": len(g["edges"]),
+            "edgesFromAgentsOnly": sum(1 for e in g["edges"] if not computed(e)),
             "edgesNoEntryReaches": sum(loose.values()),
             "unreachedFrom": [n for n, _ in sorted(loose.items(), key=lambda kv: (-kv[1], kv[0]))[:10]],
             "rejectedEdges": g.get("rejected", 0)}
 
 
 def needs(g: dict, feature: dict) -> dict:
-    modules, resources = closure(g, list(feature.get("entries", [])))
-    return {"modules": modules, "resources": resources}
+    """The modules and data a feature needs, and which of them only agents' reports reach (no detector found a path)."""
+    entries = list(feature.get("entries", []))
+    modules, resources = closure(g, entries)
+    by_scripts = closure(_computed_only(g), entries)
+    return {"modules": modules, "resources": resources,
+            "agentOnly": {"modules": sorted(set(modules) - set(by_scripts[0])), "resources": sorted(set(resources) - set(by_scripts[1]))}}
 
 
 def fingerprint(g: dict, feature: dict) -> str:

@@ -56,11 +56,19 @@ def add_evidence(home: Home, report: dict):
     return home.cm("evidence", "add", "--component", "old-web", "--file", "-", stdin=json.dumps(report))
 
 
+def calls_the_dao(home: Home) -> None:
+    """The fixture Action calls a DAO that writes the orders table (both written for the test, on unchanged lines)."""
+    action = home.root / "legacy/orders/src/app/OrderAction.java"
+    action.write_text(action.read_text(encoding="utf-8").replace(
+        'return mapping.findForward("done");', 'new OrderDao().update(); return mapping.findForward("done");'), encoding="utf-8")
+    home.file("legacy/orders/src/app/OrderDao.java", 'class OrderDao {\n    void update() { run("UPDATE orders SET status = 9"); }\n}\n')
+
+
 def test_ids_with_one_possible_meaning_are_corrected_so_the_report_joins_the_map(detected: Home):
     from cm import features
 
     cancel = feature_entry(detected, "/order.do?method=cancel")
-    detected.file("legacy/orders/src/app/OrderDao.java", "class OrderDao {}\n")
+    calls_the_dao(detected)
     result = add_evidence(detected, {"edges": [
         {"from": "src/app/OrderAction#cancel", "to": "src\\app\\OrderDao#update", "kind": "call"},  # no extension, backslashes
         {"from": "legacy/orders/src/app/OrderDao.java#update", "to": "db:orders", "kind": "write"}]})  # component folder twice
@@ -77,8 +85,10 @@ def test_ids_with_one_possible_meaning_are_corrected_so_the_report_joins_the_map
 def test_an_edge_that_cannot_be_checked_is_left_out_and_the_rest_of_the_report_is_kept(detected: Home):
     detected.file("legacy/orders/src/app/Twin.java", "class Twin {}\n")
     detected.file("legacy/orders/src/app/Twin.txt", "twin\n")
+    calls_the_dao(detected)
     result = add_evidence(detected, {"edges": [
-        {"from": "src/app/OrderAction.java#cancel", "to": "db:orders", "kind": "write"},
+        {"from": "src/app/OrderDao.java#update", "to": "db:orders", "kind": "write"},
+        {"from": "src/app/OrderDao.java#update", "to": "db:customers", "kind": "write"},  # not in the code
         {"from": "src/app/OrderAction.java#cancel", "to": "src/app/Nope.java", "kind": "call"},
         {"from": "../../outside.java", "to": "src/app/OrderForm.java", "kind": "call"},
         {"from": "src/app/OrderAction.java#cancel", "to": "src/app/Twin", "kind": "call"},
@@ -87,11 +97,12 @@ def test_an_edge_that_cannot_be_checked_is_left_out_and_the_rest_of_the_report_i
         {"from": "db:orders", "to": "src/app/OrderForm.java", "kind": "call"}]})
     assert result.code == 0
     data = result.json()
-    assert data["edges"] == 1 and len(data["rejected"]) == 6
+    assert data["edges"] == 1 and len(data["rejected"]) == 7
     reasons = " ".join(r["reason"] for r in data["rejected"])
-    for word in ("ファイルがありません", "作業フォルダの外", "複数", "データリソースは使えません", "データリソース（"):
+    for word in ("ファイルがありません", "作業フォルダの外", "複数", "データリソースは使えません", "データリソース（",
+                 "src/app/OrderDao.java に、呼び出し先の名前（customers）が書かれていません"):
         assert word in reasons
-    assert data["map"]["rejectedEdges"] == 6
+    assert data["map"]["rejectedEdges"] == 7
 
     rule = {"rules": [{"id": "R-9", "text": "x", "module": "src/app/Nope#x", "path": "src/app/OrderAction.java", "line": 1}]}
     refused = add_evidence(detected, rule)
@@ -192,3 +203,66 @@ def test_status_walks_from_intake_to_discovery_to_the_first_baseline(struts_home
     nxt = struts_home.cm("status", "--json").json()["next"]
     assert nxt["command"] == "/code-modernization:modernize-baseline F-002"
     assert "REPORT.html" and (struts_home.root / "REPORT.html").is_file()
+
+
+def test_an_agent_s_edge_must_be_named_in_its_caller(detected: Home):
+    calls_the_dao(detected)
+    (detected.root / "legacy/orders/src/app/Report.java").write_bytes(
+        "// 受注の集計（Shift_JIS）\nclass Report { String q = \"select * from SALES_2024 s\"; }\n".encode("cp932"))
+    result = add_evidence(detected, {"edges": [
+        {"from": "src/app/OrderAction.java#cancel", "to": "src/app/OrderDao.java#update", "kind": "call"},  # the method's name
+        {"from": "src/app/OrderAction.java#cancel", "to": "src/app/OrderDao.java", "kind": "call"},         # the file's name
+        {"from": "src/app/Report.java", "to": "db:sales_2024", "kind": "read"},                            # any case, any encoding
+        {"from": "src/app/OrderAction.java#cancel", "to": "src/app/OrderDao.java#delete", "kind": "call"},
+        {"from": "src/app/OrderDao.java#update", "to": "db:order", "kind": "write"},                       # "orders" is not "order"
+    ]}).json()
+    assert result["edges"] == 3
+    assert sorted(r["to"] for r in result["rejected"]) == ["db:order", "src/app/OrderDao.java#delete"]
+
+
+def test_a_detector_s_edges_are_not_asked_to_be_named(detected: Home):
+    """The Struts pack links a DispatchAction's entry to its method although the config never names the Java method."""
+    saved = next(json.loads(f.read_text(encoding="utf-8")) for f in (detected.root / "analysis/evidence").glob("detect-*-struts1.json"))
+    assert saved["rejected"] == [] and saved["edges"]
+
+
+def test_each_edge_keeps_who_found_it_and_a_feature_shows_what_only_agents_say(detected: Home):
+    from cm import features
+
+    calls_the_dao(detected)
+    cancel = feature_entry(detected, "/order.do?method=cancel")
+    g = features.graph(detected.root)
+    pack_edge = next(e for e in g["edges"] if e["to"] == "legacy/orders/pages/order.jsp")  # the config names the page
+    add_evidence(detected, {"edges": [pack_edge | {"from": pack_edge["from"].removeprefix("legacy/orders/"),
+                                                   "to": pack_edge["to"].removeprefix("legacy/orders/")},
+                                      {"from": "src/app/OrderAction.java#cancel", "to": "src/app/OrderDao.java#update", "kind": "call"},
+                                      {"from": "src/app/OrderDao.java#update", "to": "db:orders", "kind": "write"}]})
+    g = features.graph(detected.root)
+    both = next(e for e in g["edges"] if e["to"] == pack_edge["to"])
+    assert both["sources"] == ["agent", "pack:struts1"]
+    needs = features.needs(g, {"entries": [cancel]})
+    assert needs["agentOnly"] == {"modules": ["legacy/orders/src/app/OrderDao.java#update"], "resources": ["db:orders"]}
+    assert features.health(g)["edgesFromAgentsOnly"] == 2
+
+
+def test_the_pack_source_is_kept_for_detectors(detected: Home):
+    result = detected.cm("evidence", "add", "--component", "old-web", "--source", "pack:struts1", "--file", "-", stdin='{"edges": []}')
+    assert result.code == 2 and "pack:" in result.err
+
+
+def test_a_link_made_in_a_config_file_goes_through_that_file(detected: Home):
+    """The recipe the analyst agent is given for JNDI names and bean definitions: caller -> config#name -> class."""
+    from cm import features
+
+    detected.file("legacy/orders/src/app/Client.java", 'class Client {\n    Object find() { return ctx.lookup("ejb/Order"); }\n}\n')
+    detected.file("legacy/orders/META-INF/ejb-jar.xml", "<session><ejb-name>ejb/Order</ejb-name><ejb-class>app.OrderBean</ejb-class></session>\n")
+    detected.file("legacy/orders/src/app/OrderBean.java", 'class OrderBean {\n    void load() { q("SELECT * FROM orders"); }\n}\n')
+    result = add_evidence(detected, {"edges": [
+        {"from": "src/app/Client.java#find", "to": "src/app/OrderBean.java", "kind": "call"},  # Client never names the bean
+        {"from": "src/app/Client.java#find", "to": "META-INF/ejb-jar.xml#ejb/Order", "kind": "call"},
+        {"from": "META-INF/ejb-jar.xml#ejb/Order", "to": "src/app/OrderBean.java", "kind": "call"},
+        {"from": "src/app/OrderBean.java#load", "to": "db:orders", "kind": "read"}]}).json()
+    assert result["edges"] == 3 and [r["to"] for r in result["rejected"]] == ["src/app/OrderBean.java"]
+    g = features.graph(detected.root)
+    g["entries"]["X"] = {"id": "X", "module": "legacy/orders/src/app/Client.java#find"}
+    assert features.closure(g, ["X"])[1] == ["db:orders"]
