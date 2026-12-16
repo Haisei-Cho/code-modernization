@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "java",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "side": "legacy",
   "title": "Java（メソッド単位の呼び出しの地図）",
   "detect": {
@@ -14,5 +14,5 @@
   "questions": [
     "旧システムのビルド成果物（クラスファイルのフォルダ、jar / war / ear）と、コンパイルに必要なライブラリ（WEB-INF/lib にない、サーバーが提供する servlet / EJB などの jar も）は手に入りますか。作業フォルダに置いてそのパスを artifacts に登録すると、呼び出しの地図が正確になります。"
   ],
-  "tools": {"detect": "scripts/detect.py", "detectTimeout": 1800}
+  "tools": {"detect": "scripts/detect.py", "check": "scripts/check.py", "detectTimeout": 1800}
 }

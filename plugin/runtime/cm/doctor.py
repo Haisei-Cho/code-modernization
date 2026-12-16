@@ -30,6 +30,9 @@ def checks(home: Path, cfg: dict, run: bool = False) -> list[dict]:
         if not root.is_dir() or not any(root.iterdir()):
             add("fail", f"{cid}-path", f"{cid}: {c['path']} が存在しないか、空です。")
             continue
+        for art in c.get("artifacts", []):
+            if not inside(home, art).exists():
+                add("warn", f"{cid}-artifacts", f"{cid}: artifacts に登録された {art} が見つかりません。")
         commands = c.get("commands") or {}
         if c.get("url"):
             up = observe.is_up(c["url"])
@@ -50,6 +53,9 @@ def checks(home: Path, cfg: dict, run: bool = False) -> list[dict]:
                 add("warn", f"{cid}-reports", f"{cid}: testReports が登録されていません。テストの件数を確認できないため、0 件でも気付けません。")
             if "canary" not in commands:
                 add("warn", f"{cid}-canary", f"{cid}: commands.canary が登録されていません。テストが形だけになっていないか確認できません（証明は PARTLY PROVEN 止まりです）。")
+    for pack in active:  # what each pack's tools can do on this machine
+        for row in packs.run_check(cfg, pack):
+            add(row["level"], row["id"], row["text"])
     sealed = guard.seal(home, cfg)
     if sealed:
         add("ok", "seal", f"旧コードの記録を作成しました（{', '.join(sealed)}）。以後、旧コードが変更されると検出します。")

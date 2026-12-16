@@ -21,8 +21,8 @@ for _op in [*range(0x99, 0xa9), *range(0xb2, 0xb9)]:
 INVOKE = {0xb6: "virtual", 0xb7: "special", 0xb8: "static", 0xb9: "interface"}
 HANDLE = {5: "virtual", 6: "static", 7: "special", 8: "special", 9: "interface"}  # method handle kinds -> invoke kinds
 
-ACC_PRIVATE, ACC_STATIC, ACC_BRIDGE, ACC_INTERFACE, ACC_ABSTRACT, ACC_SYNTHETIC, ACC_ENUM = (
-    0x0002, 0x0008, 0x0040, 0x0200, 0x0400, 0x1000, 0x4000)
+ACC_PRIVATE, ACC_STATIC, ACC_BRIDGE, ACC_VARARGS, ACC_INTERFACE, ACC_ABSTRACT, ACC_SYNTHETIC, ACC_ENUM = (
+    0x0002, 0x0008, 0x0040, 0x0080, 0x0200, 0x0400, 0x1000, 0x4000)
 
 
 class ClassFormatError(ValueError):
@@ -90,8 +90,16 @@ def _read(data: bytes) -> dict:
     pos += 2 * nif
     nfields = struct.unpack_from(">H", data, pos)[0]
     pos += 2
-    for _ in range(nfields):  # fields are only skipped
-        pos = attrs(pos + 6)[1]
+    fields: dict[str, dict] = {}
+    for _ in range(nfields):  # type, static, and the value of a string constant
+        fflags, fname, fdesc = struct.unpack_from(">HHH", data, pos)
+        fattrs, pos = attrs(pos + 6)
+        value = None
+        for aname, at, _ in fattrs:
+            if aname == "ConstantValue":
+                const = cp[struct.unpack_from(">H", data, at)[0]]
+                value = cp[const[1]] if isinstance(const, tuple) and const[0] == 8 else None
+        fields[cp[fname]] = {"desc": cp[fdesc], "flags": fflags, "constant": value}
     count_methods = struct.unpack_from(">H", data, pos)[0]
     pos += 2
     raw_methods = []
@@ -102,7 +110,7 @@ def _read(data: bytes) -> dict:
     class_attrs = attrs(pos)[0]
 
     info: dict = {"name": cls(this), "super": cls(sup) if sup else None, "interfaces": interfaces, "flags": flags,
-                  "source": None, "anonymous": False, "enclosing": None, "outer": None, "methods": {}}
+                  "source": None, "anonymous": False, "enclosing": None, "outer": None, "fields": fields, "methods": {}}
     bootstrap: list[tuple[int, list[int]]] = []
     for aname, at, _ in class_attrs:
         if aname == "SourceFile":
@@ -141,6 +149,8 @@ def _read(data: bytes) -> dict:
         strings: list[tuple] = []  # (text, line)
         statics: list[tuple] = []  # (owner class, line) for getstatic / putstatic
         first = last = 0
+        if any(aname == "Synthetic" for aname, _, _ in mattrs):  # compilers before Java 5 mark it with an attribute
+            mflags |= ACC_SYNTHETIC
         for aname, at, _ in mattrs:
             if aname != "Code":
                 continue
@@ -188,6 +198,8 @@ def _read(data: bytes) -> dict:
                     off += 6 if code[off + 1] == 0x84 else 4
                 else:
                     off += 1 + _OPERANDS[op]
+        if name == "class$" and mflags & ACC_SYNTHETIC:  # Foo.class before Java 5: Class.forName, not reflection
+            calls, strings = [], []
         info["methods"][(name, desc)] = {"name": name, "desc": desc, "flags": mflags, "line": first, "last": last,
                                          "calls": calls, "strings": strings, "statics": statics}
     return info

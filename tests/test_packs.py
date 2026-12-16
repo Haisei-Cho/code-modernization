@@ -92,3 +92,12 @@ def test_a_malformed_pack_is_reported_not_fatal(home: Home):
     home.file(".github/skills/pack-bad/SKILL.md", "---\nname: pack-bad\n---\n")
     result = home.cm("packs", "check")
     assert result.code == 2 and "version" in result.err
+
+
+def test_a_pack_s_scripts_must_exist(home: Home):
+    home.json_file(".github/skills/pack-tools/pack.json", {"schema": 1, "id": "tools", "version": "1.0.0", "side": "legacy", "title": "T",
+                                                          "tools": {"detect": "scripts/detect.py", "check": "scripts/check.py"}})
+    home.file(".github/skills/pack-tools/SKILL.md", "---\nname: pack-tools\n---\n")
+    home.file(".github/skills/pack-tools/scripts/detect.py", "print('[]')\n")
+    result = home.cm("packs", "check")
+    assert result.code == 2 and "事前チェックのスクリプトがありません: scripts/check.py" in result.err

@@ -1,4 +1,5 @@
-"""The Java pack: the call map read from class files (committed with the fixtures, or compiled by javac when a JDK is there)."""
+"""The Java pack: the call map read from class files (committed with the fixtures, or compiled by javac when a JDK is there),
+and from the source text with tree-sitter where there are none."""
 
 from __future__ import annotations
 
@@ -104,9 +105,10 @@ def test_class_files_older_than_the_source_are_not_used(tmp_path: Path):
         path = root / rel
         path.write_text(path.read_text(encoding="utf-8").replace("findAll", "findEverything"), encoding="utf-8")
     data = run(root)
-    assert data["stats"]["none"] == 2
+    assert data["stats"]["classfiles"] == 12 and data["stats"]["parsed"] == 2  # the two are read from their text instead
     assert "ソースと一致しないクラスファイルが 2 件" in data["gaptext"] and "findAll がソースにありません" in data["gaptext"]
-    assert not any(f.startswith("src/shop/dao/OrderDao.java") for f, _, _ in data["pairs"])
+    assert ("src/shop/dao/OrderDao.java#findEverything", "db:orders", "read") in data["pairs"]
+    assert not any(f.startswith("src/shop/dao/OrderDao.java#findAll") for f, _, _ in data["pairs"])
 
 
 @needs_javac
@@ -127,8 +129,9 @@ def test_a_file_that_does_not_compile_is_left_out_and_its_missing_library_named(
         "package shop.util;\n\nimport org.missing.mail.Session;\n\npublic class Mailer {\n"
         "    public void send() {\n        new Session().send();\n    }\n}\n", encoding="utf-8")
     data = run(root, tmp_path / "cache")
-    assert data["stats"]["compiled"] == 14 and data["stats"]["none"] == 1
+    assert data["stats"]["compiled"] == 14 and data["stats"]["parsed"] == 1 and data["stats"]["none"] == 0
     assert "org.missing.mail" in data["gaptext"] and "artifacts" in data["gaptext"]
+    assert "ソースの構文から読みました（例: src/shop/util/Mailer.java）" in data["gaptext"]
 
 
 @needs_javac
@@ -199,3 +202,117 @@ def test_a_library_inside_a_war_is_unpacked_for_javac_once(tmp_path: Path):
     assert first["stats"]["compiled"] == 14 and not first["stats"]["reused"]
     second = run(root, tmp_path / "cache", [war])
     assert second["stats"]["reused"] and second["pairs"] == first["pairs"]
+
+
+# --- read from the source text (tree-sitter) ---
+
+def test_the_source_text_gives_the_same_map_as_the_class_files(tmp_path: Path, app: dict):
+    root = tmp_path / "app"
+    shutil.copytree(APP, root, ignore=shutil.ignore_patterns("build"))
+    data = run(root)
+    assert data["stats"]["parsed"] == 14 and data["stats"]["classfiles"] == 0
+    assert data["pairs"] == app["pairs"]
+    assert "実行時に決まる箇所" in data["gaptext"]
+
+
+def test_class_files_and_source_text_mix_file_by_file(tmp_path: Path, app: dict):
+    root = tmp_path / "app"
+    shutil.copytree(APP, root)
+    for name in ("dao/OrderDao", "service/OrderServiceImpl", "web/BaseAction"):  # their class files are missing
+        for path in (root / "build/classes/shop").glob(f"{name}*.class"):
+            path.unlink()
+    data = run(root)
+    assert data["stats"]["classfiles"] == 11 and data["stats"]["parsed"] == 3
+    assert data["pairs"] == app["pairs"]
+
+
+def test_the_layered_struts_project_reads_the_same_from_its_text(tmp_path: Path):
+    layered = FIXTURES / "struts1-layered"
+    root = tmp_path / "layered"
+    shutil.copytree(layered, root, ignore=shutil.ignore_patterns("classes"))
+    data = run(root)
+    assert data["stats"]["parsed"] == data["stats"]["sources"]
+    assert data["pairs"] == run(layered)["pairs"]
+
+
+SOURCES = {
+    "Box.java": """package demo;
+import java.util.ArrayList;
+public class Box extends ArrayList {
+    public Object get() { return new Audit().read("SELECT * FROM boxes"); }
+    public Object top() { return get(); }
+    public Object peek() { return get(size() - 1); }   // ArrayList.get(int), not Box.get()
+}
+""",
+    "Cart.java": """package demo;
+import static demo.Tables.CART;
+public class Cart {
+    private static final String WHERE = " WHERE id = ";
+    public Runnable later() {
+        return new Runnable() { public void run() { Cart.this.clear(); } };
+    }
+    public void clear() { new Audit().write("DELETE FROM " + CART + WHERE + 1); }
+    public void each(Widget w) { w.clear(); }   // Widget is not known: not guessed
+}
+""",
+    "Tables.java": """package demo;
+public interface Tables { String CART = "shop." + "cart_lines"; }
+""",
+    "Audit.java": """package demo;
+public class Audit {
+    public Object read(String sql) { return null; }
+    public void write(String sql) { }
+}
+""",
+}
+
+
+def write_sources(root: Path) -> Path:
+    for name, text in SOURCES.items():
+        (root / "src/demo").mkdir(parents=True, exist_ok=True)
+        (root / "src/demo" / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def test_overloads_are_told_apart_by_their_number_of_arguments(tmp_path: Path):
+    pairs = run(write_sources(tmp_path / "demo"))["pairs"]
+    assert ("src/demo/Box.java#top", "src/demo/Box.java#get", "call") in pairs
+    assert ("src/demo/Box.java#peek", "src/demo/Box.java#get", "call") not in pairs
+
+
+def test_source_text_follows_outer_this_constants_and_static_imports(tmp_path: Path):
+    data = run(write_sources(tmp_path / "demo"))
+    assert ("src/demo/Cart.java#later", "src/demo/Cart.java#clear", "call") in data["pairs"]
+    assert ("src/demo/Cart.java#clear", "db:cart_lines", "write") in data["pairs"]
+    assert ("src/demo/Box.java#get", "db:boxes", "read") in data["pairs"]
+    assert "受け手の型が分からずつないでいない呼び出しが 1 件" in data["gaptext"] and "src/demo/Cart.java:9 w.clear" in data["gaptext"]
+
+
+def test_without_tree_sitter_the_pack_runs_the_reader_through_uv(tmp_path: Path, monkeypatch):
+    if shutil.which("uv") is None:
+        pytest.skip("uv がありません")
+    detect = load_detect()
+    monkeypatch.setattr(detect.sourcemap, "available", lambda: False)
+    data = detect.main(write_sources(tmp_path / "demo"))
+    assert data["stats"]["parsed"] == 4, data["gaps"]
+    assert {"from": "src/demo/Cart.java#clear", "to": "db:cart_lines", "kind": "write"} in data["edges"]
+
+
+def test_without_tree_sitter_or_uv_the_files_are_a_gap(tmp_path: Path, monkeypatch):
+    detect = load_detect()
+    monkeypatch.setattr(detect.sourcemap, "available", lambda: False)
+    monkeypatch.setattr(detect.shutil, "which", lambda name: None)
+    data = detect.main(write_sources(tmp_path / "demo"))
+    assert data["stats"]["none"] == 4 and data["edges"] == []
+    assert any("pip install tree-sitter tree-sitter-java" in g for g in data["gaps"])
+
+
+def test_doctor_says_how_the_sources_will_be_read_and_which_artifacts_are_missing(home: Home):
+    shutil.copytree(FIXTURES / "struts1-layered", home.root / "legacy" / "layered")
+    spec = {"system": "layered", "goal": "g", "components": [{"id": "old", "side": "legacy", "path": "legacy/layered",
+                                                              "stack": "Struts 1.3", "artifacts": ["libs/server.jar"]}]}
+    assert home.cm("init", "--file", "-", stdin=json.dumps(spec)).code == 0
+    checks = {c["id"]: c for c in home.cm("doctor").json()["checks"]}
+    assert checks["pack-java-javac"]["level"] == "ok" and "CM_JAVAC=none" in checks["pack-java-javac"]["text"]
+    assert checks["pack-java-tree-sitter"]["level"] == "ok" and "tree-sitter" in checks["pack-java-tree-sitter"]["text"]
+    assert checks["old-artifacts"]["level"] == "warn" and "libs/server.jar" in checks["old-artifacts"]["text"]
