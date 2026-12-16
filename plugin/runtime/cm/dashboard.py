@@ -18,11 +18,12 @@ import threading
 import time
 import urllib.parse
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import assess, core, features, flow, guard, intake, observe, project, proof, sources, status
+from . import assess, core, features, flow, guard, intake, observe, packs, project, proof, sources, status
 from .core import CONFIG, inside, read
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -31,6 +32,12 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
 class LiveServer(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR lets two live servers listen on the same address.
     allow_reuse_address = os.name != "nt"
+    watch = None
+
+    def server_close(self) -> None:
+        if self.watch is not None:
+            self.watch.stopping.set()
+        super().server_close()
 
 
 @lru_cache(maxsize=8192)
@@ -112,8 +119,9 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
     model["features"].sort(key=lambda row: order.get(row["id"], -1))
     for row in model["features"]:
         feature = inventory[row["id"]]
-        paths = features.needs(graph, feature)["modules"]
-        row.update(evidence=feature["evidence"], modules=paths, entries=[])
+        need = features.needs(graph, feature)
+        paths = need["modules"]
+        row.update(evidence=feature["evidence"], modules=paths, agentOnly=need["agentOnly"], entries=[])
         for key in feature["entries"]:
             entry = graph["entries"][key]
             row["entries"].append({"name": sources.entry_url(entry) or entry.get("name") or key, "module": entry["module"]})
@@ -125,31 +133,89 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
     for path, module in modules.items():
         module["lines"] = _module_lines(home, roots, path.partition("#")[0])
     model["modules"] = modules
-    model["edges"] = [{k: e[k] for k in ("from", "to", "kind")} for e in graph["edges"] if e["from"] in modules and
+    # an edge that only an agent reported (no pack's detector found it) is marked, so the page can draw it apart
+    model["edges"] = [{**{k: e[k] for k in ("from", "to", "kind")}, **({} if features.computed(e) else {"agent": True})}
+                      for e in graph["edges"] if e["from"] in modules and
                       ((e["kind"] in features.FOLLOW and e["to"] in modules)
                        or (e["kind"] in features.DATA and core.is_resource(e["to"])))]
 
 
-def build_model(home: Path, up_cache: dict | None = None) -> dict:
-    m = status.model(home)
+def active_packs(home: Path, cfg: dict) -> list[dict]:
+    return [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in packs.resolve(home, cfg)]
+
+
+def seal_state(home: Path, cfg: dict, known: dict | None = None) -> str:
+    return guard.check(home, cfg, known)["state"] if inside(home, guard.SEAL).exists() else "unsealed"
+
+
+class Watch:
+    """The slow facts of the live page, kept fresh by a background thread while a page keeps asking, so that a request
+    never waits for them: whether each system answers (a refused connection takes about two seconds on Windows),
+    whether the legacy code still matches its seal (every file is hashed) and which packs apply (may list the files).
+    The thread stops when no page has asked for a while."""
+
+    UP_SECONDS, SLOW_SECONDS, IDLE_SECONDS = 5.0, 30.0, 10.0
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.facts: dict = {}
+        self.known: dict = {}  # file stamps and hashes of the last seal check: only changed files are hashed again
+        self.asked = 0.0
+        self.lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+        self.again = threading.Event()  # the configuration changed: look again now
+        self.stopping = threading.Event()
+
+    def ask(self) -> dict:
+        with self.lock:
+            self.asked = time.monotonic()
+            if not (self.thread and self.thread.is_alive()) and not self.stopping.is_set():
+                self.thread = threading.Thread(target=self._run, name="cm-live-watch", daemon=True)
+                self.thread.start()
+            return dict(self.facts)
+
+    def _run(self) -> None:
+        up_at = slow_at = float("-inf")
+        while not self.stopping.is_set() and time.monotonic() - self.asked < self.IDLE_SECONDS:
+            if self.again.is_set():
+                self.again.clear()
+                up_at = slow_at = float("-inf")
+            try:
+                cfg = project.load(self.home) if inside(self.home, CONFIG).exists() else None
+            except core.Problem:
+                cfg = None
+            if cfg is not None:
+                if time.monotonic() - up_at >= self.UP_SECONDS:
+                    urls = {c["id"]: c["url"] for c in cfg["components"] if c.get("url")}
+                    with ThreadPoolExecutor(max(1, len(urls))) as pool:  # each refused connection waits on its own
+                        up = dict(zip(urls, pool.map(observe.is_up, urls.values())))
+                    with self.lock:
+                        self.facts["up"] = up
+                    up_at = time.monotonic()
+                if time.monotonic() - slow_at >= self.SLOW_SECONDS:
+                    found = {"active": active_packs(self.home, cfg), "seal": seal_state(self.home, cfg, self.known)}
+                    with self.lock:
+                        self.facts.update(found)
+                    slow_at = time.monotonic()
+            self.stopping.wait(0.25)
+
+
+def build_model(home: Path, facts: dict | None = None) -> dict:
+    """The page's model. With ``facts`` (from a Watch) the slow parts come from there, as far as they are known;
+    without, everything is computed here (the command line and tests)."""
+    m = status.model(home, (facts or {}).get("active"))  # not known yet: worked out here once (files listed lazily)
+    cfg = project.load(home) if inside(home, CONFIG).exists() else None
     systems = []
-    if inside(home, CONFIG).exists():
-        cfg = project.load(home)
+    if cfg is not None:
         if m["features"]:
             _add_map(home, cfg, m)
         for c in cfg["components"]:
             if not c.get("url"):
                 continue
-            hit = (up_cache or {}).get(c["id"])
-            if hit and time.monotonic() - hit[0] < 4:
-                up = hit[1]
-            else:
-                up = observe.is_up(c["url"])
-                if up_cache is not None:
-                    up_cache[c["id"]] = (time.monotonic(), up)
-            systems.append({"id": c["id"], "side": c["side"], "url": c["url"], "up": up})
+            up = facts.get("up", {}).get(c["id"]) if facts is not None else observe.is_up(c["url"])
+            systems.append({"id": c["id"], "side": c["side"], "url": c["url"], "up": up})  # None: not known yet
         m["goal"] = cfg.get("goal", "")
-        m["seal"] = guard.check(home, cfg)["state"] if (inside(home, guard.SEAL)).exists() else "unsealed"
+        m["seal"] = facts.get("seal", "checking") if facts is not None else seal_state(home, cfg)
     m["systems"] = systems
     m["assessment"] = read(inside(home, "analysis/assessment.json"))
     m["doctor"] = read(inside(home, core.STATE / "doctor.json"))
@@ -197,7 +263,7 @@ def stop(home: Path, port: int | None = None) -> None:
 
 
 def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
-    cache: dict = {}
+    watch = Watch(home)
     token = secrets.token_urlsafe(24)
     lock = threading.Lock()
     write_lock = threading.Lock()
@@ -258,6 +324,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                         return self._json(200, intake.preview(home, form))
                     result = intake.apply(home, form)
                     memo["at"] = 0.0
+                    watch.again.set()
                     core.event(home, cmd="intake", code=0, note=f"初期設定を保存しました（{result['system']}）")
                     return self._json(200, result)
             except (core.Problem, ValueError) as exc:
@@ -280,10 +347,11 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             if path == "/healthz":
                 return self._send(200, b"ok", "text/plain")
             if path == "/api/model":
+                facts = watch.ask()
                 with lock:  # one build per second at most, however many tabs are open
                     if time.monotonic() - memo["at"] > 1.0:
                         try:
-                            memo["body"] = json.dumps(build_model(home, cache), ensure_ascii=False).encode("utf-8")
+                            memo["body"] = json.dumps(build_model(home, facts), ensure_ascii=False).encode("utf-8")
                         except core.Problem as exc:
                             memo["body"] = json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8")
                         memo["at"] = time.monotonic()
@@ -292,7 +360,9 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             self._send(404, b"not found", "text/plain")
 
     try:
-        return LiveServer(("127.0.0.1", port), Handler)
+        server = LiveServer(("127.0.0.1", port), Handler)
+        server.watch = watch
+        return server
     except OSError as exc:
         if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) != 10048:
             raise

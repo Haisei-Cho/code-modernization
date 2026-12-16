@@ -14,7 +14,9 @@ SKIP = core.SKIP_DIRS | {"target", ".gradle"}
 MAX_FILES = 100_000
 
 
-def tree(root: Path) -> dict[str, str]:
+def tree(root: Path, known: dict | None = None) -> dict[str, str]:
+    """Every file's content hash. With ``known`` (kept by the caller between calls) a file whose size and modification
+    time are unchanged keeps its earlier hash: for a display that looks again and again, never for a decision."""
     files: dict[str, str] = {}
     for current, dirs, names in os.walk(root, followlinks=False):
         base = Path(current)
@@ -22,7 +24,15 @@ def tree(root: Path) -> dict[str, str]:
         for name in sorted(names):
             path = base / name
             if path.is_file() and not linked(path) and len(files) < MAX_FILES:
-                files[path.relative_to(root).as_posix()] = digest(path.read_bytes())
+                rel = path.relative_to(root).as_posix()
+                if known is None:
+                    files[rel] = digest(path.read_bytes())
+                    continue
+                st = path.stat()
+                stamp, hit = (st.st_size, st.st_mtime_ns), known.get(rel)
+                if not hit or hit[0] != stamp:
+                    hit = known[rel] = (stamp, digest(path.read_bytes()))
+                files[rel] = hit[1]
     return files
 
 
@@ -41,7 +51,7 @@ def seal(home: Path, cfg: dict, renew: bool = False) -> list[str]:
     return done
 
 
-def check(home: Path, cfg: dict) -> dict:
+def check(home: Path, cfg: dict, known: dict | None = None) -> dict:
     """{"state": "unsealed"|"intact"|"changed", "changed": [paths]} over every sealed legacy component."""
     stored = read(inside(home, SEAL)) or {}
     changed: list[str] = []
@@ -51,7 +61,7 @@ def check(home: Path, cfg: dict) -> dict:
         if comp["side"] != "legacy" or comp["id"] not in stored or not root.is_dir():
             continue
         sealed += 1
-        now = tree(root)
+        now = tree(root, None if known is None else known.setdefault(comp["id"], {}))
         old = stored[comp["id"]]["map"]
         changed += [f"{comp['path']}/{p}" for p in sorted(set(old) | set(now)) if old.get(p) != now.get(p)]
     return {"state": "unsealed" if not sealed else "changed" if changed else "intact", "changed": changed[:20], "count": len(changed)}

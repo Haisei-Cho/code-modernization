@@ -15,12 +15,12 @@ LABEL = {"baseline": "ベースライン確定", "migrate": "実装", "verify": 
 HINTS = {"tests": "commands.test と testReports を登録してください", "rules": "シナリオに、確認する業務ルールの ID（rules）を付けてください",
          "same": "差異を修正するか、理由を記録して受け入れてください（`cm accept`）", "fresh": "`cm probe` で、ベースラインにない入力を 10 ステップ以上、旧と新で比較してください",
          "canary": "commands.canary を登録してください（実装を意図的に壊し、テストが失敗するかを確認します）", "untouched": "旧コードの変更を確認してください（`cm doctor`）",
-         "baseline": "ベースラインを取り直してください（`cm baseline --restart`）"}
+         "baseline": "ベースラインを取り直してください（`cm baseline`）"}
 
 
 def HINT_FOR(row: dict) -> list[str]:
     checks = (row.get("proof") or {}).get("checks", [])
-    return [f"{c['name']}: {HINTS.get(c['id'], c['detail'])}" for c in checks if c["status"] != "pass"]
+    return [f"{c['name']}: {c.get('hint') or HINTS.get(c['id'], c['detail'])}" for c in checks if c["status"] != "pass"]
 
 
 def row_command(row: dict) -> str | None:
@@ -31,12 +31,13 @@ def row_command(row: dict) -> str | None:
     return f"{PREFIX}modernize-{'verify' if stage == 'decide' else stage} {row['id']}"
 
 
-def model(home: Path) -> dict:
+def model(home: Path, active: list[dict] | None = None) -> dict:
     if not inside(home, CONFIG).exists():
         return {"system": None, "phase": "intake", "features": [], "active": [],
                 "next": {"command": PREFIX + "modernize", "reason": "まず初期設定として、旧コード・設計書・旧システムの URL・新コードの場所を教えてください。"}}
     cfg = project.load(home)
-    active = [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in packs.resolve(home, cfg)]
+    if active is None:
+        active = [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in packs.resolve(home, cfg)]
     base = {"system": cfg["system"], "active": active, "features": []}
     evidence = inside(home, EVIDENCE)
     if not (evidence.is_dir() and any(evidence.glob("*.json"))):

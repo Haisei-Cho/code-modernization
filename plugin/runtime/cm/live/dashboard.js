@@ -100,7 +100,7 @@ function render() {
         'span',
         { title: s.url },
         (s.side === 'legacy' ? '旧 ' : '新 ') + s.id + ' ',
-        span(s.up ? 'pass' : '', s.up ? '● 応答中' : '○ 停止中'),
+        span(s.up ? 'pass' : '', s.up ? '● 応答中' : s.up === false ? '○ 停止中' : '… 確認中'),
       ),
     ),
   );
@@ -243,7 +243,9 @@ function drawHome(m) {
       ? span('badge pass', '旧コード: 記録時から変更なし')
       : m.seal === 'changed'
         ? span('badge fail', '旧コードが変更されています')
-        : span('badge gap', '旧コード未記録（cm doctor）'),
+        : m.seal === 'checking'
+          ? span('badge', '旧コード: 確認中…')
+          : span('badge gap', '旧コード未記録（cm doctor）'),
   );
   const waiting = drawFlow(m);
   const rows = m.features.map((f) =>

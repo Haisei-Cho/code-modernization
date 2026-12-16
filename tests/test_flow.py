@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -258,3 +260,41 @@ def test_a_feature_with_other_entries_needs_a_new_baseline(ready: Home):
     doc["features"][1]["entries"].append(ready.entries[1])
     ready.json_file("analysis/features.json", doc)
     assert stage(ready)["stage"] == "baseline" and "入口が変わった" in stage(ready)["detail"]
+
+
+def registering(home: Home, fid: str, files: list[str]):
+    entries = next(f["entries"] for f in home.read("analysis/features.json")["features"] if f["id"] == fid)
+    return home.cm("migrate", fid, "--file", "-", stdin=json.dumps({
+        "summary": "実装", "files": files, "mapping": {e: files[:1] for e in entries}}))
+
+
+def test_a_registration_names_the_changed_files_it_leaves_out(ready: Home):
+    """The agent lists what it changed; cm compares the new side with the last registration and names what is missing."""
+    assert ready.cm("baseline", "F-001").code == 0  # the new side as it was before any feature was built
+    ctrl, helper = "modernized/orders/src/OrderController.java", "modernized/orders/src/OrderHelper.java"
+    ready.file(ctrl, "class OrderController { void cancel() {} }\n")
+    ready.file(helper, "class OrderHelper {}\n")
+    first = registering(ready, "F-001", [ctrl])
+    assert first.code == 1 and first.json()["unlisted"] == [helper]
+    assert registering(ready, "F-001", [ctrl]).json()["unlisted"] == [helper]  # running it again does not hide it
+    done = registering(ready, "F-001", [ctrl, helper])
+    assert done.code == 0 and done.json()["unlisted"] == []
+
+    # the next feature starts from there: F-001's files are not its business, the helper it changed again is
+    ready.file(helper, "class OrderHelper { int shared; }\n")
+    ready.file("modernized/orders/src/Logon.java", "class Logon {}\n")
+    second = registering(ready, "F-002", ["modernized/orders/src/Logon.java"])
+    assert second.code == 1 and second.json()["unlisted"] == [helper]
+    assert registering(ready, "F-002", ["modernized/orders/src/Logon.java", helper]).json()["sharesFilesWith"] == ["F-001"]
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git is not installed")
+def test_build_output_that_git_ignores_is_not_named(ready: Home):
+    root = ready.root / "modernized/orders"
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    ready.file("modernized/orders/.gitignore", "build/\n")
+    assert ready.cm("baseline", "F-001").code == 0
+    ready.file("modernized/orders/build/OrderController.class", "compiled")
+    ready.file("modernized/orders/src/New.java", "class New {}\n")
+    result = registering(ready, "F-001", ["modernized/orders/src/OrderController.java"])
+    assert result.json()["unlisted"] == ["modernized/orders/src/New.java"]
