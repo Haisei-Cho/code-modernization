@@ -15,7 +15,7 @@ import pytest
 from cm import dashboard
 from conftest import FakeSystem, Home
 from test_flow import ready, register, routes, stage  # noqa: F401
-from test_next import junit, set_target
+from test_next import careful_tests
 
 
 OBSERVE = [sys.executable, "-c", "import json; print(json.dumps({'orders': 1}))"]
@@ -67,8 +67,7 @@ def test_a_verified_feature_is_only_partly_proven_and_each_gap_says_what_is_miss
 
 
 def test_every_gap_closed_makes_it_proven(ready: Home):
-    writer = "import pathlib;pathlib.Path('reports').mkdir(exist_ok=True);pathlib.Path('reports/r.xml').write_text('%s')" % junit(4)
-    set_target(ready, testReports=["reports/*.xml"], commands={"test": [sys.executable, "-c", writer], "canary": [sys.executable, "-c", "pass"]})
+    careful_tests(ready)  # tests that notice when cm changes the feature's code
     observing(ready)
     verified(ready)
     assert ready.read("migration/F-001/baseline.json")["observed"]["cancel"]["data"]["after"] == {"orders": 1}
@@ -160,9 +159,9 @@ def test_doctor_reports_what_is_missing_and_seals_the_legacy_code(ready: Home):
     out = ready.cm("doctor")
     result = out.json()
     ids = {c["id"] for c in result["checks"]}
-    assert "new-web-canary" in ids and "new-web-reports" in ids and "permissions" in ids and "seal" in ids
+    assert "new-web-canary" not in ids and "new-web-reports" in ids and "permissions" in ids and "seal" in ids  # cm runs the canary
     assert (ready.root / ".modernize/state/seal.json").is_file()
-    assert result["ok"] is True  # missing canary and reports are warnings, not failures
+    assert result["ok"] is True  # missing reports are a warning, not a failure
     cfg = ready.read(".modernize/config.json")
     cfg["components"][0]["url"] = "http://127.0.0.1:1"
     ready.json_file(".modernize/config.json", cfg)

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "spring-boot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "side": "target",
   "title": "Spring Boot（新側）",
   "detect": {
@@ -15,9 +15,28 @@
   },
   "questions": [
     "Spring Boot のバージョン（3.x / 4.x）と、画面の実装方式（Thymeleaf / JSP / SPA + API）を教えてください。",
-    "ビルドツール（Maven / Gradle）と、テストレポート（JUnit XML）の出力先を教えてください（commands.test と testReports に登録します）。",
     "認証に Spring Security を使いますか。旧システムのログイン判定（フィルター、ロール）を新側のどこで実装するかは決まっていますか。"
   ],
+  "canary": {
+    "files": ["**/*.java", "**/*.kt"],
+    "exclude": ["src/test/**"],
+    "skip": "^\\s*(import|package|@)",
+    "rules": [
+      {"find": "==", "replace": "!="},
+      {"find": "!=", "replace": "=="},
+      {"find": "<=", "replace": ">"},
+      {"find": ">=", "replace": "<"},
+      {"find": "(?<=\\s)<(?=\\s)", "replace": ">="},
+      {"find": "(?<=\\s)>(?=\\s)", "replace": "<="},
+      {"find": "&&", "replace": "||"},
+      {"find": "\\|\\|", "replace": "&&"},
+      {"find": "\\btrue\\b", "replace": "false"},
+      {"find": "\\bfalse\\b", "replace": "true"},
+      {"find": "(\\w)\\s*\\+\\s*(\\d)", "replace": "\\1 - \\2"},
+      {"find": "(\\w)\\s*-\\s*(\\d)", "replace": "\\1 + \\2"},
+      {"find": "\\breturn\\s+(?!null\\b|true\\b|false\\b)([A-Za-z_][\\w.]*)\\s*;", "replace": "return null;"}
+    ]
+  },
   "normalize": [
     {"name": "csrf-hidden-name-first", "side": "target", "applies": ["body"], "pattern": "(name=\"_csrf\"[^>]*?value=\")[^\"]*", "replace": "\\1<TOKEN>"},
     {"name": "csrf-hidden-value-first", "side": "target", "applies": ["body"], "pattern": "(value=\")[^\"]*(\"[^>]*?name=\"_csrf\")", "replace": "\\1<TOKEN>\\2"},

@@ -97,18 +97,28 @@ def test_every_script_in_the_page_parses(tmp_path: Path):
     assert out.returncode == 0, out.stderr
 
 
-def test_the_intake_wizard_opens_by_itself_walks_the_five_steps_and_posts_with_its_token(tmp_path: Path):
+def test_the_setup_asks_one_question_at_a_time_with_the_suggested_answers_and_posts_with_its_token(tmp_path: Path):
     script = re.search(r"<script>(.*)</script>", dashboard.PAGE, re.S).group(1)
     (tmp_path / "page.js").write_text(script, encoding="utf-8")
     out = subprocess.run(["node", str(Path(__file__).with_name("render_intake.mjs")), str(tmp_path / "page.js")],
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout)
-    assert "legacy/web" in got["first"] and "旧システムに設定" in got["first"] and "ステップ 1 / 5" in got["first"]
-    assert got["autoOpen"] == "" and got["afterFill"] == "legacy/web"           # no configuration yet: the wizard is what you see
-    assert "技術とバージョン" in got["stack"] and "環境変数名のみ" in got["runStep"]
+    assert got["autoOpen"] == "" and got["progress"] == "ステップ 1 / 10"  # no configuration yet: the setup is what you see
+    assert "推定した値" in got["first"] and "システムの名前" in got["first"] and got["suggested"] == "shop-folder"
+    assert "旧コードに設定" in got["legacy"] and "legacy/web" in got["legacy"] and got["afterFill"] == "legacy/web"
+    assert "documents" in got["docs"] and "設計書" in got["docs"]
+    assert "稼働中の旧システムの URL" in got["url"]
+    assert "変更してよい" in got["before"] and "元に戻すコマンド" not in got["before"] and "元に戻すコマンド" in got["data"]
+    assert ".env" in got["data"] and "環境変数名" in got["login"]
+    assert "modernize-migrate" in got["target"] and "テストコマンド" not in got["target"] and "起動コマンド" not in got["target"]
     assert got["constraints"] == "文字コード: "
-    assert "legacy/web/ が見つかりました" in got["checked"] and "起動コマンドが見つかりません" in got["checked"] and "旧コードは変更しない" in got["preview"]
-    assert "範囲" in got["steps"] and "確認" in got["steps"]
-    assert "保存しました" in got["applied"] and "modernize-discover" in got["applied"] and "質問 1" in got["applied"]
-    assert [s["url"] for s in got["sent"]] == ["/api/intake/check", "/api/intake/preview", "/api/intake/apply"] and {s["token"] for s in got["sent"]} == {"T0K"}
+    assert "判定しています" in got["asking"] and "p1" in got["packs"] and "質問 1" in got["packs"]
+    assert "legacy/web/ が見つかりました" in got["checked"] and "旧コードは変更しない" in got["preview"]
+    assert "ルール・注意事項" in got["steps"] and "確認と保存" in got["steps"] and "次へ" not in got["last"]
+    assert "保存しました" in got["applied"] and "DB_PASSWORD" in got["applied"] and "modernize-discover" in got["applied"]
+    assert "Python" not in got["applied"] and "OK が 1 件" in got["applied"]                # the fine rows are only counted
+    urls = [s["url"] for s in got["sent"]]
+    assert urls == ["/api/intake/preview", "/api/intake/check", "/api/intake/preview", "/api/intake/apply"] and {s["token"] for s in got["sent"]} == {"T0K"}
+    saved = got["sent"][-1]["body"]
+    assert saved["system"] == "受注管理" and saved["packAnswers"] == [{"pack": "p1", "question": "質問 1", "answer": "lib/ にあります"}]

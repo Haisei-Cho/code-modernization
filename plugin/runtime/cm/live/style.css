@@ -53,7 +53,9 @@ button:disabled {cursor:wait; opacity:.6}
 input[type=search],.fld input:not([type=checkbox]),textarea {
   font:inherit; font-size:13.5px; color:var(--ink); background:var(--surface);
   border:1px solid var(--hair2); border-radius:8px; padding:7px 11px; min-height:36px; width:100%;
+  font-weight:400; line-height:1.5;
 }
+input::placeholder,textarea::placeholder {color:var(--ink3)}
 input[type=search] {width:min(340px,100%)}
 input[type=checkbox] {width:16px; height:16px; margin:0; accent-color:var(--accent); cursor:pointer}
 summary {cursor:pointer}
@@ -297,18 +299,24 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
 .mode.agent {outline:1.5px dashed var(--agent); outline-offset:1px}
 
 /* ---- setup wizard (G1) ----------------------------------------------------------------------------------------- */
-.wizard {display:grid; grid-template-columns:200px minmax(0,1fr) 340px; align-items:start; gap:24px}
-.wizard nav,.wizard aside {position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto}
-.wizard aside,.form {display:flex; flex-direction:column; gap:20px}
-.wizard .card {scroll-margin:16px}
+.wizard {display:grid; grid-template-columns:210px minmax(0,780px); align-items:start; gap:28px}
+.wizard nav {position:sticky; top:16px; max-height:calc(100vh - 32px); overflow:auto}
+.form {display:flex; flex-direction:column; gap:12px}
 .wizard h2 {font-size:16px; margin-bottom:8px}
-.wizard h2 small {display:block; text-wrap:balance}
+#stepCard > small {color:var(--accent-ink); font-weight:600}
+#stepCard > h2 {font-size:19px; margin:4px 0 6px; text-wrap:balance}
+#stepCard h3 {font-size:13.5px; margin:16px 0 4px}
+#stepCard .panel > h3:first-child {margin-top:0}
+.qPack {display:inline-block; margin-right:6px; padding:0 7px; border-radius:999px; background:var(--accent-wash); color:var(--accent-ink); font-size:11.5px}
+.stepBody > .info,#packQs > .info {margin:8px 0; padding:10px 12px; background:var(--accent-wash); border-radius:8px; font-size:13px}
+.stepNav {display:flex; gap:8px; margin-top:22px; padding-top:14px; border-top:1px solid var(--hair)}
+.stepNav .primary {margin-left:auto; min-width:120px}
 .panel {padding:12px 14px; background:var(--sunken); border:1px solid var(--hair); border-radius:8px; font-size:13px}
 .wizard .panel {margin:14px 0}
 .panel button {margin-left:6px}
 .two {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 14px}
-#stepper {display:grid; gap:6px; margin:6px 0 16px}
-#stepper button {justify-content:flex-start; gap:10px; min-height:52px; padding:6px 10px; text-align:left; white-space:normal; font-size:13.5px; border-radius:8px}
+#stepper {display:grid; gap:4px; margin:6px 0 16px}
+#stepper button {justify-content:flex-start; gap:10px; min-height:44px; padding:5px 10px; text-align:left; white-space:normal; font-size:13.5px; border-radius:8px}
 #stepper button span {display:block}
 #stepper b {flex:none; width:26px; line-height:26px; border-radius:50%; background:var(--hair); text-align:center; font-size:12.5px}
 #stepper .done b {background:var(--good); color:#fff}
@@ -323,7 +331,7 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
 .ghost {color:var(--critical-ink); border-color:transparent; background:none}
 .fld {display:flex; flex-direction:column; gap:4px; margin-top:10px; font-size:12px; font-weight:600; color:var(--ink2)}
 .fld textarea {resize:vertical; height:72px}
-#step3 textarea {height:140px; margin-bottom:10px}
+.rules textarea {height:160px}
 .chk {display:grid; grid-template-columns:20px 1fr; align-items:center; gap:4px 8px; margin:14px 0; font-size:13px}
 .chk small {grid-column:2}
 .wizard .chips,.wizard .actions,#packs {margin-top:12px}
@@ -331,7 +339,8 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
 .wizard .chips button {color:var(--accent-ink)}
 .primary {background:var(--accent); color:#fff; border-color:var(--accent)}
 .primary:hover {background:var(--accent-ink); border-color:var(--accent-ink); color:#fff}
-#intakeOut {max-height:320px; overflow:auto; font-size:13px}
+#intakeOut {font-size:13px}
+#intakeOut h2 {font-size:14px; margin:16px 0 0}
 #intakeOut .check {display:grid; grid-template-columns:52px minmax(0,1fr); gap:8px; margin-top:8px}
 #pv {line-height:1.75; max-height:45vh; overflow:auto}
 
@@ -341,8 +350,8 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
   .stepper {grid-template-columns:repeat(3,minmax(0,1fr))}
   .step:nth-child(4) {border-left:0}
   .step:nth-child(n+4) {border-top:1px solid var(--hair)}
-  .wizard {grid-template-columns:minmax(0,1fr) 300px; gap:16px}
-  .wizard nav {position:static; grid-column:1/-1}
+  .wizard {grid-template-columns:minmax(0,1fr); gap:16px}
+  .wizard nav {position:static}
   #stepper {grid-template-columns:repeat(auto-fit,minmax(158px,1fr))}
 }
 @media (max-width:900px) {
@@ -355,7 +364,6 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
   #view,#intakeView {padding:20px 16px 48px}
   #banner,#stopStatus {padding:12px 16px}
   .wizard,.two {grid-template-columns:minmax(0,1fr)}
-  .wizard aside {position:static; max-height:none}
   .kpis {grid-template-columns:minmax(0,1fr)}
   .qrow {grid-template-columns:minmax(0,1fr)}
 }

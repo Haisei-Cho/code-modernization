@@ -43,7 +43,8 @@ def test_the_new_systems_tests_are_counted_from_the_reports_and_zero_tests_is_a_
 
     set_target(ready, commands={"test": [sys.executable, writer[0], writer[1] % junit(5)]})
     out = ready.cm("verify", "F-001").json()
-    assert out["tests"]["new-web"]["tests"] == 5 and out["tests"]["new-web"]["canary"] == "not-registered"
+    # the registered class has no comparison or flag to change: the canary cannot run, and says so
+    assert out["tests"]["new-web"]["tests"] == 5 and out["tests"]["new-web"]["canary"] == "none"
     assert any("canary" in w for w in out["warnings"])
 
 
@@ -58,15 +59,80 @@ def test_a_stale_report_is_not_accepted_as_this_runs_result(ready: Home):
     assert "今回の実行で作られていません" in ready.cm("verify", "F-001").err
 
 
-def test_a_canary_that_leaves_the_code_broken_is_refused(ready: Home):
+CODE = "modernized/orders/src/OrderController.java"
+CAREFUL = """class OrderController {
+    // a comment == is never changed
+    boolean empty(int count) { return count == 0; }
+    boolean open(boolean closed) { return closed != true; }
+    boolean small(int n) { return n >= 1 && n <= 9; }
+}
+"""
+
+
+def careful_tests(home: Home, notices: bool = True, builds: bool = True) -> Path:
+    """New code with comparisons in it, and a test command that fails when the code is not what was written (or, with
+    ``notices`` off, never fails; with ``builds`` off, a changed file leaves no report, as a build failure would).
+    Each run is counted in runs.txt."""
+    import hashlib
+
+    home.file(CODE, CAREFUL)
+    expected = hashlib.sha256(CAREFUL.encode()).hexdigest()
+    script = home.root / "tools/check.py"
+    home.file("tools/check.py", f"""import hashlib, pathlib, sys
+pathlib.Path("runs.txt").open("a").write("x")
+same = hashlib.sha256(pathlib.Path("src/OrderController.java").read_bytes()).hexdigest() == {expected!r}
+if not same and not {builds!r}:
+    sys.exit(1)
+pathlib.Path("reports").mkdir(exist_ok=True)
+failures = 0 if same or not {notices!r} else 1
+pathlib.Path("reports/r.xml").write_text('<testsuite name="s" tests="2" failures="%d" errors="0" skipped="0"></testsuite>' % failures)
+""")
+    set_target(home, testReports=["reports/*.xml"], commands={"test": [sys.executable, str(script)]})
+    return home.root / "modernized/orders/runs.txt"
+
+
+def test_cm_changes_the_features_code_and_the_tests_must_notice(ready: Home):
+    runs = careful_tests(ready)
     ready.cm("baseline", "F-001")
     register(ready)
-    breaker = "import pathlib;pathlib.Path('src/OrderController.java').write_text('broken')"
-    set_target(ready, commands={"canary": [sys.executable, "-c", breaker]})
-    assert "元に戻していません" in ready.cm("verify", "F-001").err
-    ready.file("modernized/orders/src/OrderController.java", "class OrderController {}" + chr(10))  # undo what the bad canary left
-    set_target(ready, commands={"canary": [sys.executable, "-c", "pass"]})
-    assert ready.cm("verify", "F-001").json()["tests"]["new-web"]["canary"] == "detected"
+    out = ready.cm("verify", "F-001").json()
+    record = out["tests"]["new-web"]
+    assert record["canary"] == "detected" and len(record["mutants"]) == 3
+    assert all(m["result"] == "detected" and m["path"] == CODE and m["line"] != 2 for m in record["mutants"])  # comments stay
+    assert len({m["line"] for m in record["mutants"]}) == 3 and all(m["from"] != m["to"] for m in record["mutants"])
+    assert (ready.root / CODE).read_text(encoding="utf-8") == CAREFUL and not (ready.root / ".modernize/state/canary-pending.json").exists()
+    assert runs.read_text() == "xxxx"  # the tests once, then once per change
+    # the same code and tests: the canary's answer is kept, the tests run once
+    assert ready.cm("verify", "F-001").json()["tests"]["new-web"]["canary"] == "detected" and runs.read_text() == "xxxxx"
+
+
+def test_a_change_the_tests_do_not_notice_is_named(ready: Home):
+    careful_tests(ready, notices=False)
+    ready.cm("baseline", "F-001")
+    register(ready)
+    out = ready.cm("verify", "F-001").json()
+    assert out["tests"]["new-web"]["canary"] == "survived"
+    assert any("テストが失敗しませんでした" in w and CODE in w for w in out["warnings"])
+    check = next(c for c in ready.cm("proof", "F-001").json()["checks"] if "canary" in c["name"])
+    assert check["status"] == "gap" and f"{CODE}:" in check["detail"] and "テストを追加" in check["hint"]
+
+
+def test_a_change_that_does_not_build_says_nothing_about_the_tests(ready: Home):
+    runs = careful_tests(ready, builds=False)
+    ready.cm("baseline", "F-001")
+    register(ready)
+    out = ready.cm("verify", "F-001").json()
+    assert out["tests"]["new-web"]["canary"] == "unbuilt" and len(runs.read_text()) == 1 + 6  # the tests, then one try per place (6)
+    assert (ready.root / CODE).read_text(encoding="utf-8") == CAREFUL
+
+
+def test_a_canary_cut_off_half_way_is_put_back_by_the_next_command(ready: Home):
+    ready.file(".modernize/state/canary/backup", CAREFUL)
+    ready.json_file(".modernize/state/canary-pending.json", {"path": CODE, "backup": ".modernize/state/canary/backup"})
+    ready.file(CODE, CAREFUL.replace("==", "!="))
+    ready.cm("status")
+    assert (ready.root / CODE).read_text(encoding="utf-8") == CAREFUL
+    assert not (ready.root / ".modernize/state/canary-pending.json").exists()
 
 
 def free_port() -> int:
@@ -311,3 +377,28 @@ def test_the_target_pack_is_valid_and_active_for_its_technology(struts_home: Hom
     assert set(struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"]) == {"struts1", "java", "spring-boot"}
     guide = struts_home.cm("guide", "migrate").out
     assert "リダイレクト" in guide and "Spring" in guide
+
+
+def test_the_new_sides_pack_says_what_to_change_and_the_tests_themselves_are_left_alone(tmp_path: Path):
+    from cm import quality
+
+    pack = json.loads((Path(__file__).parents[1] / "plugin/skills/pack-spring-boot/pack.json").read_text(encoding="utf-8"))
+    code = {"app/src/main/java/Order.java": "import a.b;\n@Bean(x == 1)\nclass Order {\n  int f(int n) { return n + 1; }\n  Order g() { return this.order; }\n}\n",
+            "app/src/test/java/OrderTest.java": "class T { void t() { assert 1 == 1; } }\n",
+            "app/tests/Other.java": "class O { boolean b = true; }\n",
+            "app/README.md": "a == b\n", "lib/Elsewhere.java": "x == y\n"}
+    for rel, text in code.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    comp = {"id": "new", "path": "app"}
+    rules = quality.settings([{**pack, "components": ["new"]}], comp)
+    found = quality.places(tmp_path, comp, {rel: "x" for rel in code}, rules)
+    assert {(p["path"], p["line"]) for p in found} == {("app/src/main/java/Order.java", 4), ("app/src/main/java/Order.java", 5)}
+    plus = next(p for p in found if p["line"] == 4)
+    assert rules["rules"][plus["rule"]]["replace"] == "\\1 - \\2"  # n + 1 becomes n - 1
+    # no pack for the new side: the language-neutral rules, still without the tests
+    plain = quality.places(tmp_path, comp, {rel: "x" for rel in code}, quality.settings([], comp))
+    assert {p["path"] for p in plain} == {"app/src/main/java/Order.java", "app/README.md"}
+    # a new-side component this feature changed nothing in has nothing to prove
+    other = {"id": "batch", "path": "batch", "commands": {"test": ["never-run"]}}
+    assert quality.canary(tmp_path, other, {rel: "x" for rel in code}, "F-001", []) == {"canary": "skipped", "mutants": []}

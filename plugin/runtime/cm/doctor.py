@@ -6,11 +6,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import guard, observe, packs, project
+from . import env, guard, observe, packs, project
 from .core import MIGRATION, STATE, Problem, event, inside, read, save
 
 
-def checks(home: Path, cfg: dict, run: bool = False) -> list[dict]:
+def checks(home: Path, cfg: dict, run: bool = False, seal: bool = True) -> list[dict]:
+    """Every check, as rows. Without ``seal`` (right after the setup is saved) the legacy code is not recorded yet:
+    the first baseline records it."""
     rows: list[dict] = []
 
     def add(level: str, key: str, text: str) -> None:
@@ -28,7 +30,10 @@ def checks(home: Path, cfg: dict, run: bool = False) -> list[dict]:
         root = inside(home, c["path"])
         cid = c["id"]
         if not root.is_dir() or not any(root.iterdir()):
-            add("fail", f"{cid}-path", f"{cid}: {c['path']} が存在しないか、空です。")
+            if c["side"] == "target":  # created in modernize-migrate, which also registers its commands
+                add("ok", f"{cid}-path", f"{cid}: 新コード {c['path']}/ はまだありません。modernize-migrate で作成し、起動・テストのコマンドもそのときに登録します。")
+            else:
+                add("fail", f"{cid}-path", f"{cid}: {c['path']} が存在しないか、空です。")
             continue
         for art in c.get("artifacts", []):
             if not inside(home, art).exists():
@@ -41,24 +46,32 @@ def checks(home: Path, cfg: dict, run: bool = False) -> list[dict]:
             elif "start" in commands:
                 add("ok", f"{cid}-start", f"{cid}: 停止しています。commands.start で起動できます（--run を付けると実際に起動を試します）。")
             else:
-                add("fail", f"{cid}-down", f"{cid}: {c['url']} が応答せず、commands.start も登録されていません。")
+                add("fail" if c["side"] == "legacy" else "warn", f"{cid}-down",
+                    f"{cid}: {c['url']} が応答しません。システムを起動してから確認し直してください（cm から起動させる場合は commands.start を登録します）。")
             if not c.get("testOnly"):
                 add("warn", f"{cid}-testonly", f"{cid}: testOnly が false です。更新を伴うシナリオは実行できません。")
             elif "reset" not in commands:
                 add("warn", f"{cid}-reset", f"{cid}: testOnly は true ですが、commands.reset が登録されていません。更新を伴うシナリオは実行できません。")
         if c["side"] == "target":
             if "test" not in commands:
-                add("warn", f"{cid}-test", f"{cid}: commands.test が登録されていません。新システムのテストは実行されません。")
+                add("warn", f"{cid}-test", f"{cid}: commands.test が登録されていません。新システムのテストと canary（テストが誤りを検出できるかの確認）は実行されません（modernize-migrate で登録します）。")
             elif not c.get("testReports"):
                 add("warn", f"{cid}-reports", f"{cid}: testReports が登録されていません。テストの件数を確認できないため、0 件でも気付けません。")
-            if "canary" not in commands:
-                add("warn", f"{cid}-canary", f"{cid}: commands.canary が登録されていません。テストが形だけになっていないか確認できません（証明は PARTLY PROVEN 止まりです）。")
+    bad = env.load(home)
+    if bad:
+        add("warn", "env-file", f".env の {', '.join(map(str, bad[:5]))} 行目を読めません（NAME=値 の形にしてください）。")
+    for name in env.names(cfg):
+        where = env.source(name)
+        add("ok" if where else "warn", f"env-{name}", f"環境変数 {name}: " + (f"設定されています（{where}）。" if where
+                                                                           else "値がありません。作業フォルダの .env に書いてください（Git には登録されません）。"))
     for pack in active:  # what each pack's tools can do on this machine
         for row in packs.run_check(cfg, pack):
             add(row["level"], row["id"], row["text"])
-    sealed = guard.seal(home, cfg)
+    sealed = guard.seal(home, cfg) if seal else []
     if sealed:
         add("ok", "seal", f"旧コードの記録を作成しました（{', '.join(sealed)}）。以後、旧コードが変更されると検出します。")
+    elif not inside(home, guard.SEAL).exists():
+        add("ok", "seal", "旧コードの記録はまだありません。最初のベースラインのとき（または `cm doctor`）に記録します。")
     else:
         seal = guard.check(home, cfg)
         add("ok" if seal["state"] == "intact" else "fail", "seal",
@@ -90,11 +103,11 @@ def checks(home: Path, cfg: dict, run: bool = False) -> list[dict]:
     return rows
 
 
-def run(home: Path, cfg: dict, do_run: bool = False, reseal: bool = False) -> dict:
+def run(home: Path, cfg: dict, do_run: bool = False, reseal: bool = False, seal: bool = True) -> dict:
     if reseal:
         guard.seal(home, cfg, renew=True)
         event(home, cmd="doctor", note="旧コードの記録を取り直しました（意図した変更として承認済み）")
-    rows = checks(home, cfg, do_run)
+    rows = checks(home, cfg, do_run, seal)
     result = {"ok": not any(r["level"] == "fail" for r in rows), "checks": rows}
     save(inside(home, STATE / "doctor.json"), result)
     return result

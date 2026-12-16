@@ -63,6 +63,19 @@ def no_javac(request, monkeypatch) -> None:
         monkeypatch.setenv("CM_JAVAC", "none")
 
 
+@pytest.fixture(autouse=True)
+def no_env_left_behind():
+    """A test that reads a Home's .env leaves its values in this process: take them out again."""
+    from cm import env
+
+    yield
+    for name in list(env._from_file):
+        import os
+        os.environ.pop(name, None)
+    env._from_file.clear()
+    env.passed.clear()
+
+
 @pytest.fixture
 def home(tmp_path: Path) -> Home:
     root = tmp_path / "home"

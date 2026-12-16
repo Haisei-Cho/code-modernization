@@ -59,12 +59,13 @@ pack-<id>/
 | `phases` | 段階 → ガイドファイル。`cm guide <段階>` が、有効なパックの該当ファイルを連結して出力する |
 | `questions` | G1 の初期設定で追加で聞く質問 |
 | `normalize` | 観測結果の揺れを取り除くルール。**データ**であり、コードではない。`applies` には `url` / `location` / `header:<名前>` / `body` を指定する。`side`（`legacy` / `target`）は任意で、指定すると片側にだけ適用される（新側のパックのルールは `target` にする） |
+| `canary` | 新側のみ。`cm verify` が canary（実装を 1 行ずつ一時的に変え、テストが失敗するかを確かめる）に使う規則。`rules` は `{"find": 正規表現, "replace": 置き換え}` の配列で、1 行の最初の一致だけを置き換える。`files` / `exclude` はコンポーネントからの相対パスの glob（`exclude` の例: `src/test/**`）、`skip` は変えない行の正規表現（`import` など）。省略すると、言語に依存しない規則（比較・論理演算子・`true` / `false` の反転）を使う。テスト用のフォルダ（`test` / `tests` / `spec` など）とコメント行は、常に対象外 |
 | `requires` | 同時に有効になっている必要があるパックの ID（組み合わせ用） |
 | `tools.detect` | 検出スクリプト。`python detect.py <コンポーネントのルート>` を実行すると、JSON を標準出力に出力する |
 | `tools.detectTimeout` | 検出スクリプトの制限時間（秒）。既定は 180 秒。コンパイルのように時間がかかる場合に延ばす |
 | `tools.check` | 事前チェックのスクリプト（任意）。パックが使うツールがこのマシンにあるかを調べ、`[{"level": "ok" または "warn", "id", "text"}]` を出力する。`cm doctor` が表示する。`fail` にはならない（使えないツールの影響は、検出の `gaps` に出る） |
 
-`cm packs check` が、これらの形式、ガイドファイルの存在、正規表現の妥当性、`requires` の解決を検査する。
+`cm packs check` が、これらの形式、ガイドファイルの存在、正規表現（`normalize` と `canary`）の妥当性、`requires` の解決を検査する。
 
 ## detect.py の出力
 

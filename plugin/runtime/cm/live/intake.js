@@ -1,18 +1,75 @@
+// The setup (gate G1): one question at a time, the answers suggested by what is in the folder.
 let IN = null,
   FORM = null,
   RESULT = null,
   STEP = 0,
-  DRAFT = null;
+  DRAFT = null,
+  QUESTIONS = null,
+  QPACKS = [],
+  QFOR = '',
+  QERR = '';
 let revision = 0,
   saving = false;
+const SEEN = new Set([0]);
 const DRAFT_KEY = 'cm-intake-draft',
-  NL = '\n';
+  NL = '\n',
+  PACKS = 8,
+  LAST = 9;
+const CHECK_LEVEL = { ok: 'OK', warn: '注意', fail: '要対応', info: '情報' };
+const sideOf = (side) => FORM.components.filter((c) => c.side === side);
 const STEPS = [
-  { t: '範囲', h: '旧側と新側の場所', ok: (f) => f.system && f.components.every((c) => c.id && c.path) },
-  { t: '技術', h: '技術とバージョン', ok: (f) => f.components.every((c) => c.stack) },
-  { t: '実行環境', h: '起動方法・接続先', ok: (f) => f.components.some((c) => c.side === 'legacy' && c.url) },
-  { t: '制約・ルール', h: '任意', ok: (f) => f.constraints },
-  { t: '確認と保存', h: 'AGENTS.md のプレビュー', ok: () => RESULT?.system },
+  {
+    t: 'システム',
+    h: '名前と移行の目的',
+    q: 'このシステムの名前と、移行の目的を教えてください',
+    ok: (f) => f.system && f.goal,
+    body: stepSystem,
+  },
+  {
+    t: '旧コード',
+    h: '場所と技術',
+    q: '旧システムのコードはどこにありますか',
+    ok: () => sideOf('legacy').length && sideOf('legacy').every((c) => c.id && c.path),
+    body: stepLegacy,
+  },
+  { t: '設計書', h: '任意', q: '設計書や資料はありますか', ok: (f, seen) => seen || f.documents, body: stepDocs },
+  {
+    t: '旧システムの URL',
+    h: '稼働中の画面',
+    q: '稼働中の旧システムの URL を教えてください',
+    ok: () => sideOf('legacy').every((c) => c.url),
+    body: stepUrl,
+  },
+  {
+    t: 'データ',
+    h: '変更してよいか・接続先',
+    q: 'この旧システムのデータを、比較のために変更してもよいですか',
+    ok: (f, seen) => seen,
+    body: stepData,
+  },
+  { t: 'ログイン', h: 'テスト用の利用者', q: '画面を使うのにログインが必要ですか', ok: (f, seen) => seen, body: stepLogin },
+  {
+    t: '新コード',
+    h: '場所と技術',
+    q: '新しいコードはどこに、どの技術で作りますか',
+    ok: () => sideOf('target').length && sideOf('target').every((c) => c.id && c.path && c.stack),
+    body: stepTarget,
+  },
+  {
+    t: 'ルール・注意事項',
+    h: '任意',
+    q: '移行作業の間、守るルールや注意することはありますか',
+    ok: (f, seen) => seen || f.constraints,
+    body: stepRules,
+  },
+  { t: 'パックの質問', h: '技術ごとの確認', q: '技術ごとの質問に答えてください', ok: (f, seen) => seen, body: stepPacks },
+  {
+    t: '確認と保存',
+    h: 'チェックと AGENTS.md',
+    q: '内容を確認して保存します',
+    ok: () => RESULT?.system,
+    body: stepSave,
+  },
 ];
 const NORMS = [
   '文字コード: ',
@@ -54,16 +111,19 @@ function touch() {
   drawStepper();
 }
 function goStep(n) {
-  STEP = n;
+  STEP = Math.max(0, Math.min(LAST, n));
+  SEEN.add(STEP);
+  drawStep();
   drawStepper();
-  $('step' + n).scrollIntoView?.({ block: 'start' });
-  if (n === 4 && !saving && !RESULT?.system) verify();
+  globalThis.scrollTo?.(0, 0);
+  if (STEP === PACKS && (QUESTIONS === null || QFOR !== packKey())) askPacks();
+  if (STEP === LAST && !saving && !RESULT) verify();
 }
 function drawStepper() {
-  $('progress').textContent = 'ステップ ' + (STEP + 1) + ' / 5';
+  $('progress').textContent = 'ステップ ' + (STEP + 1) + ' / ' + STEPS.length;
   $('stepper').replaceChildren(
     ...STEPS.map((s, i) => {
-      const done = s.ok(FORM);
+      const done = s.ok(FORM, SEEN.has(i) && i !== STEP);
       return el(
         'button',
         { class: (i === STEP ? 'current ' : '') + (done ? 'done' : ''), onclick: () => goStep(i) },
@@ -79,18 +139,9 @@ function inp(obj, key, label, ph, area, help) {
   i.oninput = () => {
     obj[key] = i.value;
     touch();
-    if (key === 'id' || key === 'path') drawComponents();
-    if (key === 'path') $('scan').replaceChildren(scanHits());
-    if (key === 'test') i.parentElement.querySelector('small').hidden = !!i.value.trim();
+    if (key === 'path') $('scan').replaceChildren(scanHits(obj.side));
   };
-  i.onfocus = () => {
-    STEP = Number(i.closest('section').id.slice(4));
-    drawStepper();
-  };
-  const note =
-    key === 'test' ? small(span('warn', 'テストコマンドが未入力です。新側のテストと canary を確認できません。')) : null;
-  if (note) note.hidden = !!i.value.trim();
-  return el('label', { class: 'fld' }, el('span', null, label), i, note, help ? el('small', null, help) : null);
+  return el('label', { class: 'fld' }, el('span', null, label), i, help ? el('small', null, help) : null);
 }
 function chk(obj, key, label, help) {
   const i = el('input', { type: 'checkbox' });
@@ -98,31 +149,33 @@ function chk(obj, key, label, help) {
   i.onchange = () => {
     obj[key] = i.checked;
     touch();
+    drawStep();
   };
   return el('label', { class: 'fld chk' }, i, el('span', null, label), help ? el('small', null, help) : null);
 }
 function newComp(side) {
   const prefix = side === 'legacy' ? 'old-' : 'new-';
-  let n = FORM.components.filter((x) => x.side === side).length + 1;
+  let n = sideOf(side).length + 1;
   while (FORM.components.some((c) => c.id === prefix + n)) n++;
-  return {
-    id: prefix + n,
-    side,
-    path: '',
-    stack: '',
-    url: '',
-    testOnly: false,
-    start: '',
-    reset: '',
-    test: '',
-    testReports: '',
-    entryPaths: '',
-  };
+  return side === 'legacy'
+    ? {
+        id: prefix + n,
+        side,
+        path: '',
+        stack: '',
+        artifacts: '',
+        url: '',
+        entryPaths: '',
+        start: '',
+        testOnly: false,
+        reset: '',
+      }
+    : { id: prefix + n, side, path: '', stack: '' };
 }
 function fillSide(path, side) {
   if (FORM.components.some((c) => c.path === path)) return;
   const c =
-    FORM.components.find((x) => x.side === side && !x.path) ||
+    sideOf(side).find((x) => !x.path) ||
     (() => {
       const n = newComp(side);
       FORM.components.push(n);
@@ -130,240 +183,255 @@ function fillSide(path, side) {
     })();
   c.path = path;
   touch();
-  drawIntake();
+  drawStep();
 }
-function sideName(s) {
-  return s === 'legacy' ? '旧システム' : '新システム';
+function removeComp(c) {
+  return el(
+    'button',
+    {
+      class: 'ghost',
+      title: 'この場所を削除',
+      onclick: () => {
+        FORM.components = FORM.components.filter((x) => x !== c);
+        touch();
+        drawStep();
+      },
+    },
+    '削除',
+  );
 }
-function scanHits() {
-  const sc = IN.scan,
+function addComp(side, label) {
+  return el(
+    'button',
+    {
+      onclick: () => {
+        FORM.components.push(newComp(side));
+        touch();
+        drawStep();
+      },
+    },
+    label,
+  );
+}
+function scanHits(side) {
+  const repos = IN.scan.repos,
     hits = el('div', { class: 'hits' });
-  for (const r of sc.repos)
+  for (const r of repos) {
+    const used = FORM.components.find((c) => c.path === r.path);
     hits.append(
       el(
         'div',
         { class: 'hit' },
         el('code', null, r.path),
         el('span', { class: 'mute' }, (r.git ? 'Git ' : '') + r.markers.join(' ')),
-        FORM.components.some((c) => c.path === r.path)
-          ? span('pass', sideName(FORM.components.find((c) => c.path === r.path).side) + 'に設定済み')
-          : [
-              el('button', { onclick: () => fillSide(r.path, 'legacy') }, '旧システムに設定'),
-              el('button', { onclick: () => fillSide(r.path, 'target') }, '新システムに設定'),
-            ],
+        used
+          ? span('pass', (used.side === 'legacy' ? '旧コード' : '新コード') + 'に設定済み')
+          : el(
+              'button',
+              { onclick: () => fillSide(r.path, side) },
+              side === 'legacy' ? '旧コードに設定' : '新コードに設定',
+            ),
       ),
     );
-  for (const d of sc.documents)
-    hits.append(
-      el(
-        'div',
-        { class: 'hit' },
-        el('code', null, d.path),
-        el('span', { class: 'mute' }, '資料 ' + d.count + ' 件'),
-        el(
-          'button',
-          {
-            onclick: () => {
-              const a = FORM.documents.split(NL).filter(Boolean);
-              if (!a.includes(d.path)) a.push(d.path);
-              FORM.documents = a.join(NL);
-              touch();
-              drawIntake();
-            },
-          },
-          '設計資料に追加',
-        ),
-      ),
-    );
-  return sc.repos.length || sc.documents.length
-    ? el('div', { class: 'panel' }, el('h3', null, '作業フォルダ内で見つかったリポジトリ・資料'), hits)
-    : el(
-        'div',
-        { class: 'mute' },
-        '作業フォルダ内にリポジトリや資料は見つかりませんでした。場所を直接入力してください。',
-      );
+  }
+  return repos.length
+    ? el('div', { class: 'panel' }, el('h3', null, '作業フォルダ内で見つかったリポジトリ'), hits)
+    : el('div', { class: 'mute' }, '作業フォルダ内にリポジトリは見つかりませんでした。場所を直接入力してください。');
 }
-function stepScope() {
-  const f = FORM,
-    box = el('div');
-  box.append(
-    el('div', { id: 'scan' }, scanHits()),
+
+function stepSystem() {
+  return [
+    inp(FORM, 'system', 'システム名', '例: 受注管理', false, '日本語でも構いません（1 行）。'),
+    inp(FORM, 'goal', '移行の目的', '例: 旧技術から新技術へ移行する。画面の動作は変えない', true),
+  ];
+}
+function stepLegacy() {
+  const rows = sideOf('legacy').map((c) =>
     el(
       'div',
-      { class: 'two' },
-      inp(f, 'system', 'システム名（英数字・ハイフン）', 'my-system'),
-      inp(f, 'goal', '移行の目的', '例: 旧技術から新技術へ移行する。画面の動作は変えない'),
+      { class: 'panel' },
+      el(
+        'div',
+        { class: 'line' },
+        inp(c, 'id', '名前', 'old-web'),
+        inp(c, 'path', '場所（作業フォルダからの相対パス）', 'legacy/web'),
+        sideOf('legacy').length > 1 ? removeComp(c) : null,
+      ),
+      inp(
+        c,
+        'stack',
+        '技術とバージョン（任意）',
+        '例: 使用している言語・フレームワークとバージョン',
+        false,
+        '空欄の場合は、ファイルの内容からパックが判定します。',
+      ),
+      inp(
+        c,
+        'artifacts',
+        'ビルド済みのファイルの場所（任意・1 行に 1 件）',
+        '',
+        true,
+        'ソースにない部品（ビルド済みのライブラリなど）があれば、その場所を書きます。',
+      ),
     ),
   );
-  for (const side of ['legacy', 'target']) {
-    const sec = el(
-      'div',
-      { class: 'panel' },
-      el('h3', null, side === 'legacy' ? '旧システム（読み取り専用。変更しません）' : '新システム（新側）'),
-    );
-    for (const c of f.components.filter((x) => x.side === side))
-      sec.append(
-        el(
+  return [
+    div('mute', '旧コードは読むだけで、変更しません。'),
+    el('div', { id: 'scan' }, scanHits('legacy')),
+    rows,
+    addComp('legacy', '＋ 旧コードの場所を追加'),
+  ];
+}
+function stepDocs() {
+  const docs = IN.scan.documents;
+  return [
+    docs.length
+      ? el(
           'div',
-          { class: 'line' },
-          inp(c, 'id', '名前', 'old-web'),
-          inp(c, 'path', '場所（作業フォルダからの相対パス）', 'legacy/old-web'),
+          { class: 'panel' },
+          el('h3', null, '作業フォルダ内で見つかった資料'),
           el(
-            'button',
-            {
-              class: 'ghost',
-              title: 'この行を削除',
-              onclick: () => {
-                FORM.components = FORM.components.filter((x) => x !== c);
-                touch();
-                drawIntake();
-              },
-            },
-            '削除',
+            'div',
+            { class: 'hits' },
+            docs.map((d) =>
+              el(
+                'div',
+                { class: 'hit' },
+                el('code', null, d.path),
+                el('span', { class: 'mute' }, '資料 ' + d.count + ' 件'),
+                FORM.documents.split(NL).includes(d.path)
+                  ? span('pass', '追加済み')
+                  : el(
+                      'button',
+                      {
+                        onclick: () => {
+                          FORM.documents = FORM.documents.split(NL).filter(Boolean).concat(d.path).join(NL);
+                          touch();
+                          drawStep();
+                        },
+                      },
+                      '設計書に追加',
+                    ),
+              ),
+            ),
           ),
-        ),
-      );
-    sec.append(
-      el(
-        'button',
-        {
-          onclick: () => {
-            f.components.push(newComp(side));
-            touch();
-            drawIntake();
-          },
-        },
-        '＋ ' + sideName(side) + 'の場所を追加',
-      ),
-    );
-    box.append(sec);
-  }
-  box.append(
+        )
+      : null,
     inp(
-      f,
+      FORM,
       'documents',
       '設計書・資料の場所（1 行に 1 件）',
       'documents/基本設計書',
       true,
       'なければ空欄のままで構いません。その場合は、コードと実際の動作から機能を推定します。',
     ),
-  );
-  return box;
+  ];
 }
-function stepStack() {
-  const box = el('div');
-  box.append(
-    el(
-      'div',
-      { class: 'mute' },
-      '言語・フレームワークとそのバージョンを入力してください。新システムの技術が未定の場合は「未定」と入力し、調査後に決めることもできます。',
-    ),
-  );
-  for (const c of FORM.components)
-    box.append(
-      el(
-        'div',
-        { class: 'stackRow' },
-        div('', bold(c.id), small(c.path || '場所未入力')),
-        inp(
-          c,
-          'stack',
-          '技術とバージョン',
-          c.side === 'legacy'
-            ? '例: 使用している言語・フレームワークとバージョン'
-            : '例: 新側の言語・フレームワークとバージョン',
-        ),
-      ),
-    );
-  return box;
-}
-function stepRun() {
-  const f = FORM,
-    box = el('div');
-  for (const c of f.components) {
-    const legacy = c.side === 'legacy';
-    box.append(
+function stepUrl() {
+  return [
+    div('mute', '稼働中の旧システムと新システムに同じ操作を流して、結果を比べます。'),
+    sideOf('legacy').map((c) =>
       el(
         'div',
         { class: 'panel' },
-        el('h3', null, c.id + '（' + sideName(c.side) + '）'),
-        el(
-          'div',
-          { class: 'two' },
-          inp(
-            c,
-            'url',
-            legacy ? '稼働中の旧システムの URL（ベース URL のみ）' : '新システムの URL',
-            'http://localhost:8080',
-          ),
-          inp(c, 'start', '起動コマンド（任意）', 'コマンドと引数（空白を含む引数は "" で囲む）'),
-        ),
+        el('h3', null, c.id),
+        inp(c, 'url', '稼働中の旧システムの URL（ベース URL のみ）', 'http://localhost:8080'),
+        inp(c, 'entryPaths', '巡回を始めるパス（任意・1 行に 1 件）', '/ で始まるパス', true),
+      ),
+    ),
+  ];
+}
+function stepData() {
+  const db = FORM.database;
+  return [
+    sideOf('legacy').map((c) =>
+      el(
+        'div',
+        { class: 'panel' },
+        el('h3', null, c.id + (c.url ? '　' + c.url : '')),
         chk(
           c,
           'testOnly',
-          'この URL はテスト環境で、データを更新してもよい',
-          '更新を伴うシナリオを実行するには、新旧両方で指定が必要です。',
+          'はい。テスト環境なので、比較のためにデータを変更してよい',
+          'いいえの場合、データを変更する機能は自動では比較せず、画面の表示だけを比べます。',
         ),
-        legacy
-          ? el(
-              'div',
-              { class: 'two' },
-              inp(c, 'reset', 'データのリセットコマンド（テスト環境のみ）', ''),
-              inp(c, 'entryPaths', '巡回を始めるパス（任意・1 行に 1 件）', '/ で始まるパス', true),
+        c.testOnly
+          ? inp(
+              c,
+              'reset',
+              'データを元に戻すコマンド（任意）',
+              'コマンドと引数（空白を含む引数は "" で囲む）',
+              false,
+              'あれば、データを変更する機能を比べる前に毎回実行します。なければ、その機能は自動で比較できません。',
             )
-          : el(
-              'div',
-              { class: 'two' },
-              inp(c, 'test', 'テストコマンド', 'コマンドと引数'),
-              inp(c, 'reset', 'データのリセットコマンド（テスト用）', ''),
-            ),
-        legacy
-          ? null
-          : inp(c, 'testReports', 'テストレポートのファイル（glob、1 行に 1 件）', 'reports/**/*.xml', true),
-      ),
-    );
-  }
-  box.append(
-    el(
-      'div',
-      { class: 'panel' },
-      el('h3', null, 'データベース（環境変数名のみ。値は入力しません）'),
-      el(
-        'div',
-        { class: 'two' },
-        inp(f.database, 'kind', '種類', '製品名・バージョン'),
-        inp(f.database, 'url', '接続 URL の環境変数名', 'DB_URL'),
-      ),
-      el(
-        'div',
-        { class: 'two' },
-        inp(f.database, 'user', 'ユーザー名の環境変数名', 'DB_USER'),
-        inp(f.database, 'password', 'パスワードの環境変数名', 'DB_PASSWORD'),
+          : null,
       ),
     ),
     el(
       'div',
       { class: 'panel' },
-      el('h3', null, 'テスト用ログイン（環境変数名のみ）'),
+      el('h3', null, 'データベース（任意）'),
+      small(
+        '値（パスワードなど）はここに入力しません。環境変数の名前だけを入力し、値は作業フォルダの .env に「名前=値」の形で書きます（.env は Git に登録されません）。',
+      ),
+      inp(db, 'kind', '種類', '製品名とバージョン'),
       el(
         'div',
         { class: 'two' },
-        inp(f.login, 'user', 'ログイン ID の環境変数名', 'APP_USER'),
-        inp(f.login, 'password', 'パスワードの環境変数名', 'APP_PASSWORD'),
+        inp(db, 'url', '接続 URL の環境変数名', 'DB_URL'),
+        inp(db, 'user', 'ユーザー名の環境変数名', 'DB_USER'),
+      ),
+      inp(db, 'password', 'パスワードの環境変数名', 'DB_PASSWORD'),
+    ),
+  ];
+}
+function stepLogin() {
+  return [
+    div('mute', 'ログインが必要な場合は、テスト用の利用者の環境変数名を入力します。不要なら空欄のまま次へ進みます。'),
+    el(
+      'div',
+      { class: 'two' },
+      inp(FORM.login, 'user', 'ログイン ID の環境変数名', 'APP_USER'),
+      inp(FORM.login, 'password', 'パスワードの環境変数名', 'APP_PASSWORD'),
+    ),
+    small('値は作業フォルダの .env に書きます。'),
+  ];
+}
+function stepTarget() {
+  const rows = sideOf('target').map((c) =>
+    el(
+      'div',
+      { class: 'panel' },
+      el(
+        'div',
+        { class: 'line' },
+        inp(c, 'id', '名前', 'new-web'),
+        inp(c, 'path', '場所（作業フォルダからの相対パス）', 'modernized/web'),
+        sideOf('target').length > 1 ? removeComp(c) : null,
+      ),
+      inp(
+        c,
+        'stack',
+        '技術とバージョン',
+        '例: 新側の言語・フレームワークとバージョン',
+        false,
+        '未定の場合は「未定」と入力し、調査の後で決めることもできます。',
       ),
     ),
   );
-  return box;
-}
-function stepNorms() {
-  const f = FORM,
-    box = el('div');
-  box.append(
-    el(
-      'div',
-      { class: 'mute' },
-      '移行作業の間ずっと守るルールを、1 行に 1 件ずつ入力してください。下のボタンを押すと、その項目が追加されます。',
+  return [
+    div(
+      'info',
+      'まだない場所で構いません。新しいプロジェクトは modernize-migrate で作ります。起動やテストのコマンドも、そのとき agent が登録するので、ここでは入力しません。',
     ),
+    el('div', { id: 'scan' }, scanHits('target')),
+    rows,
+    addComp('target', '＋ 新コードの場所を追加'),
+  ];
+}
+function stepRules() {
+  return [
+    div('mute', '1 行に 1 件ずつ入力します。AGENTS.md の「ルール・注意事項」に書き込み、agent が作業のたびに読みます。'),
     el(
       'div',
       { class: 'chips' },
@@ -372,23 +440,50 @@ function stepNorms() {
           'button',
           {
             onclick: () => {
-              f.constraints = (f.constraints ? f.constraints + NL : '') + n;
+              FORM.constraints = (FORM.constraints ? FORM.constraints + NL : '') + n;
               touch();
-              drawIntake();
+              drawStep();
             },
           },
           '＋ ' + n.replace(': ', ''),
         ),
       ),
     ),
-    inp(f, 'constraints', '制約・ルール（1 行に 1 件）', '', true),
-  );
-  return box;
+    el('div', { class: 'rules' }, inp(FORM, 'constraints', 'ルール・注意事項（1 行に 1 件）', '', true)),
+  ];
+}
+function stepPacks() {
+  return [el('div', { id: 'packQs' })];
+}
+function stepSave() {
+  return [
+    small('「再チェック」だけではファイルを書き込みません。'),
+    el('div', { id: 'intakeOut', 'aria-live': 'polite' }),
+    div(
+      'actions',
+      el('button', { id: 'recheck', onclick: verify }, '再チェック'),
+      el('button', { id: 'save', class: 'primary', onclick: () => run('apply') }, '保存して AGENTS.md を作成'),
+    ),
+    el('h3', null, 'AGENTS.md に書き込む内容'),
+    el('pre', { id: 'pv' }),
+    small('AGENTS.md に手で書いた文章は、そのまま残ります。'),
+  ];
 }
 
-function drawComponents() {
-  $('techFields').replaceChildren(stepStack());
-  $('runFields').replaceChildren(stepRun());
+function drawStep() {
+  const s = STEPS[STEP];
+  $('stepCard').replaceChildren(
+    small('ステップ ' + (STEP + 1) + '　' + s.t),
+    heading(s.q),
+    el('div', { class: 'stepBody' }, [s.body()].flat(Infinity)),
+    div(
+      'stepNav',
+      STEP > 0 ? el('button', { onclick: () => goStep(STEP - 1) }, '← 前へ') : null,
+      STEP < LAST ? el('button', { class: 'primary', onclick: () => goStep(STEP + 1) }, '次へ →') : null,
+    ),
+  );
+  if (STEP === PACKS) drawQuestions();
+  if (STEP === LAST) drawResult();
 }
 function drawIntake() {
   const head = [];
@@ -424,90 +519,98 @@ function drawIntake() {
         ),
       ),
     );
-  if (IN.exists) head.push(small('設定は保存済みです。内容を変更して保存し直せます。'));
-  const section = (n, ...kids) =>
-    el('section', { id: 'step' + n, class: 'card' }, heading(n + 1 + '　' + STEPS[n].t), ...kids);
+  head.push(
+    small(
+      IN.exists
+        ? '設定は保存済みです。内容を変更して保存し直せます。'
+        : '作業フォルダの中身から推定した値を入れてあります。違っていれば直してください。',
+    ),
+  );
   $('intakeView').replaceChildren(
     div(
       'wizard',
       el(
         'nav',
         null,
-        el('small', { id: 'progress' }, 'ステップ ' + (STEP + 1) + ' / 5'),
+        el('small', { id: 'progress' }),
         el('div', { id: 'stepper' }),
-        small('パスワードや秘密鍵は入力しないでください。データベースとログインは、環境変数名のみを入力します。'),
+        small('パスワードなどの値は入力しません。環境変数の名前だけを入力し、値は .env に書きます。'),
       ),
-      div(
-        'form',
-        ...head,
-        section(0, div('mute', '移行する旧システムと、新しく作るシステムの場所を指定します。'), stepScope()),
-        section(1, el('div', { id: 'techFields' }, stepStack()), el('div', { id: 'packs', class: 'info' })),
-        section(
-          2,
-          div('mute', '稼働中の旧システムと新システムに同じシナリオを流して比較します。'),
-          el('div', { id: 'runFields' }, stepRun()),
-        ),
-        section(3, stepNorms(), el('button', { onclick: () => goStep(4) }, '確認と保存へ →')),
-      ),
-      el(
-        'aside',
-        null,
-        section(
-          4,
-          small('チェックだけではファイルを書き込みません。'),
-          el('div', { id: 'intakeOut', 'aria-live': 'polite' }),
-          div(
-            'actions',
-            el('button', { id: 'recheck', onclick: verify }, '再チェック'),
-            el('button', { id: 'save', class: 'primary', onclick: () => run('apply') }, '保存して AGENTS.md を作成'),
-          ),
-        ),
-        div(
-          'card',
-          heading('AGENTS.md に書き込む内容　', small('プレビュー')),
-          el('pre', { id: 'pv' }),
-          small('AGENTS.md に手で書いた文章は、そのまま残ります。'),
-        ),
-      ),
+      div('form', ...head, el('section', { id: 'stepCard', class: 'card' })),
     ),
   );
+  drawStep();
   drawStepper();
-  drawResult();
+}
+
+// The packs that the answers so far turn on, and their questions (answers go to AGENTS.md).
+const packKey = () => JSON.stringify({ ...FORM, packAnswers: [] });
+async function askPacks() {
+  const token = ++revision;
+  QUESTIONS = null;
+  QERR = '';
+  QFOR = packKey();
+  drawQuestions();
+  try {
+    const p = await post('preview', JSON.stringify(FORM));
+    if (token !== revision) return;
+    if (p.error) QERR = p.error;
+    else {
+      QUESTIONS = p.questions || [];
+      const asked = new Set(QUESTIONS.map((q) => q.pack + NL + q.question));
+      FORM.packAnswers = (FORM.packAnswers || []).filter((a) => asked.has(a.pack + NL + a.question));
+      QPACKS = p.activePacks || [];
+    }
+  } catch {
+    if (token === revision) QERR = failed.error;
+  }
+  drawQuestions();
+  drawStepper();
+}
+function answerOf(q) {
+  FORM.packAnswers ??= [];
+  let a = FORM.packAnswers.find((x) => x.pack === q.pack && x.question === q.question);
+  if (!a) {
+    a = { pack: q.pack, question: q.question, answer: '' };
+    FORM.packAnswers.push(a);
+  }
+  return a;
+}
+function drawQuestions() {
+  if (STEP !== PACKS) return;
+  const box = $('packQs');
+  if (QERR) return box.replaceChildren(div('fail', 'パックを判定できません: ' + QERR), small('前のステップの入力を確認してください。'));
+  if (QUESTIONS === null) return box.replaceChildren(div('mute', '入力内容から、使うパックを判定しています…'));
+  box.replaceChildren(
+    div('info', '有効なパック　' + (QPACKS.join('、') || 'なし')),
+    QUESTIONS.length
+      ? small('わからない質問は空欄のままで構いません。後で agent が確認します。')
+      : div('mute', 'この構成で有効なパックからの質問はありません。次へ進んでください。'),
+    ...QUESTIONS.map((q) => inp(answerOf(q), 'answer', [span('qPack', q.pack), q.question], '', true)),
+  );
 }
 
 function drawResult() {
+  if (STEP !== LAST) return;
   const out = $('intakeOut');
   out.replaceChildren();
   $('save').disabled = saving || RESULT?.busy || false;
   $('recheck').disabled = saving;
   $('pv').textContent = RESULT?.preview || '「再チェック」でプレビューを表示します。';
-  $('packs').textContent = RESULT?.activePacks ? '有効なパック　' + (RESULT.activePacks.join('、') || 'なし') : '';
   if (!RESULT) return;
+  const rows = (list) => list.map((k) => div('check', span(k.level, CHECK_LEVEL[k.level]), k.text));
   if (RESULT.error) out.append(div('fail', RESULT.error));
-  for (const k of RESULT.checks || []) {
-    out.append(div('check', span(k.level, { ok: 'OK', warn: '注意', fail: '要対応', info: '情報' }[k.level]), k.text));
-  }
-  if (RESULT.system) {
-    const cmd = '/code-modernization:modernize-discover';
-    out.append(
-      div('pass', '保存しました　' + RESULT.files.join('、')),
-      div('', '次の操作　', el('code', null, cmd), ' ', copyBtn(cmd)),
-    );
-    for (const [id, qs] of Object.entries(RESULT.morePacksQuestions || {})) {
-      if (qs.length)
-        out.append(
-          div(
-            '',
-            bold(id + ' パックからの追加質問'),
-            el(
-              'ul',
-              null,
-              qs.map((q) => el('li', null, q)),
-            ),
-          ),
-        );
-    }
-  }
+  if (!RESULT.system) return out.append(...rows(RESULT.checks || []));
+  const doctor = RESULT.doctor || { ok: true, checks: [] };
+  const fine = doctor.checks.filter((k) => k.level === 'ok').length;
+  const cmd = '/code-modernization:modernize-discover';
+  out.append(
+    div('pass', '保存しました　' + RESULT.files.join('、')),
+    heading(doctor.ok ? '保存後の確認' : '保存後の確認　要対応の項目があります'),
+    ...rows(doctor.checks.filter((k) => k.level !== 'ok')),
+    fine ? small('ほかに OK が ' + fine + ' 件あります。') : null,
+    div('', doctor.ok ? '次の操作　' : '直してから次へ　', el('code', null, cmd), ' ', copyBtn(cmd)),
+  );
 }
 async function post(kind, body) {
   const response = await fetch('/api/intake/' + kind, {
@@ -533,6 +636,7 @@ async function verify() {
     if (token === revision) RESULT = failed;
   }
   drawResult();
+  drawStepper();
 }
 async function run(kind) {
   if (saving || stopping) return;

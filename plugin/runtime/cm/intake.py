@@ -1,7 +1,10 @@
-"""Intake (gate G1) for the live page: scan the folder, check what the person typed, and write config + AGENTS.md.
+"""Intake (gate G1): look at the folder, suggest the answers, check what the person gave, and write config + AGENTS.md.
 
-The form carries no secrets: the database and login are given as the *names* of environment variables. Everything the
-form can change goes through the same validation as ``cm init``; the form only builds the answers.
+The person is asked only what cm cannot find out: the folder suggests the system's name, where the old and new code
+are, and the documents; the packs recognise the old code's technology. The new side's commands (start, test, test
+reports, reset) are registered by the agent when it creates the new project, never asked here. No secret goes through
+the form: the database and the login are given as the *names* of environment variables, and the values stay in ``.env``.
+Everything the form can change goes through the same validation as ``cm init``; the form only builds the answers.
 """
 
 from __future__ import annotations
@@ -11,15 +14,18 @@ import re
 import shutil
 from pathlib import Path
 
-from . import observe, packs, project
+from . import doctor, env, observe, packs, project
 from .core import CONFIG, SKIP_DIRS, Problem, identifier, inside, read, require
 
 BUILD_FILES = {"pom.xml", "build.gradle", "build.gradle.kts", "package.json", "composer.json", "requirements.txt", "pyproject.toml",
                "Makefile", "go.mod", "Cargo.toml", "Gemfile", "mix.exs"}
 DOC_EXT = {".xlsx", ".xls", ".docx", ".doc", ".pdf", ".pptx", ".ppt"}
-ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 WORDS = re.compile(r'"([^"]*)"|(\S+)')
 MAX_DEPTH = 3
+# What the form shows of each side. Everything else of a saved component (the new side's commands, observe, batch ...)
+# is kept as it is when the form is saved.
+LEGACY_FIELDS = ("id", "side", "path", "stack", "artifacts", "url", "entryPaths", "start", "testOnly", "reset")
+TARGET_FIELDS = ("id", "side", "path", "stack")
 
 
 def split_command(text: str) -> list[str]:
@@ -59,42 +65,96 @@ def scan(home: Path) -> dict:
     return {"repos": repos[:40], "documents": [{"path": k, "count": v} for k, v in sorted(docs.items())][:20]}
 
 
-def blank_component(side: str) -> dict:
-    return {"id": "old-web" if side == "legacy" else "new-web", "side": side, "path": "", "stack": "", "url": "", "testOnly": False,
-            "start": "", "reset": "", "test": "", "testReports": "", "entryPaths": ""}
+def blank_component(side: str, path: str = "") -> dict:
+    if side == "legacy":
+        return {"id": "old-web", "side": side, "path": path, "stack": "", "artifacts": "", "url": "", "entryPaths": "", "start": "",
+                "testOnly": False, "reset": ""}
+    return {"id": "new-web", "side": side, "path": path, "stack": ""}
+
+
+def blank_form() -> dict:
+    return {"system": "", "goal": "", "components": [blank_component("legacy"), blank_component("target")], "documents": "",
+            "database": {"kind": "", "url": "", "user": "", "password": ""}, "login": {"user": "", "password": ""}, "constraints": "",
+            "packAnswers": []}
 
 
 def to_form(cfg: dict | None) -> dict:
     """The saved configuration, as the form shows it."""
     if not cfg:
-        return {"system": "", "goal": "", "components": [blank_component("legacy"), blank_component("target")], "documents": "",
-                "database": {"kind": "", "url": "", "user": "", "password": ""}, "login": {"user": "", "password": ""}, "constraints": ""}
-    env = lambda d, k: ((d or {}).get(k) or {}).get("env", "")  # noqa: E731
+        return blank_form()
+    ref = lambda d, k: ((d or {}).get(k) or {}).get("env", "")  # noqa: E731
     comps = []
     for c in cfg["components"]:
+        if c["side"] == "target":
+            comps.append({"id": c["id"], "side": "target", "path": c["path"], "stack": c.get("stack", "")})
+            continue
         cmd = c.get("commands") or {}
-        comps.append({"id": c["id"], "side": c["side"], "path": c["path"], "stack": c.get("stack", ""), "url": c.get("url", ""),
-                      "testOnly": bool(c.get("testOnly")), "start": join_command(cmd.get("start", [])), "reset": join_command(cmd.get("reset", [])),
-                      "test": join_command(cmd.get("test", [])), "testReports": "\n".join(c.get("testReports", [])),
-                      "entryPaths": "\n".join(c.get("entryPaths", []))})
+        comps.append({"id": c["id"], "side": "legacy", "path": c["path"], "stack": c.get("stack", ""),
+                      "artifacts": "\n".join(c.get("artifacts", [])), "url": c.get("url", ""), "entryPaths": "\n".join(c.get("entryPaths", [])),
+                      "start": join_command(cmd.get("start", [])), "testOnly": bool(c.get("testOnly")), "reset": join_command(cmd.get("reset", []))})
     db, login = cfg.get("database") or {}, cfg.get("login") or {}
     return {"system": cfg["system"], "goal": cfg.get("goal", ""), "components": comps, "documents": "\n".join(cfg.get("documents", [])),
-            "database": {"kind": db.get("kind", ""), "url": env(db, "url"), "user": env(db, "user"), "password": env(db, "password")},
-            "login": {"user": env(login, "user"), "password": env(login, "password")}, "constraints": "\n".join(cfg.get("constraints", []))}
+            "database": {"kind": db.get("kind", ""), "url": ref(db, "url"), "user": ref(db, "user"), "password": ref(db, "password")},
+            "login": {"user": ref(login, "user"), "password": ref(login, "password")}, "constraints": "\n".join(cfg.get("constraints", [])),
+            "packAnswers": list(cfg.get("packAnswers", []))}
+
+
+def draft(home: Path, answers: dict | None = None) -> dict:
+    """What the folder suggests before anyone is asked (or, with ``answers``, what those answers would give), and what
+    is still missing. Nothing is written."""
+    found = scan(home)
+    form = blank_form()
+
+    def first(side: str) -> str:
+        hits = [r["path"] for r in found["repos"] if r["side"] == side]
+        return min(hits, key=lambda p: (p.count("/"), p)) if hits else ""
+
+    legacy = first("legacy") or (found["repos"][0]["path"] if len(found["repos"]) == 1 else "")
+    target = first("target") or (f"modernized/{Path(legacy).name}" if legacy else "")
+    form["system"] = home.resolve().name
+    form["components"] = [blank_component("legacy", legacy), blank_component("target", target)]
+    form["documents"] = "\n".join(d["path"] for d in found["documents"]
+                                  if not (target and (d["path"] + "/").startswith(target + "/")))
+    cfg = {"version": 1, "system": form["system"], "components": [{"id": "old-web", "side": "legacy", "path": legacy},
+                                                                  {"id": "new-web", "side": "target", "path": target}],
+           "documents": form["documents"].splitlines()}
+    if answers is not None:
+        cfg = {"version": 1, "components": [], **answers}
+    detected: list[dict] = []
+    try:
+        project.validate(home, {**cfg, "components": [dict(c) for c in cfg.get("components", []) if c.get("path")]})
+        detected = packs.resolve(home, {**cfg, "components": [c for c in cfg.get("components", []) if c.get("path")]})
+    except Problem:
+        pass
+    missing = []
+    for c in cfg.get("components", []):
+        if not c.get("path"):
+            missing.append(f"{c.get('id')}: 場所")
+        if c.get("side") == "legacy" and not c.get("url"):
+            missing.append(f"{c.get('id')}: 稼働中の旧システムの URL")
+        if c.get("side") == "target" and not c.get("stack"):
+            missing.append(f"{c.get('id')}: 新側の技術とバージョン")
+    if not cfg.get("goal"):
+        missing.append("移行の目的")
+    answered = {(a["pack"], a["question"]) for a in cfg.get("packAnswers", []) if isinstance(a, dict) and "pack" in a}
+    return {"answers": {k: v for k, v in cfg.items() if k != "version"}, "form": form,
+            "detected": [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in detected],
+            "questions": [{"pack": p["id"], "question": q} for p in detected for q in p.get("questions", []) if (p["id"], q) not in answered],
+            "missing": missing}
 
 
 def env_ref(value, label: str):
     name = str(value or "").strip()
     if not name:
         return None
-    require(ENV_NAME.fullmatch(name), f"{label}: 環境変数名のみを入力してください（値は入力しないでください）。")
+    require(env.NAME.fullmatch(name), f"{label}: 環境変数名のみを入力してください（値は .env に書きます）。")
     return {"env": name}
 
 
 def to_answers(home: Path, form: dict, old: dict | None) -> dict:
-    """Build the answers of ``cm init`` from the form. The old configuration's other settings (observe, canary, ...) stay."""
+    """Build the answers of ``cm init`` from the form. What the form does not show of a saved component stays."""
     require(isinstance(form, dict), "入力データの形式が正しくありません。")
-    system = identifier(str(form.get("system") or "").strip())
+    system = project.system_name(str(form.get("system") or ""))
     old_by_id = {c["id"]: c for c in (old or {}).get("components", [])}
     comps = []
     for raw in form.get("components") or []:
@@ -104,25 +164,30 @@ def to_answers(home: Path, form: dict, old: dict | None) -> dict:
         require(str(raw.get("path") or "").strip(), f"{cid}: 場所（path）を入力してください。")
         comp = {**old_by_id.get(cid, {}), "id": cid, "side": side, "path": raw["path"].strip().strip("/")}
         comp["commands"] = dict(comp.get("commands") or {})
-        for key, field in (("start", "start"), ("reset", "reset"), ("test", "test")):
-            argv = split_command(raw.get(field, ""))
-            if argv:
-                comp["commands"][key] = argv
-            else:
-                comp["commands"].pop(key, None)
-        for key, value in (("stack", raw.get("stack", "").strip()), ("url", raw.get("url", "").strip())):
-            if value:
-                comp[key] = value
-            else:
-                comp.pop(key, None)
-        for key, field in (("testReports", "testReports"), ("entryPaths", "entryPaths")):
-            items = lines(raw.get(field, ""))
-            if items:
-                comp[key] = items
-            else:
-                comp.pop(key, None)
-        comp["testOnly"] = bool(raw.get("testOnly"))
-        comp.setdefault("kind", "web" if comp.get("url") else "batch")
+        fields = LEGACY_FIELDS if side == "legacy" else TARGET_FIELDS
+        for key in ("start", "reset"):
+            if key in fields:
+                argv = split_command(raw.get(key, ""))
+                if argv:
+                    comp["commands"][key] = argv
+                else:
+                    comp["commands"].pop(key, None)
+        for key in ("stack", "url"):
+            if key in fields:
+                value = str(raw.get(key) or "").strip()
+                if value:
+                    comp[key] = value
+                else:
+                    comp.pop(key, None)
+        for key in ("artifacts", "entryPaths"):
+            if key in fields:
+                items = lines(raw.get(key, ""))
+                if items:
+                    comp[key] = items
+                else:
+                    comp.pop(key, None)
+        if "testOnly" in fields:
+            comp["testOnly"] = bool(raw.get("testOnly"))
         comps.append(comp)
     require(comps, "コンポーネントを 1 つ以上入力してください。")
     require(any(c["side"] == "legacy" for c in comps), "旧システムのコンポーネントを入力してください。")
@@ -131,14 +196,17 @@ def to_answers(home: Path, form: dict, old: dict | None) -> dict:
                                   ("user", env_ref(db.get("user"), "データベースのユーザー名")),
                                   ("password", env_ref(db.get("password"), "データベースのパスワード"))) if v}
     credentials = {k: v for k, v in (("user", env_ref(login.get("user"), "ログイン ID")), ("password", env_ref(login.get("password"), "ログインパスワード"))) if v}
+    answers = [{"pack": str(a.get("pack", "")), "question": str(a.get("question", "")), "answer": str(a.get("answer", "")).strip()}
+               for a in form.get("packAnswers") or [] if isinstance(a, dict) and str(a.get("answer", "")).strip()]
     return {"system": system, "goal": str(form.get("goal") or "").strip(), "components": comps, "documents": lines(form.get("documents")),
-            "constraints": lines(form.get("constraints")), "database": database, "login": credentials}
+            "constraints": lines(form.get("constraints")), "database": database, "login": credentials, "packAnswers": answers}
 
 
 def check(home: Path, form: dict) -> dict:
     """Look at what was typed against the real machine. Nothing here changes a file or a system."""
     out: list[dict] = []
     add = lambda level, text: out.append({"level": level, "text": text})  # noqa: E731
+    env.load(home)
     try:
         answers = to_answers(home, form, read(inside(home, CONFIG)))
         project.validate(home, {"version": 1, **answers})
@@ -152,45 +220,51 @@ def check(home: Path, form: dict) -> dict:
         elif c["side"] == "legacy":
             add("fail", f"{c['id']}: 旧コードの場所 {c['path']}/ が見つからないか、空です。")
         else:
-            add("warn", f"{c['id']}: {c['path']}/ はまだありません（新コードの作成先として扱います）。")
+            add("info", f"{c['id']}: {c['path']}/ はまだありません。新しいプロジェクトは modernize-migrate で作成し、起動・テストのコマンドもそのときに登録します。")
+        if c["side"] == "target":
+            continue
         if c.get("url"):
-            add("ok" if observe.is_up(c["url"]) else "warn",
-                f"{c['id']}: {c['url']} " + ("は応答しています。" if observe.is_up(c["url"]) else "から応答がありません。起動コマンドが設定されていれば、cm が起動します。"))
-        elif c["side"] == "legacy":
+            up = observe.is_up(c["url"])
+            add("ok" if up else "warn", f"{c['id']}: {c['url']} " + ("は応答しています。" if up else "から応答がありません。"))
+        else:
             add("warn", f"{c['id']}: 稼働中の旧システムの URL が未入力です。ベースラインは旧システムを観測して作るため、後で必要になります。")
         for name, argv in (c.get("commands") or {}).items():
             exe = argv[0]
             found = shutil.which(exe) or any((base / exe).exists() for base in (where, home))
-            kind = {"start": "起動", "reset": "リセット", "test": "テスト"}.get(name, name + " ")
+            kind = {"start": "起動", "reset": "リセット"}.get(name, name + " ")
             add("ok" if found else "warn", f"{c['id']}: {kind}コマンド「{exe}」" + ("を実行できます。" if found else "が見つかりません。"))
-        if c["side"] == "legacy" and c.get("url") and not c.get("testOnly"):
-            add("warn", f"{c['id']}: データを更新してよいテスト環境として指定されていないため、データを更新する機能のベースラインは取得できません。")
-        if c.get("testOnly") and "reset" not in (c.get("commands") or {}):
-            add("warn", f"{c['id']}: テスト環境ですが、データのリセットコマンドが未入力です。")
+        if c.get("url") and not c.get("testOnly"):
+            add("info", f"{c['id']}: データを更新してよいテスト環境として指定されていないため、データを更新する機能は自動で比較できません。")
+        elif c.get("testOnly") and "reset" not in (c.get("commands") or {}):
+            add("warn", f"{c['id']}: データを元に戻すコマンドが未入力です。データを更新する機能は自動で比較できません。")
     for d in answers["documents"]:
         add("ok" if inside(home, d).exists() else "warn", f"設計資料 {d}: " + ("見つかりました。" if inside(home, d).exists() else "見つかりません。"))
-    names = {"url": "接続 URL", "user": "ユーザー名", "password": "パスワード"}
-    for label, ref in ([("データベースの" + names.get(k, k), v) for k, v in answers["database"].items() if isinstance(v, dict)]
+    labels = {"url": "接続 URL", "user": "ユーザー名", "password": "パスワード"}
+    for label, ref in ([("データベースの" + labels.get(k, k), v) for k, v in answers["database"].items() if isinstance(v, dict)]
                        + [("ログイン" + {"user": " ID", "password": "パスワード"}.get(k, k), v) for k, v in answers["login"].items()]):
-        add("ok" if os.environ.get(ref["env"]) else "info", f"{label}: 環境変数 {ref['env']} は" + ("設定されています。" if os.environ.get(ref["env"]) else "この画面を起動した環境では設定されていません（使用する時までに設定してください）。"))
+        where = env.source(ref["env"])
+        add("ok" if where else "info", f"{label}: {ref['env']} は" + (f"設定されています（{where}）。" if where
+                                                                       else "まだ値がありません。作業フォルダの .env に書いてください（Git には登録されません）。"))
     return {"ok": not any(x["level"] == "fail" for x in out), "checks": out}
 
 
 def preview(home: Path, form: dict) -> dict:
-    """The AGENTS.md block the saved form would produce (nothing is written)."""
+    """The AGENTS.md block the saved form would produce, and the packs' questions (nothing is written)."""
     cfg = {"version": 1, "components": [], **to_answers(home, form, read(inside(home, CONFIG)))}
     project.validate(home, cfg)
     active = packs.resolve(home, cfg)
     return {"agents": project.guide_block(cfg, active), "activePacks": [p["id"] for p in active],
+            "questions": [{"pack": p["id"], "question": q} for p in active for q in p.get("questions", [])],
             "files": ["AGENTS.md", ".gitignore", str(CONFIG)]}
 
 
 def apply(home: Path, form: dict) -> dict:
-    """Write the configuration and AGENTS.md (the person's own text outside the managed block stays)."""
+    """Write the configuration and AGENTS.md (the person's own text outside the managed block stays), then check."""
     old = read(inside(home, CONFIG))
     answers = to_answers(home, form, old)
-    cfg = project.init(home, answers)
+    cfg = project.init(home, answers, whole=True)
     active = packs.resolve(home, cfg)
     project.init(home, {}, active)
+    result = doctor.run(home, project.load(home), seal=False)
     return {"system": cfg["system"], "files": ["AGENTS.md", ".gitignore", str(CONFIG)], "activePacks": [p["id"] for p in active],
-            "morePacksQuestions": {p["id"]: p.get("questions", []) for p in active}}
+            "doctor": result}
