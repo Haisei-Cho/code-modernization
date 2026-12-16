@@ -260,6 +260,59 @@ def test_the_live_page_serves_the_model_only_to_the_machine_itself(ready: Home):
         server.server_close()
 
 
+def test_the_live_page_builds_the_model_only_when_something_changed_and_sends_it_only_when_it_is_new(ready: Home, monkeypatch):
+    verified(ready)
+    builds = []
+    real = dashboard.build_model
+    monkeypatch.setattr(dashboard, "build_model", lambda *a, **k: builds.append(1) or real(*a, **k))
+    server = dashboard.make_server(ready.root, 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def ask(tag=None):
+        time.sleep(1.05)  # the server looks again at most once a second
+        req = urllib.request.Request(base + "/api/model", headers={"If-None-Match": tag} if tag else {})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.headers["ETag"], r.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.headers["ETag"], exc.read()
+
+    try:
+        model = until_known(base)
+        code, tag, body = ask()
+        assert code == 200 and tag == f'"{model["version"]}"' and json.loads(body)["version"] == model["version"]
+        counted = len(builds)
+        assert ask(tag)[:3] == (304, tag, b"") and ask(tag)[0] == 304 and len(builds) == counted  # nothing changed: not built again
+        code_file = ready.root / "modernized/orders/src/OrderController.java"  # registered by F-001
+        code_file.write_text("class OrderController { int changed; }" + chr(10), encoding="utf-8")
+        code, new_tag, body = ask(tag)
+        row = next(r for r in json.loads(body)["features"] if r["id"] == "F-001")
+        assert code == 200 and new_tag != tag and row["stage"] == "migrate" and len(builds) == counted + 1
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_only_the_live_page_keeps_a_digest_while_the_files_time_and_size_stay(ready: Home):
+    from cm import flow
+
+    rel = "modernized/orders/src/OrderController.java"
+    path = ready.root / rel
+    impl = {"files": {rel: "x"}}
+    before = flow.current_files(ready.root, impl)
+    info = path.stat()
+    path.write_bytes(path.read_bytes().replace(b"Order", b"Ordex"))  # same size
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))  # and the same time
+    seen = {rel: ((info.st_mtime_ns, info.st_size), before[rel])}
+    token = flow.SEEN.set(seen)
+    try:
+        assert flow.current_files(ready.root, impl) == before  # the live page: kept, as designed
+    finally:
+        flow.SEEN.reset(token)
+    assert flow.current_files(ready.root, impl) != before  # every judgment reads the file
+
+
 def test_live_map_follows_real_edges_and_never_exposes_scenario_inputs(ready: Home):
     from cm import features
 

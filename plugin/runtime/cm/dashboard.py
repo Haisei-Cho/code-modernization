@@ -174,10 +174,17 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
         rules = [{"id": r["id"], "text": r.get("text") or r.get("name"), "path": r["path"], "line": r["line"]}
                  for r in graph["rules"].values() if r["module"] in paths]
         row["detail_ext"] = feature_detail(home, row, rules)
+    counted: dict[str, int | None] = {}  # many modules (methods) share a file: count each file once
+
+    def lines(rel: str) -> int | None:
+        if rel not in counted:
+            counted[rel] = _module_lines(home, roots, rel)
+        return counted[rel]
+
     for path, module in modules.items():
-        module["lines"] = _module_lines(home, roots, path.partition("#")[0])
+        module["lines"] = lines(path.partition("#")[0])
     for path, item in files.items():
-        item["lines"] = _module_lines(home, roots, path)
+        item["lines"] = lines(path)
     model["modules"] = modules
     model["files"] = files
     # an edge that only an agent reported (no pack's detector found it) is marked, so the page can draw it apart
@@ -247,9 +254,54 @@ class Watch:
             self.stopping.wait(0.25)
 
 
-def build_model(home: Path, facts: dict | None = None) -> dict:
+def _listing(folder: Path, rows: list) -> None:
+    try:
+        with os.scandir(folder) as found:
+            for entry in found:
+                if entry.is_dir(follow_symlinks=False):
+                    _listing(Path(entry.path), rows)
+                elif entry.is_file(follow_symlinks=False):
+                    info = entry.stat(follow_symlinks=False)  # from the listing itself on Windows: no file is opened
+                    rows.append((entry.path, info.st_mtime_ns, info.st_size))
+    except OSError:
+        pass
+
+
+def model_inputs(home: Path, facts: dict, known: dict) -> str:
+    """A cheap fingerprint of what the model is built from: every file under analysis/, migration/ and .modernize/ (by
+    time and size), the new-code files the features registered, and the slow facts. The same fingerprint gives the same
+    model, so the live page builds it again only when one of them changed. ``known`` keeps each implementation.json's
+    file list between calls."""
+    rows: list = []
+    for name in ("analysis", "migration", ".modernize"):
+        _listing(home / name, rows)
+    for path, *stamp in [r for r in rows if os.path.basename(r[0]) == flow.IMPLEMENTATION]:
+        if known.get(path, (None,))[0] != stamp:
+            try:
+                known[path] = (stamp, sorted((read(Path(path)) or {}).get("files") or {}))
+            except core.Problem:
+                known[path] = (stamp, [])
+        for rel in known[path][1]:
+            try:
+                info = os.stat(home / rel)
+                rows.append((rel, info.st_mtime_ns, info.st_size))
+            except (OSError, ValueError):
+                rows.append((rel, None, None))
+    return core.digest({"files": sorted(rows), "facts": json.dumps(facts, sort_keys=True, default=str)})
+
+
+def build_model(home: Path, facts: dict | None = None, seen: dict | None = None) -> dict:
     """The page's model. With ``facts`` (from a Watch) the slow parts come from there, as far as they are known;
-    without, everything is computed here (the command line and tests)."""
+    without, everything is computed here (the command line and tests). With ``seen``, a registered new-code file whose
+    time and size are unchanged keeps its last digest (flow.SEEN)."""
+    token = flow.SEEN.set(seen)
+    try:
+        return _build_model(home, facts)
+    finally:
+        flow.SEEN.reset(token)
+
+
+def _build_model(home: Path, facts: dict | None) -> dict:
     m = status.model(home, (facts or {}).get("active"))  # not known yet: worked out here once (files listed lazily)
     cfg = project.load(home) if inside(home, CONFIG).exists() else None
     systems = []
@@ -315,7 +367,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
     lock = threading.Lock()
     write_lock = threading.Lock()
     stopping = threading.Event()
-    memo: dict = {"at": 0.0, "body": b""}
+    memo: dict = {"at": 0.0, "body": b"", "version": None, "inputs": None, "known": {}, "seen": {}}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "cm-live"
@@ -323,8 +375,10 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
         def log_message(self, *args):  # noqa: D102
             pass
 
-        def _send(self, code: int, body: bytes, kind: str) -> None:
+        def _send(self, code: int, body: bytes, kind: str, etag: str | None = None) -> None:
             self.send_response(code)
+            if etag:
+                self.send_header("ETag", f'"{etag}"')
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -370,7 +424,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                     if path.endswith("/preview"):
                         return self._json(200, intake.preview(home, form))
                     result = intake.apply(home, form)
-                    memo["at"] = 0.0
+                    memo.update(at=0.0, inputs=None)
                     watch.again.set()
                     core.event(home, cmd="intake", code=0, note=f"初期設定を保存しました（{result['system']}）")
                     return self._json(200, result)
@@ -396,15 +450,20 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 return self._send(200, b"ok", "text/plain")
             if path == "/api/model":
                 facts = watch.ask()
-                with lock:  # one build per second at most, however many tabs are open
+                with lock:  # looked at once per second at most, however many tabs are open; built only when it changed
                     if time.monotonic() - memo["at"] > 1.0:
                         try:
-                            memo["body"] = json.dumps(build_model(home, facts), ensure_ascii=False).encode("utf-8")
+                            inputs = model_inputs(home, facts, memo["known"])
+                            if inputs != memo["inputs"]:
+                                m = build_model(home, facts, memo["seen"])
+                                memo.update(body=json.dumps(m, ensure_ascii=False).encode("utf-8"), version=m["version"], inputs=inputs)
                         except core.Problem as exc:
-                            memo["body"] = json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8")
+                            memo.update(body=json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8"), version=None, inputs=None)
                         memo["at"] = time.monotonic()
-                    body = memo["body"]
-                return self._send(200, body, "application/json; charset=utf-8")
+                    body, version = memo["body"], memo["version"]
+                if version and self.headers.get("If-None-Match") == f'"{version}"':
+                    return self._send(304, b"", "application/json; charset=utf-8", version)  # the page has it already
+                return self._send(200, body, "application/json; charset=utf-8", version)
             self._send(404, b"not found", "text/plain")
 
     try:

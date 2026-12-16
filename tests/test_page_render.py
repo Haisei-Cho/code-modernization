@@ -47,6 +47,8 @@ def test_the_page_script_draws_the_model_and_never_as_markup(tmp_path: Path):
     assert "cm verify F-001" in drawn["history"] and "PASS" in drawn["history"]
     assert "old-web" in drawn["systems"] and "応答中" in drawn["systems"] and "変更なし" in drawn["seal"]
     assert drawn["navCount"] == "2" and "この機能は一覧にありません" in drawn["missing"]
+    # the page tells the server which model it has; an unchanged model comes back as 304 and nothing is redrawn
+    assert drawn["asked"] == [None, '"v1"'] and drawn["unchanged"] is True
 
 
 def with_map(agent: bool = False) -> dict:

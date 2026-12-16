@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import subprocess
 import uuid
 from pathlib import Path
@@ -170,11 +171,26 @@ def migrate(home: Path, cfg: dict, fid: str, data: dict) -> dict:
     return {**record, "sharesFilesWith": others}
 
 
+# Only the live page sets this: it asks about every feature every two seconds, so a file whose time and size are those
+# of its last digest keeps that digest. Commands that judge (migrate, verify, proof) always read the file.
+SEEN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("cm_seen_digests", default=None)
+
+
 def current_files(home: Path, impl: dict) -> dict[str, str]:
+    seen = SEEN.get()
     result = {}
     for rel in impl["files"]:
         path = inside(home, rel)
-        result[rel] = digest(path.read_bytes()) if path.is_file() else "(missing)"
+        if not path.is_file():
+            result[rel] = "(missing)"
+        elif seen is None:
+            result[rel] = digest(path.read_bytes())
+        else:
+            info = path.stat()
+            stamp = (info.st_mtime_ns, info.st_size)
+            if seen.get(rel, (None,))[0] != stamp:
+                seen[rel] = (stamp, digest(path.read_bytes()))
+            result[rel] = seen[rel][1]
     return result
 
 

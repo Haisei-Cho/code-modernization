@@ -500,9 +500,18 @@ function tick() {
 }
 async function refresh() {
   try {
-    const r = await fetch('/api/model', { cache: 'no-store' });
-    const m = JSON.parse(await r.text());
+    // The server answers 304 while the model is the one this page already has: nothing is sent or parsed.
+    const r = await fetch('/api/model', {
+      cache: 'no-store',
+      headers: model ? { 'If-None-Match': '"' + model.version + '"' } : {},
+    });
     if (stopping) return;
+    if (r.status === 304) {
+      $('stamp').textContent = '更新 ' + time(Date.now());
+      $('banner').hidden = true;
+      return;
+    }
+    const m = JSON.parse(await r.text());
     if (m.error) throw new Error(m.error);
     if (!m.system && !autoShown && !globalThis.location?.hash) {
       autoShown = true;
@@ -513,7 +522,7 @@ async function refresh() {
       model = m;
       render();
     }
-    $('stamp').textContent = '更新 ' + time(m.generatedAt);
+    $('stamp').textContent = '更新 ' + time(Date.now());
     $('banner').hidden = true;
   } catch (err) {
     if (stopping) return;
