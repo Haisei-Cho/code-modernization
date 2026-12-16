@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tiles-definitions>
+  <definition name="layout.main" path="/pages/layout.jsp">
+    <put name="header" value="/pages/common/header.jsp"/>
+  </definition>
+  <definition name="page.order.edit" extends="layout.main">
+    <put name="body" value="/pages/order/edit.jsp"/>
+  </definition>
+</tiles-definitions>
