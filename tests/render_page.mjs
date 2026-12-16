@@ -1,8 +1,8 @@
-// Renders the live page's script against a tiny DOM stand-in and a model on stdin, then prints what it drew.
+// Renders the live page's script against a tiny DOM stand-in and a model on stdin, then prints what each page drew.
 import fs from 'node:fs';
 const [, , jsPath] = process.argv;
 const model = JSON.parse(fs.readFileSync(0, 'utf8'));
-class Node { constructor(t){this.nodeType=1;this.tag=t;this.children=[];this.attrs={};this.text='';this.style={};this.className='';}
+class Node { constructor(t){this.nodeType=1;this.tag=t;this.children=[];this.attrs={};this.text='';this.style={};this.className='';this.value='';}
   append(...k){for(const x of k)this.children.push(typeof x==='string'?Object.assign(new Node('#text'),{text:x}):x)}
   replaceChildren(...k){this.children=[];this.append(...k)}
   setAttribute(k,v){this.attrs[k]=v} set textContent(v){this.children=[];this.text=String(v)} get textContent(){return this.text+this.children.map(c=>c.textContent).join('')}}
@@ -12,25 +12,39 @@ globalThis.document = doc;
 globalThis.location = {hash:''};
 globalThis.fetch = async () => ({ text: async () => JSON.stringify(model) });
 globalThis.setInterval = () => 0;
+const find = (n, pred) => pred(n) ? n : n.children.map(c => find(c, pred)).find(Boolean);
+const count = (n, pred) => (pred(n) ? 1 : 0) + n.children.reduce((s, c) => s + count(c, pred), 0);
+const classes = (n) => (n.className || n.attrs.class || '').split(' ');
 const src = fs.readFileSync(jsPath, 'utf8');
 const driver = `
+  const go = (hash) => { location.hash = hash; route(); return $('view').textContent; };
+  const input = (type) => find($('view'), n => n.tag === 'input' && n.attrs.type === type);
   await tick();
-  if (model.modules) {
-    location.hash='#feature/F-002';
-    route();
-    location.hash='#map';
-    route();
-    const graph=$('graph').textContent;
-    const lines=$('graph').children[0].children[0].children.length;
-    const agentPaths=(root)=>{let n=0;const walk=(x)=>{if(x.tag==='path'&&(x.attrs.class||'').split(' ').includes('agent'))n++;for(const c of x.children||[])walk(c)};walk(root);return n};
-    const graphAgent=agentPaths($('graph'));
-    $('common').checked=true;
-    $('common').onchange();
-    return {graph, lines, filtered:$('graph').textContent, detail:$('detail').textContent, graphAgent, detailAgent:agentPaths($('detail'))};
+  const out = {home: $('view').textContent, nav: $('nav-home').className};
+  out.features = go('#features');
+  const search = input('search');
+  search.value = 'second'; search.oninput();
+  out.searched = $('view').textContent;
+  search.value = ''; search.oninput();
+  find($('view'), n => n.tag === 'button' && n.textContent.startsWith('差異の判断待ち')).onclick();
+  out.chipped = $('view').textContent;
+  out.history = go('#history');
+  if (model.files) {
+    out.detail = go('#feature/F-002');
+    out.detailAgent = count($('view'), n => n.tag === 'path' && classes(n).includes('agent'));
+    out.agentNodes = count($('view'), n => classes(n).includes('node') && classes(n).includes('agent'));
+    out.paths = count($('view'), n => n.tag === 'path');
+    out.map = go('#map');
+    const common = input('checkbox');
+    common.checked = true; common.onchange();
+    out.filtered = $('view').textContent;
+    out.data = go('#data');
+    out.dataAgent = count($('view'), n => classes(n).includes('mode') && classes(n).includes('agent'));
   }
-  return {};
+  out.missing = go('#feature/F-404');
+  return out;
 `;
-const views = await new Function('return (async()=>{'+src+';'+driver+'})()')();
+const views = await new Function('find', 'count', 'classes', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes);
 const out = {};
-for (const id of ['sys','goal','flow','prog','waiting','waitingNote','next','systems','seal','rows','events','assess','notes','stamp','drawer']) out[id] = (ids[id]?.textContent) ?? null;
+for (const id of ['sys','goal','systems','seal','stamp','navCount','banner']) out[id] = (ids[id]?.textContent) ?? null;
 console.log(JSON.stringify({...out,...views}, null, 1));

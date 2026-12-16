@@ -1,11 +1,10 @@
 const $ = (id) => document.getElementById(id);
-const LABEL = { baseline: 'ベースライン', migrate: '実装', verify: '比較', decide: '差異の判断', done: '検収済み' };
-const LEVEL = {
-  triple: '3 つが一致',
-  document: '資料とコード',
-  runtime: '動作とコード',
-  code: 'コードのみ（G2 確認済）',
-};
+const STAGES = ['baseline', 'migrate', 'verify', 'decide', 'done'];
+const LABEL = { baseline: 'ベースライン待ち', migrate: '実装待ち', verify: '比較待ち', decide: '差異の判断待ち', done: '検収済み' };
+const LEVEL = { triple: '3 つが一致', document: '資料とコード', runtime: '動作とコード', code: 'コードのみ（G2 確認済）' };
+const VERDICT = { PROVEN: ['good', '✓'], 'PARTLY PROVEN': ['warn', '!'], 'NOT PROVEN': ['critical', '✕'] };
+const CHECK = { pass: ['good', '✓', 'OK'], gap: ['warn', '!', '不足'], fail: ['critical', '✕', '失敗'] };
+const TITLE = { home: 'ホーム', features: '機能', detail: '機能', map: '共有ファイル', data: 'データ', history: '操作履歴', settings: '初期設定' };
 const time = (t) =>
   t
     ? new Date(t).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
@@ -14,19 +13,21 @@ let model,
   page = 'home',
   featureId,
   autoShown = false,
-  selection,
-  pausedEvents = null;
-let polling;
+  polling,
+  built = '';
+// What the person typed or picked stays across the 2-second refreshes.
+const ui = { stage: 'all', query: '', files: '', common: false, data: '', writes: false };
 
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
     if (k === 'class') e.className = v;
-    else if (k === 'onclick') e.onclick = v;
-    else e.setAttribute(k, v);
+    else if (k.startsWith('on')) e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
   }
   for (const x of kids.flat()) {
-    if (x != null) e.append(x.nodeType ? x : document.createTextNode(String(x)));
+    if (x != null && x !== false) e.append(x.nodeType ? x : document.createTextNode(String(x)));
   }
   return e;
 }
@@ -36,14 +37,24 @@ const small = (...kids) => el('small', null, ...kids);
 const bold = (...kids) => el('b', null, ...kids);
 const heading = (...kids) => el('h2', null, ...kids);
 const link = (f, text = f.id) => el('a', { href: '#feature/' + encodeURIComponent(f.id) }, text);
-const num = (n) => n.toLocaleString('ja-JP');
+const num = (n) => (n ?? 0).toLocaleString('ja-JP');
+const icon = (kind, mark) => span('icon ' + kind, mark);
+const badge = (kind, mark, text) => span('badge ' + kind, el('i', null, mark), text);
+const card = (title, note, ...kids) =>
+  el('section', { class: 'card' }, div('cardHead', heading(title), note ? small(note) : null), ...kids);
+const pageHead = (title, note, ...right) =>
+  div('pageHead', div('', el('h1', null, title), note ? el('p', null, note) : null), right.length ? div('', ...right) : null);
+const fileName = (path) => path.split('/').pop();
+const folder = (path) => path.split('/').slice(0, -1).join('/');
 
-function copyBtn(cmd) {
+function copyBtn(cmd, label = 'コピー') {
   return el(
     'button',
     {
+      class: 'copy',
       title: cmd,
       onclick: async (e) => {
+        e.stopPropagation?.();
         const button = e.currentTarget;
         try {
           await navigator.clipboard.writeText(cmd);
@@ -51,262 +62,407 @@ function copyBtn(cmd) {
         } catch {
           button.textContent = '手動でコピーしてください';
         }
-        setTimeout(() => (button.textContent = 'コピー'), 2000);
+        setTimeout(() => (button.textContent = label), 2000);
       },
     },
-    'コピー',
+    label,
+  );
+}
+function verdict(f) {
+  const v = f.proof?.verdict;
+  return v ? badge(VERDICT[v][0], VERDICT[v][1], v) : span('mute', '証明 未計算');
+}
+function dots(f) {
+  return span(
+    'dots',
+    Array.from({ length: 7 }, (_, i) => {
+      const k = f.proof?.checks[i];
+      return el('i', { class: k?.status || '', title: k ? i + 1 + ' ' + k.name + ' · ' + k.detail : '未計算' });
+    }),
+  );
+}
+function stageChip(f) {
+  const kind = { decide: 'serious', done: 'good', baseline: '' }[f.stage] ?? 'info';
+  const mark = { decide: '!', done: '✓', baseline: '○' }[f.stage] ?? '●';
+  return badge(kind, mark, LABEL[f.stage] || f.stage);
+}
+function progressSteps(f) {
+  const at = STAGES.indexOf(f.stage);
+  return span(
+    'steps',
+    STAGES.map((s, i) =>
+      el('i', { class: i < at || f.stage === 'done' ? 'on' : i === at ? (s === 'decide' ? 'now attention' : 'now') : '' }),
+    ),
   );
 }
 
 function route() {
   const hash = globalThis.location?.hash || '';
-  featureId = hash.startsWith('#feature/') ? hash.slice(9) : null;
-  page = featureId ? 'detail' : hash === '#map' ? 'map' : hash === '#settings' ? 'settings' : 'home';
+  featureId = hash.startsWith('#feature/') ? decodeURIComponent(hash.slice(9)) : null;
+  page = featureId
+    ? 'detail'
+    : { '#features': 'features', '#map': 'map', '#data': 'data', '#history': 'history', '#settings': 'settings' }[hash] ||
+      'home';
+  built = '';
   if (model) render();
   globalThis.scrollTo?.(0, 0);
 }
 globalThis.addEventListener?.('hashchange', route);
-$('common').onchange = () => drawRelations();
 route();
 
 function render() {
   const m = model,
-    home = page === 'home',
-    settings = page === 'settings',
-    map = page === 'map';
-  const f = m.features.find((row) => encodeURIComponent(row.id) === featureId);
-  $('back').hidden = home;
-  $('dash').hidden = !home;
-  $('detail').hidden = page !== 'detail';
-  $('relations').hidden = !map;
-  $('filter').hidden = !map;
+    settings = page === 'settings';
+  $('view').hidden = settings;
   $('intakeView').style.display = settings ? '' : 'none';
-  $('seal').hidden = $('settings').hidden = !home;
-  $('monitor').hidden = map || settings;
-  $('sys').textContent = settings
-    ? '初期設定'
-    : (m.system || '未設定') + (map ? ' ▸ 関連マップ' : featureId ? ' ▸ ' + (f?.id || '機能の詳細') : '');
-  document.title = 'cm ▸ ' + $('sys').textContent;
-  $('goal').textContent = settings
-    ? '① 確認ポイント G1 · ここで答えた内容から config と AGENTS.md を作ります'
-    : map
-      ? '機能 ⇄ 共有モジュール ⇄ データ　·　入口から依存関係をたどって計算'
-      : home
-        ? m.goal || ''
-        : '';
-  $('systems').replaceChildren(
-    ...(m.systems || []).map((s) =>
-      el(
-        'span',
-        { title: s.url },
-        (s.side === 'legacy' ? '旧 ' : '新 ') + s.id + ' ',
-        span(s.up ? 'pass' : '', s.up ? '● 応答中' : s.up === false ? '○ 停止中' : '… 確認中'),
-      ),
-    ),
-  );
-  if (selection === undefined) selection = m.features.find((r) => r.stage === 'decide')?.id || null;
-  if (!m.features.some((r) => r.id === selection)) selection = null;
+  for (const p of ['home', 'features', 'map', 'data', 'history', 'settings'])
+    $('nav-' + p).className = page === p || (p === 'features' && page === 'detail') ? 'active' : '';
+  $('sys').textContent = m.system || '初期設定がまだです';
+  $('goal').textContent = m.goal || '';
+  $('navCount').textContent = m.features.length ? num(m.features.length) : '';
+  drawMonitor(m);
+  document.title = 'cm ▸ ' + (m.system ? m.system + ' ▸ ' : '') + (featureId || TITLE[page]);
   if (settings) {
     if (!IN) loadIntake();
-  } else if (home) drawHome(m);
-  else if (map) drawRelations();
-  else drawDetail(f);
+    return;
+  }
+  ({ home: drawHome, features: drawFeatures, detail: drawDetail, map: drawFiles, data: drawData, history: drawHistory })[
+    page
+  ](m);
 }
 
-function stageCard(title, note, cls = '') {
-  return div('stage ' + cls, bold(title), div('mute', note));
-}
-function drawFlow(m) {
-  const fs = m.features,
-    c = m.counts || { done: 0, total: 0, proven: 0 };
-  const waiting = fs.filter((f) => f.stage === 'decide'),
-    review = m.review || [];
-  const diffs = waiting.reduce((n, f) => n + (f.detail_ext.differenceCount || 0), 0);
-  const triple = fs.filter((f) => f.evidence === 'triple').length;
-  const completed = fs.filter((f) => f.hardening?.state === 'clean' && f.stage === 'done').length;
-  const count = (predicate) => fs.filter(predicate).length + ' / ' + c.total;
-  const stat = (title, value, cls = '') => div(cls, bold(title), div('mono', value));
-  $('flow').replaceChildren(
-    stageCard(
-      (m.system ? '✓ ' : '') + '① 初期設定',
-      m.system ? 'G1 済み · パック ' + (m.active || []).length + ' 件' : 'G1 未設定',
-      m.system ? 'pass' : 'current',
-    ),
-    stageCard(
-      (m.counts ? '✓ ' : '') + '② 機能一覧',
-      m.counts
-        ? `機能の調査 · G2 済み · ${c.total} 機能（3 出典一致 ${triple}）· 網羅性 OK`
-        : '機能の調査 · ' + (review.length ? 'G2 確認待ち ' + review.length + ' 件' : '一覧は未確定'),
-      m.counts ? 'pass' : m.system ? 'current' : '',
-    ),
-    div(
-      'stage loop',
-      bold('③〜⑤ 機能ごとに繰り返す（順序は cm が提案）'),
-      div(
-        'stats',
-        stat(
-          '③ ベースライン',
-          count((f) => f.stage !== 'baseline'),
-        ),
-        stat(
-          '④ 実装',
-          count((f) => !['baseline', 'migrate'].includes(f.stage)),
-        ),
-        stat('⑤ 比較・証明', span('', c.done + ' / ' + c.total, span('pass', ' PROVEN ' + c.proven))),
-        stat('G3 差異', waiting.length + ' 機能 · ' + diffs + ' 件', waiting.length ? 'warn' : ''),
-      ),
-    ),
-    stageCard('⑥ セキュリティ強化', `完了 ${completed} / 検収済み ${c.done}`),
+function drawMonitor(m) {
+  const systems = m.systems || [];
+  $('systems').replaceChildren(
+    ...(systems.length
+      ? systems.map((s) =>
+          el(
+            'div',
+            { class: 'sysrow', title: s.url },
+            span('dot ' + (s.up ? 'up' : s.up === false ? 'down' : '')),
+            span('mono', (s.side === 'legacy' ? '旧 ' : '新 ') + s.id),
+            small(s.up ? '応答中' : s.up === false ? '停止中' : '確認中…'),
+          ),
+        )
+      : [small('URL が登録されたシステムはありません')]),
   );
-  $('prog').textContent = m.counts ? c.done + ' / ' + c.total + ' 機能' : '機能一覧は未確定';
-  const nx = m.next || {},
-    gate = waiting.some((f) => f.command === nx.command) ? ' · G3' : review.length ? ' · G2' : !m.system ? ' · G1' : '';
-  $('next').className = gate ? 'attention' : 'current';
-  $('next').replaceChildren(
-    bold('次の操作' + gate),
-    nx.command ? el('code', null, nx.command) : null,
-    span('reason', nx.reason),
-    nx.command ? copyBtn(nx.command) : null,
-  );
-  $('waiting').textContent = waiting.length + review.length + ' 件';
-  $('waitingNote').textContent = waiting.length
-    ? '差異の判断　' + waiting.map((f) => f.id).join('、')
-    : '機能一覧の確認　' + review.join('、');
-  return waiting.length + review.length;
+  const seal = {
+    intact: ['up', '旧コード: 記録時から変更なし'],
+    changed: ['down', '旧コードが変更されています'],
+    checking: ['', '旧コード: 確認中…'],
+  }[m.seal] || ['', '旧コード: 未記録（cm doctor）'];
+  $('seal').replaceChildren(div('sysrow', span('dot ' + seal[0]), span('', seal[1])));
 }
 
-function proofView(f) {
-  const p = f.proof,
-    marks = Array.from({ length: 7 }, (_, i) => {
-      const k = p?.checks[i];
-      return el(
-        'span',
-        { class: k?.status || 'pending', title: k ? k.name + ' · ' + k.detail : '未計算' },
-        k ? '■' : '□',
-      );
-    });
-  return div(
-    'proof',
-    span(p?.verdict === 'PROVEN' ? 'pass' : p?.verdict === 'NOT PROVEN' ? 'fail' : 'gap', p?.verdict),
-    span('marks', marks),
-  );
-}
-function metrics(f) {
-  const d = f.detail_ext,
-    stage = f.stage,
-    ok = (t) => span('pass', '✓ ' + t),
-    now = (t) => span('info', '● ' + t);
-  const hard = f.hardening?.state,
-    fresh = f.proof?.checks.find((k) => k.id === 'fresh');
-  return [
-    stage === 'baseline' ? (d.steps != null ? span('warn', '再取得') : '未着手') : ok((d.steps ?? '—') + ' ステップ'),
-    stage === 'baseline'
-      ? '—'
-      : stage === 'migrate'
-        ? now(d.files?.length ? '再登録' : '実装')
-        : ok((d.files?.length ?? 0) + ' ファイル'),
-    stage === 'verify'
-      ? now('次に実行')
-      : d.differenceCount
-        ? span('warn', '! 差異 ' + d.differenceCount)
-        : stage === 'done'
-          ? ok('一致')
-          : '—',
-    stage === 'decide' ? span('warn', '● 差異の判断待ち') : d.accepted ? '受入済み' : '—',
-    d.probe ? span(fresh?.status || 'mute', d.probe.steps + ' ステップ') : f.hardening ? '未実行' : '—',
-    proofView(f),
-    el(
-      'span',
-      { title: f.hardening?.detail || '' },
-      hard === 'clean'
-        ? ok('済み')
-        : hard === 'open'
-          ? now('指摘あり')
-          : hard === 'stale'
-            ? '再確認'
-            : hard
-              ? '未着手'
-              : '—',
-    ),
-  ];
-}
 function eventText(e) {
   return 'cm ' + e.cmd + (e.id ? ' ' + e.id : '');
 }
 function eventNote(e) {
   return e.note || e.error || (e.code != null ? '終了 ' + e.code : '');
 }
-
-function drawHome(m) {
-  $('seal').replaceChildren(
-    m.seal === 'intact'
-      ? span('badge pass', '旧コード: 記録時から変更なし')
-      : m.seal === 'changed'
-        ? span('badge fail', '旧コードが変更されています')
-        : m.seal === 'checking'
-          ? span('badge', '旧コード: 確認中…')
-          : span('badge gap', '旧コード未記録（cm doctor）'),
-  );
-  const waiting = drawFlow(m);
-  const rows = m.features.map((f) =>
-    el(
-      'tr',
-      { class: f.stage === 'decide' ? 'highlight' : '', title: f.detail },
-      [span('mono', link(f)), f.name, span('mute', LEVEL[f.evidence] || '—'), ...metrics(f)].map((x) =>
-        el('td', null, x),
-      ),
-    ),
-  );
-  $('rows').replaceChildren(
-    ...(rows.length
-      ? rows
-      : [el('tr', null, el('td', { colspan: 10 }, '機能一覧はまだありません。「次の操作」から始めてください。'))]),
-  );
-  drawTiles();
-  $('events').replaceChildren(
-    ...(m.events.length
-      ? m.events.map((e) =>
-          div(
-            '',
-            small(time(e.time)),
-            '　',
-            e.code != null ? span(e.code ? 'warn' : 'pass', '終了 ' + e.code + '　') : null,
-            eventText(e),
-            '　',
-            e.note || e.error,
-          ),
-        )
-      : ['操作履歴はまだありません。']),
-  );
-  const notes = [
-    ...(m.gaps || []).map((g) => div('', span('gap', '確認　'), g)),
-    ...(m.doctor?.checks || [])
-      .filter((k) => k.level !== 'ok')
-      .map((k) => div('', span(k.level, k.level === 'fail' ? '要対応　' : '注意　'), k.text)),
-    ...m.features.flatMap((f) => (f.todo || []).map((t) => div('', link(f), '　', t))),
-  ];
-  $('notes').replaceChildren(...(notes.length ? notes : waiting ? [] : ['なし']));
-  $('pending').hidden = !waiting;
-  const a = m.assessment;
-  $('assess').replaceChildren(
-    ...(a
-      ? [
-          ...a.components.map((k) =>
-            div(
-              '',
-              bold(k.id),
-              '　',
-              `${num(k.files)} ファイル / ${num(k.lines)} 行　`,
-              k.languages.map((l) => l.ext + ' ' + num(l.lines)).join('、'),
-            ),
-          ),
-          div('', `入口 ${a.entries}　モジュール ${a.modules}　依存関係 ${a.edges}　業務ルール ${a.rules}`),
-          ...a.hotspots.map((h) => div('', h.module + ' × ' + h.dependents)),
-        ]
-      : ['cm assess を実行すると、ここにシステムの概要が表示されます。']),
+function eventRow(e) {
+  return div(
+    'event',
+    span('dot ' + (e.code ? 'down' : e.code === 0 ? 'up' : '')),
+    small(time(e.time)),
+    div('', span('mono', eventText(e)), div('mute', eventNote(e))),
   );
 }
 
+// ---- home: what to do now ----------------------------------------------------------------------------------------
+function gateOf(m) {
+  const nx = m.next || {};
+  if (!m.system) return 'G1';
+  if ((m.review || []).length) return 'G2';
+  return m.features.some((f) => f.stage === 'decide' && f.command === nx.command) ? 'G3' : '';
+}
+function nextCard(m) {
+  const nx = m.next || {},
+    gate = gateOf(m);
+  return el(
+    'section',
+    { class: 'next' + (gate ? ' human' : '') },
+    div(
+      'nextHead',
+      span('eyebrow', '次の操作'),
+      gate ? badge('serious', '!', '確認ポイント ' + gate + '　人の判断が必要です') : null,
+    ),
+    nx.reason ? el('p', { class: 'reason' }, nx.reason) : null,
+    nx.command
+      ? div('command', el('code', null, nx.command), copyBtn(nx.command))
+      : small('Copilot CLI でプラグインを使い始めてください。'),
+  );
+}
+function progressCard(m) {
+  const fs = m.features,
+    c = m.counts || { total: fs.length, done: 0, proven: 0 };
+  if (!fs.length)
+    return card('進捗', null, el('p', { class: 'mute' }, '機能一覧を確定すると、機能ごとの進捗がここに表示されます。'));
+  const count = Object.fromEntries(STAGES.map((s) => [s, fs.filter((f) => f.stage === s).length]));
+  const hardened = fs.filter((f) => f.stage === 'done' && f.hardening?.state === 'clean').length;
+  const lacking = fs.filter((f) => f.stage === 'done' && (f.todo || []).length).length;
+  return card(
+    '進捗',
+    'cm が提案した順に 1 機能ずつ',
+    div('hero', bold(num(c.done)), span('', '/ ' + num(c.total) + ' 機能が検収済み')),
+    el(
+      'div',
+      { class: 'bar', role: 'img', 'aria-label': STAGES.map((s) => LABEL[s] + ' ' + count[s]).join('、') },
+      STAGES.filter((s) => count[s]).map((s) =>
+        el('span', { class: 's-' + s, style: 'flex:' + count[s] + ' 1 0', title: LABEL[s] + '　' + count[s] + ' 機能' }),
+      ),
+    ),
+    div(
+      'legend',
+      STAGES.map((s) =>
+        span('', span('sw s-' + s), s === 'decide' ? '! ' : '', LABEL[s], bold(count[s])),
+      ),
+    ),
+    div(
+      'kpis',
+      div('kpi', small('PROVEN'), bold(num(c.proven)), small('検収済み ' + num(c.done) + ' のうち')),
+      div('kpi', small('証明に不足あり'), bold(num(lacking)), small('検収済みのうち、証拠を補う機能')),
+      div('kpi', small('セキュリティ強化'), bold(num(hardened)), small('検収済み ' + num(c.done) + ' のうち')),
+    ),
+  );
+}
+function gatesCard(m) {
+  const fs = m.features,
+    review = m.review || [],
+    waiting = fs.filter((f) => f.stage === 'decide');
+  const diffs = waiting.reduce((n, f) => n + (f.detail_ext.differenceCount || 0), 0);
+  const triple = fs.filter((f) => f.evidence === 'triple').length;
+  const gate = (kind, mark, title, note, href) =>
+    div('gate', icon(kind, mark), div('', href ? el('a', { href }, bold(title)) : bold(title), div('mute', note)));
+  return card(
+    '確認ポイント',
+    '人が判断するのはこの 3 つだけ',
+    m.system
+      ? gate('good', '✓', 'G1 初期設定', '保存済み · 有効なパック ' + (m.active || []).length + ' 件', '#settings')
+      : gate('serious', '!', 'G1 初期設定', 'まだ保存されていません', '#settings'),
+    m.counts
+      ? gate('good', '✓', 'G2 機能一覧', '確定済み · ' + num(m.counts.total) + ' 機能（3 つが一致 ' + triple + '）', '#features')
+      : review.length
+        ? gate('serious', '!', 'G2 機能一覧', '確認待ち ' + review.length + ' 件: ' + review.slice(0, 6).join('、'))
+        : gate('', '○', 'G2 機能一覧', m.system ? '機能の調査中です' : '初期設定のあとに行います'),
+    waiting.length
+      ? gate('serious', '!', 'G3 差異の判断', waiting.length + ' 機能 · 差異 ' + diffs + ' 件: ' + waiting.map((f) => f.id).join('、'))
+      : gate('', '○', 'G3 差異の判断', '判断を待っている差異はありません'),
+  );
+}
+function queueCard(m) {
+  const open = m.features.filter((f) => f.stage !== 'done');
+  const shown = open.slice(0, 8);
+  return card(
+    '作業キュー',
+    open.length ? '未完了 ' + num(open.length) + ' 機能 · cm が提案した順' : null,
+    shown.length
+      ? div(
+          'queue',
+          shown.map((f) =>
+            div(
+              'qrow' + (f.stage === 'decide' ? ' attention' : ''),
+              stageChip(f),
+              div('', div('', span('mono', link(f)), '　', bold(f.name)), div('mute', f.detail)),
+              f.command ? copyBtn(f.command, 'コマンドをコピー') : span(),
+            ),
+          ),
+        )
+      : el('p', { class: 'mute' }, m.features.length ? 'すべての機能が検収済みです。' : '機能一覧はまだありません。'),
+    open.length > shown.length ? el('a', { href: '#features', class: 'more' }, 'ほか ' + (open.length - shown.length) + ' 機能 →') : null,
+  );
+}
+function attentionCard(m) {
+  const groups = [
+    [
+      '旧コードと環境',
+      [
+        ...(m.seal === 'changed' ? [['critical', '✕', '旧コードが変更されています。`cm doctor` で確認してください。']] : []),
+        ...(m.doctor?.checks || [])
+          .filter((k) => k.level !== 'ok')
+          .map((k) => [k.level === 'fail' ? 'critical' : 'warn', k.level === 'fail' ? '✕' : '!', k.text]),
+      ],
+    ],
+    ['機能ごとの不足', m.features.flatMap((f) => (f.todo || []).map((t) => ['warn', '!', [link(f), '　', t]]))],
+    ['調査で分からなかったこと', (m.gaps || []).map((g) => ['info', 'i', g])],
+  ].filter(([, items]) => items.length);
+  return card(
+    '要確認',
+    null,
+    groups.length
+      ? groups.map(([title, items], i) =>
+          el(
+            'details',
+            { class: 'group', open: i === 0 },
+            el('summary', null, title, span('count', items.length)),
+            div('items', items.map(([kind, mark, text]) => div('item', icon(kind, mark), div('', text)))),
+          ),
+        )
+      : el('p', { class: 'mute' }, '確認が必要なことはありません。'),
+  );
+}
+function recentCard(m) {
+  const events = m.events.slice(0, 6);
+  return card(
+    '最近の操作',
+    null,
+    events.length ? div('events', events.map(eventRow)) : el('p', { class: 'mute' }, '操作履歴はまだありません。'),
+    m.events.length > events.length ? el('a', { href: '#history', class: 'more' }, 'すべての操作履歴 →') : null,
+  );
+}
+function drawHome(m) {
+  $('view').replaceChildren(
+    pageHead('今やること', m.goal || null),
+    nextCard(m),
+    div('cols home', progressCard(m), gatesCard(m)),
+    div('cols work', queueCard(m), div('stack', attentionCard(m), recentCard(m))),
+  );
+}
+
+// ---- features: all of them, filtered ------------------------------------------------------------------------------
+let featureChips, featureRows;
+function drawFeatures(m) {
+  if (built !== 'features') {
+    built = 'features';
+    const search = el('input', {
+      type: 'search',
+      placeholder: 'ID・機能名・URL で絞り込み',
+      'aria-label': '機能を絞り込む',
+      oninput: () => {
+        ui.query = search.value;
+        fillFeatures(model);
+      },
+    });
+    search.value = ui.query;
+    featureChips = div('chips');
+    featureRows = div('');
+    $('view').replaceChildren(
+      pageHead('機能', '入口を 1 つの機能にまとめた単位で、ベースライン → 実装 → 比較 → 差異の判断 → 検収の順に進めます。'),
+      div('toolbar', featureChips, search),
+      featureRows,
+    );
+  }
+  fillFeatures(m);
+}
+function fillFeatures(m) {
+  const fs = m.features;
+  const q = ui.query.trim().toLowerCase();
+  featureChips.replaceChildren(
+    ...[['all', 'すべて', fs.length], ...STAGES.map((s) => [s, LABEL[s], fs.filter((f) => f.stage === s).length])].map(
+      ([key, text, n]) =>
+        el(
+          'button',
+          {
+            'aria-pressed': String(ui.stage === key),
+            onclick: () => {
+              ui.stage = key;
+              fillFeatures(model);
+            },
+          },
+          text,
+          span('count', n),
+        ),
+    ),
+  );
+  const rows = fs
+    .map((f, i) => [f, i + 1])
+    .filter(
+      ([f]) =>
+        (ui.stage === 'all' || f.stage === ui.stage) &&
+        (!q || [f.id, f.name, ...(f.entries || []).map((e) => e.name)].some((t) => String(t).toLowerCase().includes(q))),
+    );
+  if (!fs.length) {
+    featureRows.replaceChildren(card('機能一覧はまだありません', null, el('p', { class: 'mute' }, '「ホーム」の次の操作から始めてください。')));
+    return;
+  }
+  featureRows.replaceChildren(
+    div(
+      'tableWrap',
+      el(
+        'table',
+        { class: 'features' },
+        el(
+          'thead',
+          null,
+          el('tr', null, ['順', 'ID', '機能', '段階', '証明', '依存', ''].map((t) => el('th', null, t))),
+        ),
+        el(
+          'tbody',
+          null,
+          rows.length
+            ? rows.map(([f, n]) => {
+                const map = f.map || { files: [], data: [] };
+                const shared = map.files.filter((x) => (model.files?.[x.path]?.users.length || 0) > 1).length;
+                const first = (f.entries || [])[0];
+                return el(
+                  'tr',
+                  { class: f.stage === 'decide' ? 'attention' : '' },
+                  el('td', { class: 'num mute' }, n),
+                  el('td', { class: 'mono' }, link(f)),
+                  el(
+                    'td',
+                    null,
+                    bold(f.name),
+                    first ? div('mute mono', first.name + (f.entries.length > 1 ? '　ほか ' + (f.entries.length - 1) : '')) : null,
+                  ),
+                  el('td', null, div('stage', progressSteps(f), span('', LABEL[f.stage])), div('mute', f.detail)),
+                  el('td', null, div('proofCell', verdict(f), dots(f))),
+                  el(
+                    'td',
+                    { class: 'mute' },
+                    div('', map.files.length + ' ファイル · 共有 ' + shared),
+                    div('', 'データ ' + map.data.length),
+                  ),
+                  el('td', { class: 'actions' }, f.command ? copyBtn(f.command) : null),
+                );
+              })
+            : el('tr', null, el('td', { colspan: 7, class: 'mute' }, '条件に合う機能はありません。')),
+        ),
+      ),
+    ),
+  );
+}
+
+// ---- history ------------------------------------------------------------------------------------------------------
+function drawHistory(m) {
+  $('view').replaceChildren(
+    pageHead('操作履歴', 'cm のコマンドの記録（新しい順、直近 ' + m.events.length + ' 件）'),
+    m.events.length
+      ? div(
+          'tableWrap',
+          el(
+            'table',
+            null,
+            el('thead', null, el('tr', null, ['時刻', 'コマンド', '結果', '内容'].map((t) => el('th', null, t)))),
+            el(
+              'tbody',
+              null,
+              m.events.map((e) =>
+                el(
+                  'tr',
+                  null,
+                  el('td', { class: 'mono mute' }, time(e.time)),
+                  el('td', { class: 'mono' }, eventText(e)),
+                  el(
+                    'td',
+                    null,
+                    e.code == null
+                      ? '—'
+                      : e.code
+                        ? badge(e.code === 1 ? 'warn' : 'critical', '!', '終了 ' + e.code)
+                        : badge('good', '✓', '終了 0'),
+                  ),
+                  el('td', null, eventNote(e)),
+                ),
+              ),
+            ),
+          ),
+        )
+      : card('操作履歴はまだありません', null),
+  );
+}
+
+// ---- the live server ----------------------------------------------------------------------------------------------
 let stopping = false;
 $('stopServer').onclick = async () => {
   const button = $('stopServer');
@@ -327,7 +483,6 @@ $('stopServer').onclick = async () => {
     button.textContent = '停止済み';
     $('banner').hidden = true;
     $('stamp').textContent = '自動更新を停止しました';
-    $('settings').hidden = true;
     status.textContent = 'ライブ画面のサーバーを停止しました。このタブは閉じて構いません。移行作業には影響しません。';
   } catch {
     stopping = false;
@@ -358,7 +513,7 @@ async function refresh() {
       model = m;
       render();
     }
-    $('stamp').textContent = time(m.generatedAt);
+    $('stamp').textContent = '更新 ' + time(m.generatedAt);
     $('banner').hidden = true;
   } catch (err) {
     if (stopping) return;
