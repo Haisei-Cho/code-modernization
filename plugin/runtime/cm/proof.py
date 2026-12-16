@@ -104,10 +104,11 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
         add("untouched", "旧コードが変更されていない", "fail", f"{seal['count']} 件のファイルが変更されています: {', '.join(seal['changed'][:3])}")
 
     # 7 the baseline itself is trustworthy
-    if before and before.get("usable") and before["fingerprint"] == features.fingerprint(g, f):
+    problem = flow.baseline_problem(home, g, f, before)
+    if not problem:
         add("baseline", "ベースラインが安定している", "pass", "旧システムで 2 回実行し、揺れはありませんでした。")
     else:
-        add("baseline", "ベースラインが安定している", "fail", "ベースラインがないか、揺れがあるか、機能の範囲が変わって無効になっています。")
+        add("baseline", "ベースラインが安定している", "fail", problem + "。")
 
     statuses = {c["status"] for c in checks}
     verdict = "NOT PROVEN" if "fail" in statuses else "PROVEN" if statuses == {"pass"} else "PARTLY PROVEN"
@@ -157,7 +158,7 @@ def probe(home: Path, cfg: dict, fid: str, doc: dict) -> dict:
         require(not drift, "旧システムの出力に揺れがあります（" + (f"{len(drift)} 件: {drift[0]['path']}" if drift else "") + "）。シナリオの normalize で正規化してから再実行してください。")
         after = observe.capture(home, cfg, items, active, "target", folder, f"probe-target-{run}", expect_strict=False)
     diffs = observe.differences(first, after, folder, folder)
-    record = {"feature": fid, "implementation": digest(impl["files"]), "scenarios": digest(doc), "steps": _step_count(items),
+    record = {"feature": fid, "implementation": digest(impl["files"]), "scenarios": flow.executed(doc), "steps": _step_count(items),
               "differences": diffs, "time": now()}
     save(base / "probe-scenarios.json", doc)
     save(base / PROBE, record)
