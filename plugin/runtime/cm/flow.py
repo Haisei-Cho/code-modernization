@@ -40,6 +40,28 @@ def scenarios(home: Path, cfg: dict, f: dict) -> tuple[list[dict], dict]:
     return items, doc
 
 
+def executed(doc) -> str:
+    """The digest of what scenarios.json runs: all of it but the business rules each scenario is said to check, which
+    are added later (proof check 2) without changing a request."""
+    items = doc.get("scenarios") if isinstance(doc, dict) else None
+    if not isinstance(items, list):
+        return digest(doc)
+    return digest({**doc, "scenarios": [{k: v for k, v in s.items() if k != "rules"} if isinstance(s, dict) else s for s in items]})
+
+
+def baseline_problem(home: Path, g: dict, f: dict, before: dict | None) -> str:
+    """Why this feature's baseline cannot be used now ("" when it can). The one place that decides it."""
+    if not before:
+        return "ベースラインがありません"
+    if not before.get("usable"):
+        return f"旧システムの出力に揺れがあります（{len(before['drift'])} 件）。normalize で正規化してから取り直してください"
+    if before["fingerprint"] != features.fingerprint(g, f):
+        return "機能の入口が変わったため、ベースラインが無効になりました"
+    if before.get("scenarios") != executed(read(folder(home, f["id"]) / SCENARIOS)):
+        return "実行するシナリオが変わったため、ベースラインが無効になりました（rules だけの変更は含みません）"
+    return ""
+
+
 def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     """Run the scenarios on the legacy system twice. Anything that differs between the two runs is instability to
     normalise away first; a baseline with instability is recorded but unusable."""
@@ -49,7 +71,7 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     base = folder(home, fid)
     old = read(base / BASELINE)
     fp = features.fingerprint(g, f)
-    require(restart or not (old and old.get("usable") and old["fingerprint"] == fp and old["scenarios"] == digest(doc)),
+    require(restart or not (old and old.get("usable") and old["fingerprint"] == fp and old["scenarios"] == executed(doc)),
             "ベースラインは確定済みです。取り直す場合は --restart を付けてください（新しいベースラインになり、以前の比較結果は無効になります）。")
     active = packs.resolve(home, cfg)
     guard.seal(home, cfg)  # from here on, a change to the legacy code is detected
@@ -59,7 +81,7 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
         first = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-1", expect_strict=True)
         second = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-2", expect_strict=False)
     drift = observe.differences(first, second, obs_dir, obs_dir)
-    record = {"feature": fid, "fingerprint": fp, "scenarios": digest(doc), "observed": first, "drift": drift,
+    record = {"feature": fid, "fingerprint": fp, "scenarios": executed(doc), "observed": first, "drift": drift,
               "usable": not drift, "time": now()}
     save(base / BASELINE, record)
     note(f"{fid}: ベースライン" + ("確定" if record["usable"] else f"に揺れ {len(drift)} 件（使用不可）") + f"、シナリオ {len(items)} 件")
@@ -108,7 +130,8 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
     base = folder(home, fid)
     before = read(base / BASELINE)
     require(before and before.get("usable"), f"{fid}: 使用できるベースラインがありません。先に modernize-baseline を実行してください。")
-    require(before["fingerprint"] == features.fingerprint(g, f), f"{fid}: 機能の入口または依存するモジュールが変わりました。ベースラインを取り直してください（--restart）。")
+    problem = baseline_problem(home, g, f, before)
+    require(not problem, f"{fid}: {problem}。`cm baseline {fid}` で取り直してください。")
     impl = read(base / IMPLEMENTATION)
     require(impl, f"{fid}: 実装が登録されていません。先に modernize-migrate で `cm migrate` を実行してください。")
     require(current_files(home, impl) == impl["files"], f"{fid}: 登録後に実装ファイルが変更されています。`cm migrate` で登録し直してください。")
@@ -159,12 +182,9 @@ def stage(home: Path, cfg: dict, g: dict, f: dict) -> dict:
     """Where one feature stands, computed from the files on disk (never remembered)."""
     base = folder(home, f["id"])
     before = read(base / BASELINE)
-    if not before:
-        return {"stage": "baseline", "detail": "ベースラインがありません"}
-    if not before.get("usable"):
-        return {"stage": "baseline", "detail": f"旧システムの出力に揺れがあります（{len(before['drift'])} 件）。normalize で正規化してから取り直してください"}
-    if before["fingerprint"] != features.fingerprint(g, f):
-        return {"stage": "baseline", "detail": "機能の範囲が変わったため、ベースラインが無効になりました"}
+    problem = baseline_problem(home, g, f, before)
+    if problem:
+        return {"stage": "baseline", "detail": problem}
     impl = read(base / IMPLEMENTATION)
     if not impl:
         return {"stage": "migrate", "detail": "実装が登録されていません"}

@@ -87,7 +87,7 @@ def feature_detail(home: Path, row: dict, rules: list[dict]) -> dict:
         doc = read(base / name) or {}
         if not isinstance(doc, dict) or not isinstance(doc.get("scenarios"), list):
             continue
-        fresh = comparison and record and record["scenarios"] == core.digest(doc)
+        fresh = comparison and record and record["scenarios"] == flow.executed(doc)
         changed = {d["path"].split("/")[0] for d in comparison["differences"]} if fresh else set()
         for scenario in doc.get("scenarios", []):
             if not isinstance(scenario, dict) or not isinstance(scenario.get("id"), str):

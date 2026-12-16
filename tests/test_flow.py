@@ -212,3 +212,49 @@ def test_a_redirect_to_another_host_is_refused(ready: Home, systems):
     ready.json_file("migration/F-001/scenarios.json", doc)
     result = ready.cm("baseline", "F-001")
     assert result.code == 2 and "別ホスト" in result.err
+
+
+def compared(home: Home) -> None:
+    assert home.cm("baseline", "F-001").code == 0
+    register(home)
+    assert home.cm("verify", "F-001").json()["verdict"] == "PASS"
+    assert stage(home)["stage"] == "done"
+
+
+def test_a_better_map_keeps_the_baseline(ready: Home):
+    """The map grows (a detector improves, an agent fills a gap): the running legacy system is the same, so is what was observed."""
+    compared(ready)
+    ready.file("legacy/orders/src/app/OrderDao.java", 'class OrderDao {\n    void update() { run("UPDATE orders SET status = 9"); }\n}\n')
+    ready.json_file("analysis/evidence/agent-more.json", {"source": "agent", "entries": [], "rules": [], "gaps": [], "edges": [
+        {"from": "legacy/orders/src/app/OrderAction.java#cancel", "to": "legacy/orders/src/app/OrderDao.java#update", "kind": "call"},
+        {"from": "legacy/orders/src/app/OrderDao.java#update", "to": "db:orders", "kind": "write"}]})
+    row = next(r for r in ready.cm("features", "show", "--json").json()["features"] if r["id"] == "F-001")
+    assert "db:orders" in row["resources"]  # the feature now reaches the table
+    assert stage(ready)["stage"] == "done"
+    assert ready.cm("verify", "F-001").code == 0
+
+
+def test_a_changed_scenario_needs_a_new_baseline_but_a_rule_label_does_not(ready: Home):
+    compared(ready)
+    doc = ready.read("migration/F-001/scenarios.json")
+    rules = [r for f in (ready.root / "analysis/evidence").glob("detect-*.json") for r in json.loads(f.read_text(encoding="utf-8"))["rules"]]
+    doc["scenarios"][0]["rules"] = [rules[0]["id"]]  # which rules the scenario checks: nothing it sends changes
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    assert stage(ready)["stage"] == "done"
+
+    doc["scenarios"][0]["steps"][1]["form"]["id"] = "2"  # a different request: the old observation is not its answer
+    ready.json_file("migration/F-001/scenarios.json", doc)
+    assert stage(ready)["stage"] == "baseline" and "シナリオが変わった" in stage(ready)["detail"]
+    refused = ready.cm("verify", "F-001")
+    assert refused.code == 2 and "シナリオが変わった" in refused.err and "cm baseline F-001" in refused.err
+    assert ready.cm("baseline", "F-001").code == 0  # not fixed any more: retaken without --restart
+    assert ready.cm("verify", "F-001").code == 0 and stage(ready)["stage"] == "done"
+
+
+def test_a_feature_with_other_entries_needs_a_new_baseline(ready: Home):
+    compared(ready)
+    doc = ready.read("analysis/features.json")
+    doc["features"][0]["entries"] = ready.entries[:1]  # the cancel entry moves to the other feature
+    doc["features"][1]["entries"].append(ready.entries[1])
+    ready.json_file("analysis/features.json", doc)
+    assert stage(ready)["stage"] == "baseline" and "入口が変わった" in stage(ready)["detail"]

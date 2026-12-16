@@ -125,10 +125,11 @@ def needs(g: dict, feature: dict) -> dict:
 
 
 def fingerprint(g: dict, feature: dict) -> str:
-    """Changes when this feature's own entries or the modules it needs change, and not when another feature does."""
+    """What a baseline is taken for: this feature's entries, each by its id and where it is reached. Not another
+    feature's, and not the map behind them (modules, data): a better map says more about the same running system, and
+    must not throw away what was observed on it (ADR 0008)."""
     entries = [g["entries"].get(i, {"id": i}) for i in feature.get("entries", [])]
-    return digest({"entries": sorted((e["id"], e.get("module"), e.get("path"), e.get("line")) for e in entries),
-                   "modules": needs(g, feature)["modules"]})
+    return digest({"entries": sorted((e["id"], sources.entry_url(e) or e.get("name")) for e in entries)})
 
 
 def load(home: Path) -> dict:
