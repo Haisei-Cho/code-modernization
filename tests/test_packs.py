@@ -34,6 +34,27 @@ def test_a_pack_is_active_when_only_the_files_show_it(struts_home: Home):
     assert struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"] == ["java", "struts1"]
 
 
+def test_the_files_are_listed_only_as_far_as_a_pattern_needs(struts_home: Home, monkeypatch):
+    from cm import packs, project
+
+    struts_home.cm("init", "--file", "-", stdin=json.dumps(answers(components=[
+        {"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 1.3"}])))
+    for i in range(300):
+        struts_home.file(f"legacy/orders/zz/F{i}.java", "class F {}\n")
+    walked = []
+    real = packs.walk
+
+    def counting(root):
+        for path in real(root):
+            walked.append(path)
+            yield path
+
+    monkeypatch.setattr(packs, "walk", counting)
+    active = packs.resolve(struts_home.root, project.load(struts_home.root))
+    assert [p["id"] for p in active] == ["java", "struts1"]
+    assert len(walked) < 50  # the first .java file was enough; struts1 matched by its name and listed nothing
+
+
 def test_no_pack_is_active_for_an_unknown_technology(home: Home):
     home.file("legacy/x/main.cob", "       IDENTIFICATION DIVISION.\n")
     spec = answers(components=[{"id": "old", "side": "legacy", "path": "legacy/x", "stack": "COBOL"}])

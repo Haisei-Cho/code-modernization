@@ -133,6 +133,9 @@ tr:last-child td {border-bottom:0}
 .diagram svg {pointer-events:none; fill:none; stroke:#a3adba; stroke-width:1.5}
 path.active {stroke:var(--blue); stroke-width:3}
 path.faded {stroke:#d5dbe3; opacity:.6}
+path.agent {stroke:#c77700; stroke-dasharray:6 4}
+.node.agent {border-color:#c77700; border-style:dashed}
+.diagram .legend {font-size:11px; color:#8a5200}
 .dim {opacity:.36}
 .dim:hover,.dim:focus-within {opacity:.9}
 .recent,.registered {--glow:#2f80ed; animation:glow 8s ease-out}

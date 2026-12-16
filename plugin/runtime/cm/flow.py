@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import subprocess
 import uuid
 from pathlib import Path
 
 from . import features, guard, observe, packs, project, quality
-from .core import MIGRATION, Problem, digest, identifier, inside, linked, note, now, read, require, save
+from .core import MIGRATION, STATE, Problem, digest, identifier, inside, linked, note, now, read, require, save
 
 BASELINE, IMPLEMENTATION, RESULT, ACCEPTANCE, SCENARIOS = ("baseline.json", "implementation.json", "result.json",
                                                          "acceptance.json", "scenarios.json")
+TARGET_FILES = STATE / "target-files.json"  # the new side's files at the last registration: what changed since then
+GIT_SECONDS = 60
 
 
 def folder(home: Path, fid: str) -> Path:
@@ -75,6 +78,7 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
             "ベースラインは確定済みです。取り直す場合は --restart を付けてください（新しいベースラインになり、以前の比較結果は無効になります）。")
     active = packs.resolve(home, cfg)
     guard.seal(home, cfg)  # from here on, a change to the legacy code is detected
+    first_snapshot(home, cfg)
     run = uuid.uuid4().hex[:8]
     obs_dir = base / "observed"
     with observe.running(home, cfg, "legacy"):
@@ -86,6 +90,53 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     save(base / BASELINE, record)
     note(f"{fid}: ベースライン" + ("確定" if record["usable"] else f"に揺れ {len(drift)} 件（使用不可）") + f"、シナリオ {len(items)} 件")
     return record
+
+
+def kept_by_git(root: Path) -> list[str] | None:
+    """The files git keeps in ``root`` (tracked or new, not ignored), relative to it; None when git cannot say. Build
+    output is ignored by the project's own .gitignore, which knows its layout better than any fixed list."""
+    try:
+        proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(root), "ls-files", "-z", "--cached", "--others",
+                               "--exclude-standard"], capture_output=True, timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode:
+        return None
+    return [n for n in proc.stdout.decode("utf-8", "replace").split("\0") if n and ".." not in Path(n).parts]
+
+
+def target_files(home: Path, cfg: dict) -> dict[str, str]:
+    """Every file of the new side by its content, keyed by its Home-relative path."""
+    files: dict[str, str] = {}
+    for comp in cfg["components"]:
+        root = inside(home, comp["path"])
+        if comp["side"] != "target" or not root.is_dir():
+            continue
+        names = kept_by_git(root)
+        found = guard.tree(root) if names is None else {
+            n: digest((root / n).read_bytes()) for n in names[:guard.MAX_FILES] if (root / n).is_file() and not linked(root / n)}
+        prefix = root.relative_to(home).as_posix()
+        files.update({f"{prefix}/{n}": d for n, d in found.items()})
+    return files
+
+
+def first_snapshot(home: Path, cfg: dict) -> None:
+    """Before the first feature is built, so its registration can be checked too."""
+    if not inside(home, TARGET_FILES).exists():
+        save(inside(home, TARGET_FILES), {"by": None, "base": None, "files": target_files(home, cfg)})
+
+
+def unlisted(home: Path, cfg: dict, fid: str, files: dict[str, str]) -> list[str] | None:
+    """New-side files changed since the last registration that this registration does not list (None: nothing to
+    compare with yet). Registering the same feature again keeps its starting point: a warning does not go away by
+    running the command twice."""
+    state = read(inside(home, TARGET_FILES)) or {}
+    base = state.get("base") if state.get("by") == fid else state.get("files")
+    current = target_files(home, cfg)
+    save(inside(home, TARGET_FILES), {"by": fid, "base": base, "files": current})
+    if base is None:
+        return None
+    return sorted(p for p, d in current.items() if base.get(p) != d and p not in files)
 
 
 def migrate(home: Path, cfg: dict, fid: str, data: dict) -> dict:
@@ -105,8 +156,11 @@ def migrate(home: Path, cfg: dict, fid: str, data: dict) -> dict:
     require(isinstance(mapping, dict) and set(mapping) == set(f["entries"])
             and all(isinstance(v, list) and v and set(v) <= set(files) for v in mapping.values()),
             f"mapping で、機能のすべての入口 {f['entries']} を、それを実装したファイル（files に含まれるもの）に対応付けてください。")
-    record = {"feature": fid, "summary": data["summary"], "files": files, "mapping": mapping, "time": now()}
+    missed = unlisted(home, cfg, fid, files)
+    record = {"feature": fid, "summary": data["summary"], "files": files, "mapping": mapping, "unlisted": missed, "time": now()}
     save(folder(home, fid) / IMPLEMENTATION, record)
+    if missed:
+        note(f"{fid}: 前回の登録以降に変更されたのに、files にないファイルが {len(missed)} 件あります: {', '.join(missed[:3])}")
     others = []
     for other in features.active(features.load(home)):
         if other["id"] != fid:

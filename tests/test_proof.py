@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -14,6 +16,17 @@ from cm import dashboard
 from conftest import FakeSystem, Home
 from test_flow import ready, register, routes, stage  # noqa: F401
 from test_next import junit, set_target
+
+
+OBSERVE = [sys.executable, "-c", "import json; print(json.dumps({'orders': 1}))"]
+
+
+def observing(home: Home) -> None:
+    """Both sides can print the state of their data (``commands.observe``)."""
+    cfg = home.read(".modernize/config.json")
+    for comp in cfg["components"]:
+        comp["commands"]["observe"] = OBSERVE
+    home.json_file(".modernize/config.json", cfg)
 
 
 def verified(home: Home):
@@ -42,17 +55,23 @@ def test_a_verified_feature_is_only_partly_proven_and_each_gap_says_what_is_miss
     record = out.json()
     assert record["verdict"] == "PARTLY PROVEN"
     status = by_id(record)
-    assert status["ベースラインと同じ振る舞い"] == "pass" and status["ベースラインが安定している"] == "pass" and status["旧コードが変更されていない"] == "pass"
+    assert status["ベースラインが安定している"] == "pass" and status["旧コードが変更されていない"] == "pass"
+    # the cancel scenario writes, and neither side can show its data: the same screens are not yet the same behaviour
+    same = next(c for c in record["checks"] if c["name"] == "ベースラインと同じ振る舞い")
+    assert same["status"] == "gap" and "データの変化" in same["detail"] and "cancel" in same["detail"] and "commands.observe" in same["hint"]
     assert status["テストが失敗を検出できる（canary）"] == "gap"
     assert next(c for c in record["checks"] if "ベースラインにない入力" in c["name"])["status"] == "gap"
     row = stage(ready)
     assert row["proof"]["verdict"] == "PARTLY PROVEN" and any("probe" in t for t in row["todo"])
+    assert any("commands.observe" in t for t in row["todo"])
 
 
 def test_every_gap_closed_makes_it_proven(ready: Home):
     writer = "import pathlib;pathlib.Path('reports').mkdir(exist_ok=True);pathlib.Path('reports/r.xml').write_text('%s')" % junit(4)
     set_target(ready, testReports=["reports/*.xml"], commands={"test": [sys.executable, "-c", writer], "canary": [sys.executable, "-c", "pass"]})
+    observing(ready)
     verified(ready)
+    assert ready.read("migration/F-001/baseline.json")["observed"]["cancel"]["data"]["after"] == {"orders": 1}
     rules = [r["id"] for f in (ready.root / "analysis/evidence").glob("detect-*.json") for r in json.loads(f.read_text(encoding="utf-8"))["rules"]]
     ready.json_file("p.json", probe_doc(ready, 10, rules=rules))
     out = ready.cm("probe", "F-001", "--file", str(ready.root / "p.json"))
@@ -174,6 +193,50 @@ def test_every_command_leaves_a_line_in_the_event_log_with_what_it_found(ready: 
     assert not any(e["cmd"] == "status" for e in log)
 
 
+def until_known(base: str) -> dict:
+    """The page asks every 2 seconds; whether the systems answer is filled in by the server's watcher meanwhile."""
+    for _ in range(100):
+        model = json.loads(urllib.request.urlopen(base + "/api/model", timeout=10).read())
+        if all(s["up"] is not None for s in model["systems"]) and model["seal"] != "checking":
+            return model
+        time.sleep(0.1)
+    raise AssertionError(model)
+
+
+def test_a_request_never_waits_for_the_slow_checks(ready: Home, monkeypatch):
+    """A system that is down takes seconds to refuse on Windows, and the seal hashes every legacy file: the watcher
+    does both, the page gets the model at once and sees what is not known yet."""
+    gate = threading.Event()
+
+    def slow_up(url):
+        gate.wait(5)
+        return True
+
+    monkeypatch.setattr(dashboard.observe, "is_up", slow_up)
+    monkeypatch.setattr(dashboard.Watch, "IDLE_SECONDS", 0.5)
+    ready.cm("doctor")  # seals the legacy code
+    server = dashboard.make_server(ready.root, 0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        started = time.monotonic()
+        first = json.loads(urllib.request.urlopen(base + "/api/model", timeout=10).read())
+        assert time.monotonic() - started < 2
+        assert [s["up"] for s in first["systems"]] == [None, None]
+        gate.set()
+        model = until_known(base)
+        assert [s["up"] for s in model["systems"]] == [True, True] and model["seal"] == "intact"
+        for _ in range(50):  # nobody asks any more: the watcher stops by itself
+            if not server.watch.thread.is_alive():
+                break
+            time.sleep(0.1)
+        assert not server.watch.thread.is_alive()
+    finally:
+        gate.set()
+        server.shutdown()
+        server.server_close()
+
+
 def test_the_live_page_serves_the_model_only_to_the_machine_itself(ready: Home):
     verified(ready)
     ready.cm("proof", "F-001")
@@ -181,7 +244,7 @@ def test_the_live_page_serves_the_model_only_to_the_machine_itself(ready: Home):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     try:
-        model = json.loads(urllib.request.urlopen(base + "/api/model", timeout=10).read())
+        model = until_known(base)
         assert model["system"] == "orders" and model["counts"]["done"] == 1
         row = next(r for r in model["features"] if r["id"] == "F-001")
         assert row["proof"]["verdict"] == "PARTLY PROVEN" and row["detail_ext"]["verdict"] == "PASS"
@@ -216,7 +279,10 @@ def test_live_map_follows_real_edges_and_never_exposes_scenario_inputs(ready: Ho
     verified(ready)
     model = dashboard.build_model(ready.root)
     assert model["modules"][shared] == {"lines": 2, "users": ["F-001", "F-002"]}
-    assert {"kind": "read", "from": shared, "to": "db:ORDERS"} in model["edges"]
+    # the shared module and its table came from an evidence file nobody's detector wrote: marked as an agent's report
+    assert {"kind": "read", "from": shared, "to": "db:ORDERS", "agent": True} in model["edges"]
+    assert not any(e.get("agent") for e in model["edges"] if e["to"] != shared and e["from"] != shared)
+    assert model["features"][0]["agentOnly"] == {"modules": [shared], "resources": ["db:ORDERS"]}
     assert "never-on-the-dashboard" not in json.dumps(model)
     row = model["features"][0]
     assert row["id"] == "F-001" and row["evidence"] == "triple" and len(row["entries"]) == 2
@@ -248,3 +314,30 @@ def test_dashboard_shows_g3_reasons_only_for_the_current_comparison(ready: Home,
     row = current()
     assert row["stage"] == "verify" and row["proof"] is None
     assert row["detail_ext"]["differences"] == []
+
+
+def test_data_seen_on_one_side_only_is_a_difference(ready: Home):
+    """The legacy side shows its data, the new side cannot: that is not hidden, it is a difference to decide."""
+    cfg = ready.read(".modernize/config.json")
+    next(c for c in cfg["components"] if c["side"] == "legacy")["commands"]["observe"] = OBSERVE
+    ready.json_file(".modernize/config.json", cfg)
+    ready.cm("baseline", "F-001")
+    register(ready)
+    result = ready.cm("verify", "F-001").json()
+    assert [d["path"] for d in result["differences"]] == ["cancel/data"]
+    same = next(c for c in proof_of(ready)["checks"] if c["name"] == "ベースラインと同じ振る舞い")
+    assert same["status"] == "fail"
+
+
+def test_the_live_seal_check_rehashes_only_what_changed_and_still_sees_a_change(ready: Home):
+    from cm import guard, project
+
+    ready.cm("doctor")
+    cfg, known = project.load(ready.root), {}
+    assert guard.check(ready.root, cfg, known)["state"] == "intact" and known["old-web"]
+    path = ready.root / "legacy/orders/src/app/OrderAction.java"
+    stamp = path.stat().st_mtime_ns
+    path.write_text(path.read_text(encoding="utf-8") + "// changed\n", encoding="utf-8")
+    os.utime(path, ns=(stamp + 1_000_000_000, stamp + 1_000_000_000))
+    seen = guard.check(ready.root, cfg, known)
+    assert seen["state"] == "changed" and seen["changed"] == ["legacy/orders/src/app/OrderAction.java"]

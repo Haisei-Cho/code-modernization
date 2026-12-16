@@ -198,6 +198,7 @@ function diagram(columns, edges) {
   svg.setAttribute('height', height + 34);
   svg.setAttribute('aria-hidden', 'true');
   canvas.append(svg);
+  let reported = false; // anything here that only an agent reported: then the legend says what the marking means
   for (const { title, nodes, x, w } of columns) {
     canvas.append(el('b', { style: 'left:' + x + 'px' }, title));
     if (!nodes.length) canvas.append(el('small', { style: 'left:' + x + 'px;top:52px' }, 'なし'));
@@ -207,10 +208,11 @@ function diagram(columns, edges) {
       node.style.left = x + 'px';
       node.style.top = y + 'px';
       node.style.width = w + 'px';
+      reported ||= node.className.split(' ').includes('agent');
       canvas.append(node);
     });
   }
-  for (const [from, to, on] of edges.sort((a, b) => Number(a[2]) - Number(b[2]))) {
+  for (const [from, to, on, agent] of edges.sort((a, b) => Number(a[2]) - Number(b[2]))) {
     const a = points.get(from),
       b = points.get(to);
     if (!a || !b || a === b) continue;
@@ -219,30 +221,43 @@ function diagram(columns, edges) {
       end = b.x + (b.x > a.x ? 0 : b.w);
     const mid = a.x === b.x ? start + 38 : (start + end) / 2;
     path.setAttribute('d', `M${start} ${a.y} C${mid} ${a.y},${mid} ${b.y},${end} ${b.y}`);
-    path.setAttribute('class', on ? 'active' : selection && page === 'map' ? 'faded' : '');
+    path.setAttribute('class', (on ? 'active' : selection && page === 'map' ? 'faded' : '') + (agent ? ' agent' : ''));
+    reported ||= !!agent;
     svg.append(path);
+  }
+  if (reported) {
+    canvas.style.height = height + 58 + 'px';
+    canvas.append(el('small', { class: 'legend', style: 'left:0;top:' + (height + 38) + 'px' }, AGENT_NOTE));
   }
   return canvas;
 }
-function moduleNode(p, active = false, dim = false) {
+const AGENT_NOTE = '橙色の点線・枠: agent の報告だけによる依存関係（パックの検出スクリプトでは確かめられていない）';
+function moduleNode(p, active = false, dim = false, agent = false) {
   const m = model.modules[p];
   return {
     id: p,
     node: el(
       'div',
       {
-        class: 'node ' + (isShared(p) ? 'pill ' : '') + (active ? 'active' : dim ? 'dim' : ''),
-        title: p + ' · ' + lines(p),
+        class: 'node ' + (isShared(p) ? 'pill ' : '') + (active ? 'active' : dim ? 'dim' : '') + (agent ? ' agent' : ''),
+        title: p + ' · ' + lines(p) + (agent ? ' · agent の報告だけでこの機能に含まれています' : ''),
       },
       bold(moduleName(p) + (isShared(p) ? '　×' + m.users.length : '')),
       small(lines(p) + ' · ' + p),
     ),
   };
 }
-function resourceNodes(paths, active) {
+function resourceNodes(paths, active, agent) {
   return [...new Set(paths)].map((p) => ({
     id: p,
-    node: el('div', { title: p, class: 'node data mono ' + (active?.has(p) ? 'active' : active ? 'dim' : '') }, p),
+    node: el(
+      'div',
+      {
+        title: p + (agent?.has(p) ? ' · agent の報告だけでこの機能に含まれています' : ''),
+        class: 'node data mono ' + (active?.has(p) ? 'active' : active ? 'dim' : '') + (agent?.has(p) ? ' agent' : ''),
+      },
+      p,
+    ),
   }));
 }
 function drawRelations() {
@@ -266,7 +281,7 @@ function drawRelations() {
     const on = m.users.includes(selection);
     if (on) active.add(e.to);
     resources.push(e.to);
-    edges.push([isShared(e.from) ? e.from : 'feature:' + m.users[0], e.to, on]);
+    edges.push([isShared(e.from) ? e.from : 'feature:' + m.users[0], e.to, on, !!e.agent]);
   }
   const nodes = fs.map((f) => ({
     id: 'feature:' + f.id,
@@ -300,10 +315,12 @@ function featureDiagram(f) {
   const entries = f.entries || [],
     paths = f.modules || [];
   const edges = entries.map((e, i) => ['entry:' + i, e.module, false]);
-  const resources = [];
+  const resources = [],
+    agentModules = new Set(f.agentOnly?.modules || []),
+    agentResources = new Set(f.agentOnly?.resources || []);
   for (const e of model.edges || []) {
     if (!paths.includes(e.from)) continue;
-    edges.push([e.from, e.to, false]);
+    edges.push([e.from, e.to, false, !!e.agent]);
     if (['read', 'write'].includes(e.kind)) resources.push(e.to);
   }
   return diagram(
@@ -317,9 +334,14 @@ function featureDiagram(f) {
           node: el('div', { class: 'node mono', title: e.name }, e.name),
         })),
       },
-      { title: f.id + ' 専用のモジュール', x: 228, w: 200, nodes: own(f).map((p) => moduleNode(p)) },
-      { title: '共有モジュール', x: 524, w: 210, nodes: paths.filter(isShared).map((p) => moduleNode(p)) },
-      { title: 'データ', x: 830, w: 180, nodes: resourceNodes(resources) },
+      { title: f.id + ' 専用のモジュール', x: 228, w: 200, nodes: own(f).map((p) => moduleNode(p, false, false, agentModules.has(p))) },
+      {
+        title: '共有モジュール',
+        x: 524,
+        w: 210,
+        nodes: paths.filter(isShared).map((p) => moduleNode(p, false, false, agentModules.has(p))),
+      },
+      { title: 'データ', x: 830, w: 180, nodes: resourceNodes(resources, null, agentResources) },
     ],
     edges,
   );

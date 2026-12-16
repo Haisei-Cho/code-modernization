@@ -23,7 +23,7 @@
 | `features derive / check / show / confirm / order` | 機能一覧の作成・チェック・表示・確定・実施順序。`show` は機能ごとのモジュールと、agent の報告だけでつながるもの（`agentOnly`）を示す | — |
 | `sources documents / crawl / all` | 資料からの候補の抽出と、稼働中の旧システムの GET による巡回（結果は `analysis/sources/` に保存され、`features derive` が照合に使う） | — |
 | `baseline <ID> [--restart]` | 旧システムでシナリオを 2 回実行し、ベースラインを確定する | 旧システムの出力に揺れがある（正規化を追加して `--restart`） |
-| `migrate <ID> --file 実装.json` | 新コードの変更ファイルを登録する | — |
+| `migrate <ID> --file 実装.json` | 新コードの変更ファイルを登録する | 直前の登録以降に変更されたのに `files` にないファイルがある（`unlisted`） |
 | `probe <ID> --file probe.json` | ベースラインにない入力で、旧（正解）と新を直接比較する（10 ステップ以上で証明の条件を満たす） | 旧と新に差異がある |
 | `proof <ID>` | 7 つのチェック項目から、証明（PROVEN / PARTLY PROVEN / NOT PROVEN）を計算する | PROVEN ではない（不足または失敗がある） |
 | `assess` | 規模・入口・モジュール・多くの機能から使われている箇所の概要と、証拠のつながり（`map`）（`analysis/assessment.json`） | — |

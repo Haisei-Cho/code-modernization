@@ -22,9 +22,11 @@ const driver = `
     route();
     const graph=$('graph').textContent;
     const lines=$('graph').children[0].children[0].children.length;
+    const agentPaths=(root)=>{let n=0;const walk=(x)=>{if(x.tag==='path'&&(x.attrs.class||'').split(' ').includes('agent'))n++;for(const c of x.children||[])walk(c)};walk(root);return n};
+    const graphAgent=agentPaths($('graph'));
     $('common').checked=true;
     $('common').onchange();
-    return {graph, lines, filtered:$('graph').textContent, detail:$('detail').textContent};
+    return {graph, lines, filtered:$('graph').textContent, detail:$('detail').textContent, graphAgent, detailAgent:agentPaths($('detail'))};
   }
   return {};
 `;

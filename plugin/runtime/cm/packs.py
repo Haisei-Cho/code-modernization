@@ -108,7 +108,27 @@ def _stack_match(pack: dict, stack: str) -> str | None:
     return None
 
 
-def _file_match(pack: dict, files: list[str]) -> str | None:
+class Listing:
+    """A component's files, read from disk only as far as someone has looked: a pattern that matches the first Java
+    file does not wait for the other twenty thousand."""
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.seen = root, []
+        self.rest = walk(root) if root.is_dir() else iter(())
+
+    def __iter__(self):
+        i = 0
+        while True:
+            if i == len(self.seen):
+                nxt = next(self.rest, None)
+                if nxt is None:
+                    return
+                self.seen.append(nxt.relative_to(self.root).as_posix())
+            yield self.seen[i]
+            i += 1
+
+
+def _file_match(pack: dict, files) -> str | None:
     for pattern in pack.get("detect", {}).get("files", []):
         hit = next((f for f in files if fnmatch.fnmatchcase("/" + f.casefold(), pattern.casefold())
                     or fnmatch.fnmatchcase(f.casefold(), pattern.casefold())), None)
@@ -122,8 +142,7 @@ def resolve(home: Path, cfg: dict) -> list[dict]:
     available = catalog(home)
     active: dict[str, dict] = {}
     for comp in cfg["components"]:
-        root = inside(home, comp["path"])
-        files = [p.relative_to(root).as_posix() for p in walk(root)] if root.is_dir() else []
+        files = Listing(inside(home, comp["path"]))
         for pack in available.values():
             if pack["side"] != comp["side"]:
                 continue

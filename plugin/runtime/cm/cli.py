@@ -220,8 +220,10 @@ def _baseline(home, a):
 
 
 def _migrate(home, a):
-    out(flow.migrate(home, project.load(home), a.id, data(a.file)))
+    record = flow.migrate(home, project.load(home), a.id, data(a.file))
+    out(record)
     refresh(home)
+    return 1 if record["unlisted"] else 0
 
 
 def _verify(home, a):
@@ -295,7 +297,7 @@ def _proof(home, a):
     record = proof.refresh(home, project.load(home), a.id)
     require(record, f"{a.id}: 比較結果がありません。先に `cm verify` を実行してください。")
     refresh(home)
-    out({"feature": a.id, "verdict": record["verdict"], "checks": [{k: c[k] for k in ("name", "status", "detail")} for c in record["checks"]]})
+    out({"feature": a.id, "verdict": record["verdict"], "checks": [{k: c[k] for k in ("name", "status", "detail", "hint") if k in c} for c in record["checks"]]})
     return 0 if record["verdict"] == "PROVEN" else 1
 
 

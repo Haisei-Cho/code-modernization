@@ -60,6 +60,20 @@ def test_feature_detail_and_global_map_use_the_same_shared_modules(tmp_path: Pat
         assert text in drawn["detail"] and text in drawn["graph"]
     assert all(text in drawn["detail"] for text in ("端数処理", "new/price", "order/price", "/entry"))
     assert drawn["lines"] == 3 and "db:ORDERS" not in drawn["filtered"] and "shared" not in drawn["filtered"]
+    assert "agent の報告だけ" not in drawn["graph"] + drawn["detail"] and drawn["graphAgent"] == drawn["detailAgent"] == 0
+
+
+def test_what_only_an_agent_reported_is_drawn_apart_with_a_legend(tmp_path: Path):
+    model = json.loads(json.dumps(MODEL))
+    model["modules"] = {"shared": {"lines": 38, "users": ["F-001", "F-002"]}}
+    model["edges"] = [{"from": "shared", "to": "db:ORDERS", "kind": "read", "agent": True}]
+    for row in model["features"]:
+        row.update(entries=[{"name": "/entry", "module": "shared"}], modules=["shared"],
+                   agentOnly={"modules": [], "resources": ["db:ORDERS"]})
+    model["features"][1]["detail_ext"].update(rules=[], files=[], scenarioCount=0, differenceCount=0, differences=[])
+    drawn = render(tmp_path, model)
+    assert drawn["graphAgent"] == 1 and drawn["detailAgent"] == 1
+    assert "agent の報告だけによる依存関係" in drawn["graph"] and "agent の報告だけによる依存関係" in drawn["detail"]
 
 
 def test_every_script_in_the_page_parses(tmp_path: Path):

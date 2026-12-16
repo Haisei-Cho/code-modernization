@@ -24,6 +24,14 @@ def _step_count(items: list[dict]) -> int:
     return sum(len(s["steps"]) for s in items)
 
 
+def unseen_data(before: dict | None, result: dict, doc: dict) -> list[str]:
+    """The scenarios that write but whose data was not observed on both sides (no ``commands.observe``)."""
+    items = doc.get("scenarios") if isinstance(doc, dict) else None
+    old, new = (before or {}).get("observed", {}), result.get("observed", {})
+    return [s["id"] for s in items or [] if isinstance(s, dict) and isinstance(s.get("id"), str) and s.get("writes") is True
+            and not ("data" in old.get(s["id"], {}) and "data" in new.get(s["id"], {}))]
+
+
 def compute(home: Path, cfg: dict, fid: str) -> dict | None:
     f = flow.feature(home, fid)
     base = flow.folder(home, fid)
@@ -34,8 +42,8 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
     before, impl = read(base / flow.BASELINE), read(base / flow.IMPLEMENTATION)
     checks: list[dict] = []
 
-    def add(key: str, name: str, status: str, detail: str) -> None:
-        checks.append({"id": key, "name": name, "status": status, "detail": detail})
+    def add(key: str, name: str, status: str, detail: str, hint: str = "") -> None:
+        checks.append({"id": key, "name": name, "status": status, "detail": detail, **({"hint": hint} if hint else {})})
 
     # 1 the new system's own tests ran
     tests = result.get("tests") or {}
@@ -60,18 +68,25 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
     else:
         add("rules", "機能の業務ルールをシナリオで確認した", "pass", f"{len(rules)} 件すべてがシナリオの rules に含まれています。")
 
-    # 3 same behaviour as the baseline
+    # 3 same behaviour as the baseline, and for a scenario that writes, the same data too: the same screens over
+    #   different writes are not the same behaviour
     state = flow.stage(home, cfg, g, f)
     diffs = result["differences"]
     accepted = read(base / flow.ACCEPTANCE)
+    unseen = unseen_data(before, result, docs[0])
     if state["stage"] not in ("done", "decide"):
         add("same", "ベースラインと同じ振る舞い", "gap", "比較が最新ではありません: " + state["detail"])
+    elif diffs and not (accepted and accepted["result"] == digest(result)):
+        add("same", "ベースラインと同じ振る舞い", "fail", f"差異 {len(diffs)} 件が未解決です。")
+    elif unseen:
+        add("same", "ベースラインと同じ振る舞い", "gap",
+            f"更新を伴うシナリオ {len(unseen)} 件で、データの変化を旧と新で比較していません: {', '.join(unseen[:6])}",
+            "旧側と新側のコンポーネントに commands.observe（データの状態を JSON で出力するコマンド）を登録し、"
+            "ベースラインを取り直して（`cm baseline --restart`）、もう一度比較してください")
     elif not diffs:
         add("same", "ベースラインと同じ振る舞い", "pass", "旧システムのベースラインとの差異はありません。")
     elif accepted and accepted["result"] == digest(result):
         add("same", "ベースラインと同じ振る舞い", "pass", f"差異 {len(diffs)} 件は、理由を記録したうえで受け入れ済みです（acceptance.json）。")
-    else:
-        add("same", "ベースラインと同じ振る舞い", "fail", f"差異 {len(diffs)} 件が未解決です。")
 
     # 4 fresh inputs: legacy and new run on inputs nobody used for the baseline
     probe = read(base / PROBE)
