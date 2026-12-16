@@ -19,6 +19,7 @@ PHASES = ("discover", "baseline", "migrate", "verify", "harden")
 APPLIES = ("url", "location", "body")
 KEYS = {"schema", "id", "version", "side", "title", "detect", "phases", "questions", "normalize", "requires", "tools"}
 DETECT_SECONDS = 180  # a detector's time limit unless its pack sets tools.detectTimeout
+CHECK_SECONDS = 60
 
 
 def _manifest(folder: Path, builtin: bool) -> dict:
@@ -84,9 +85,10 @@ def check(home: Path) -> list[str]:
         for rule in pack.get("normalize", []):
             if not valid_rule(rule):
                 problems.append(f"{name}: 不正な正規化ルールがあります: {rule.get('name', rule) if isinstance(rule, dict) else rule}")
-        tool = (pack.get("tools") or {}).get("detect")
-        if tool and not (folder / tool).is_file():
-            problems.append(f"{name}: 検出スクリプトがありません: {tool}")
+        for key, what in (("detect", "検出スクリプト"), ("check", "事前チェックのスクリプト")):
+            tool = (pack.get("tools") or {}).get(key)
+            if tool and not (folder / tool).is_file():
+                problems.append(f"{name}: {what}がありません: {tool}")
         limit = (pack.get("tools") or {}).get("detectTimeout", DETECT_SECONDS)
         if type(limit) is not int or limit <= 0:
             problems.append(f"{name}: tools.detectTimeout は秒数（正の整数）で指定してください。")
@@ -136,6 +138,27 @@ def resolve(home: Path, cfg: dict) -> list[dict]:
 
 def can_run(cfg: dict, pack: dict) -> bool:
     return pack["builtin"] or pack["id"] in cfg.get("trustedPacks", [])
+
+
+def run_check(cfg: dict, pack: dict) -> list[dict]:
+    """A pack's preflight (``tools.check``): what the tools it uses on this machine allow, as ``cm doctor`` rows.
+
+    The script prints a JSON list of {"level": "ok" | "warn", "id", "text"}. It never fails the preflight: what a pack
+    cannot use on this machine becomes gaps when its detector runs."""
+    tool = (pack.get("tools") or {}).get("check")
+    if not tool or not can_run(cfg, pack):
+        return []
+    try:
+        proc = subprocess.run([sys.executable, "-I", "-X", "utf8", str(pack["folder"] / tool)], capture_output=True, text=True,
+                              encoding="utf-8", timeout=CHECK_SECONDS, stdin=subprocess.DEVNULL)
+        data = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        data = None
+    if not isinstance(data, list):
+        return [{"level": "warn", "id": f"pack-{pack['id']}", "text": f"{pack['id']}: パックの事前チェックを実行できませんでした。"}]
+    return [{"level": "ok" if row.get("level") == "ok" else "warn", "id": f"pack-{pack['id']}-{row.get('id') or n}",
+             "text": f"{pack['id']}: {row['text'].strip()}"}
+            for n, row in enumerate(data) if isinstance(row, dict) and isinstance(row.get("text"), str) and row["text"].strip()]
 
 
 def run_detect(home: Path, cfg: dict, pack: dict, comp: dict) -> dict:

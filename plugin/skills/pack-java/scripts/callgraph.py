@@ -1,7 +1,9 @@
 """The call map of a Java program: edges between methods, and from methods to the tables their SQL names.
 
-Input is one dict per class of the program (the reader's shape; library classes are left out, so a call into a library
-is not an edge). Node IDs follow the map's rules: ``File.java#method`` for a method of the class named after the file,
+Input is one dict per class of the program, from the class file reader or the source reader (library classes are left
+out, so a call into a library is not an edge). The source reader does not know parameter types: its descriptors are
+the number of parameters (``#2``, ``#2+`` for varargs; ``""`` when unknown), and such a call matches the methods of
+that name that take that many arguments. Node IDs follow the map's rules: ``File.java#method`` for a method of the class named after the file,
 ``File.java#Inner.method`` for a nested class, ``File.java#Class`` (its simple name) for a constructor and
 ``File.java#static`` for a static initializer. Overloads share one ID.
 
@@ -21,7 +23,7 @@ A class's static initializer and constructors run before its methods do, so the 
 
 from __future__ import annotations
 
-from classfile import ACC_ABSTRACT, ACC_INTERFACE, ACC_PRIVATE, ACC_STATIC, ACC_SYNTHETIC
+from classfile import ACC_ABSTRACT, ACC_INTERFACE, ACC_PRIVATE, ACC_STATIC, ACC_SYNTHETIC, ACC_VARARGS
 import sqltables
 
 LIMIT = 5
@@ -31,6 +33,21 @@ RUNTIME = {  # calls whose target is decided at run time: reflection and JNDI lo
     ("java/lang/reflect/Constructor", "newInstance"), ("javax/naming/Context", "lookup"),
     ("javax/naming/InitialContext", "lookup"),
 }
+
+
+def arity(desc: str, flags: int = 0) -> tuple[int, bool] | None:
+    """(number of parameters, varargs) of a class file descriptor or a source reader's ``#n`` / ``#n+``; None if unknown."""
+    if not desc:
+        return None
+    if desc[0] == "#":
+        return int(desc[1:].rstrip("+")), desc.endswith("+")
+    n, i = 0, 1
+    while desc[i] != ")":
+        while desc[i] == "[":
+            i += 1
+        i = desc.index(";", i) + 1 if desc[i] == "L" else i + 1
+        n += 1
+    return n, bool(flags & ACC_VARARGS)
 
 
 class Program:
@@ -61,12 +78,25 @@ class Program:
         return f"{c['file']}#{c['prefix']}{c['simple'] if name == '<init>' else name}"
 
     # --- lookups ---
+    @staticmethod
+    def method(c: dict, name: str, desc: str) -> dict | None:
+        m = c["methods"].get((name, desc))
+        if m is not None or not (desc[:1] in ("", "#") or c.get("loose")):
+            return m
+        want = arity(desc)  # read from source on one side: by name and number of arguments
+        for (n, d), x in c["methods"].items():
+            if n == name:
+                got = arity(d, x["flags"])
+                if want is None or got is None or want[0] == got[0] or (got[1] and want[0] >= got[0] - 1):
+                    return x
+        return None
+
     def find(self, owner: str, name: str, desc: str, interfaces: bool = True) -> tuple[dict, dict] | None:
         """The class of the program that declares the method an object of ``owner`` has (superclasses, then interfaces)."""
         c = self.classes.get(owner)
         chain = []
         while c is not None:
-            m = c["methods"].get((name, desc))
+            m = self.method(c, name, desc)
             if m is not None:
                 return c, m
             chain.append(c)
@@ -76,7 +106,7 @@ class Program:
             while queue:
                 i = self.classes.get(queue.pop(0))
                 if i is not None:
-                    m = i["methods"].get((name, desc))
+                    m = self.method(i, name, desc)
                     if m is not None:
                         return i, m
                     queue += i["interfaces"]
@@ -115,6 +145,10 @@ class Program:
                             if (owner, tm["name"], tm["desc"]) not in seen:
                                 seen.add((owner, tm["name"], tm["desc"]))
                                 stack.append((target, tm))
+                    else:  # a method it inherits from a class of the program
+                        found = self.find(owner, name, desc)
+                        if found and not found[0]["folded"]:
+                            calls.append(("static" if found[1]["flags"] & ACC_STATIC else "special", found[0]["name"], name, desc, line))
                     continue
                 found = self.find(owner, name, desc) if target is not None and name != "<init>" else None
                 if found and found[1]["flags"] & ACC_SYNTHETIC:
@@ -202,13 +236,14 @@ class Program:
                 body(self.symbol(c, m["name"]), c, c, m)
             if c["flags"] & ACC_INTERFACE:
                 continue
-            seen = set(c["methods"])
             a = self.classes.get(c["super"])
             while a is not None:  # what c inherits from classes of the program, as run for a c
-                for key, m in a["methods"].items():
-                    if key in seen or m["name"] in ("<init>", "<clinit>") or m["flags"] & (ACC_STATIC | ACC_SYNTHETIC | ACC_ABSTRACT):
+                for m in a["methods"].values():
+                    if m["name"] in ("<init>", "<clinit>") or m["flags"] & (ACC_STATIC | ACC_SYNTHETIC | ACC_ABSTRACT):
                         continue
-                    seen.add(key)
+                    found = self.find(c["name"], m["name"], m["desc"], interfaces=False)
+                    if found is None or found[0] is not a:  # overridden below a
+                        continue
                     sym = self.symbol(c, m["name"])
                     out.add((sym, self.symbol(a, m["name"]), "call"))
                     for call in self.expand(a, m)[0]:

@@ -1,14 +1,18 @@
-"""Java detector: the call map of the legacy Java code, read from class files. ``python detect.py <component root>``.
+"""Java detector: the call map of the legacy Java code. ``python detect.py <component root>``.
 
-Class files are taken, best first, from:
+Each source file is read, best first, from:
 
-1. compiling the component's sources with the JDK (``javac``), into the cache folder cm passes in ``CM_CACHE``.
-   They match the sources exactly. Files that do not compile (a missing library, old syntax) are left out one by one.
+1. class files compiled from it with the JDK (``javac``), into the cache folder cm passes in ``CM_CACHE``. They
+   match the source exactly. Files that do not compile (a missing library, old syntax) are left out one by one.
 2. class files already in the component, or in the build artifacts the configuration names (``CM_ARTIFACTS``, a
-   JSON list of folders and jar / war / ear files). They are used for a source file only when they agree with it
-   (its methods and calls are in the source, its line numbers fit), because a deployed build can be older.
+   JSON list of folders and jar / war / ear files), used only when they agree with the source (its methods and
+   calls are in the source, its line numbers fit), because a deployed build can be older.
+3. its text, parsed with tree-sitter (``sourcemap.py``). Types are inferred, so a call whose receiver type is not
+   known is not linked, and the count is in ``gaps``. tree-sitter is imported when the Python running cm has it;
+   otherwise ``uv`` runs the reader with the dependencies it declares.
 
-A source file neither gives is listed in ``gaps``. The pack writes nothing outside ``CM_CACHE`` and uses no network.
+A source file none of these reads is listed in ``gaps``. The pack writes nothing outside ``CM_CACHE``; only uv,
+the first time, downloads the tree-sitter packages.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import callgraph  # noqa: E402
 import classfile  # noqa: E402
+import sourcemap  # noqa: E402
 
 SKIP_DIRS = {".git", ".svn", ".hg", "node_modules", "__pycache__", ".modernize", ".venv", "target-new"}
 ARCHIVES = (".jar", ".war", ".ear", ".zip", ".rar")
@@ -316,6 +321,32 @@ def compile_sources(sources: Sources, artifacts: list[Path], cache: Path) -> dic
     return {**result, "out": out}
 
 
+# --- reading the sources ---
+
+def read_sources(files: dict[str, str], index: dict) -> tuple[list[dict] | None, list[str], str]:
+    """(classes, calls not linked, "") from source texts; (None, [], why) when tree-sitter is not available."""
+    if sourcemap.available():
+        found, unresolved = sourcemap.read(files, index)
+        return found, unresolved, ""
+    uv = shutil.which("uv")
+    if not uv:
+        return None, [], "tree-sitter も uv も見つかりません"
+    try:
+        proc = subprocess.run([uv, "run", "--quiet", "--no-project", "--python", sys.executable, "--script",
+                               str(Path(__file__).with_name("sourcemap.py"))], input=json.dumps({"files": files, "index": index}),
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, [], f"uv で tree-sitter を用意できません（{exc}）"
+    if proc.returncode != 0:
+        last = next((ln for ln in reversed(proc.stderr.splitlines()) if ln.strip()), f"終了コード {proc.returncode}")
+        return None, [], f"uv で tree-sitter を用意できません（{last.strip()[:200]}）"
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        return None, [], "uv で実行したソースの読み取りが JSON を返しませんでした"
+    return sourcemap.from_json(data["classes"]), data["unresolved"], ""
+
+
 # --- the detector ---
 
 def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = None) -> dict:
@@ -323,7 +354,7 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
     cache = cache.resolve() if cache is not None else None
     sources = Sources(root)
     gaps: list[str] = []
-    stats = {"sources": len(sources.files), "compiled": 0, "classfiles": 0, "none": 0, "javac": None}
+    stats = {"sources": len(sources.files), "compiled": 0, "classfiles": 0, "parsed": 0, "none": 0, "javac": None}
     if not sources.files:
         return {"entries": [], "edges": [], "rules": [], "gaps": [], "stats": stats}
     artifacts = [a.resolve() for a in (artifacts or []) if a.exists()]
@@ -386,7 +417,6 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
                 stats["classfiles"] += 1
                 break
         else:
-            stats["none"] += 1
             if why:
                 stale.append(f"{rel}（{why}）")
     if broken:
@@ -394,15 +424,27 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
     if stale:
         gaps.append(f"注意: ソースと一致しないクラスファイルが {len(stale)} 件あり、使っていません（例: {'、'.join(stale[:3])}）。"
                     "ビルドが古い可能性があります。")
-    if stats["none"]:
-        missing = [rel for rel in sorted(sources.files) if rel not in chosen]
-        gaps.append(f"注意: 依存関係を解析できなかった Java のソースが {len(missing)} 件あります（例: {', '.join(missing[:3])}）。"
-                    "これらのファイルから先の呼び出しは地図にありません。")
 
     classes: dict[str, dict] = {}
     for rel, group in chosen.items():
         for c in group:
             classes.setdefault(c["name"], {**c, "file": rel})
+    rest = sorted(rel for rel in sources.files if rel not in chosen)
+    if rest:  # no class file: read the source text
+        found, unresolved, why = read_sources({rel: sources.files[rel]["text"] for rel in rest}, sourcemap.index_of(classes))
+        if found is None:
+            stats["none"] = len(rest)
+            gaps.append(f"注意: 依存関係を解析できなかった Java のソースが {len(rest)} 件あります（例: {', '.join(rest[:3])}）。"
+                        f"クラスファイルがなく、ソースを読むための tree-sitter も使えません（{why}）。cm を動かしている Python に "
+                        "`python -m pip install tree-sitter tree-sitter-java` で入れるか、uv を入れると読めます。")
+        else:
+            stats["parsed"] = len(rest)
+            for c in found:
+                classes.setdefault(c["name"], c)
+            gaps.append(f"注意: クラスファイルがない Java のソース {len(rest)} 件は、ソースの構文から読みました（例: {', '.join(rest[:3])}）。"
+                        "型は推定のため、javac でコンパイルできたファイルより精度が落ちます。"
+                        + (f"受け手の型が分からずつないでいない呼び出しが {len(unresolved)} 件あります（例: {'、'.join(unresolved[:3])}）。"
+                           if unresolved else ""))
     program = callgraph.Program(classes)
     edges = sorted(program.edges())
     if program.ambiguous:
