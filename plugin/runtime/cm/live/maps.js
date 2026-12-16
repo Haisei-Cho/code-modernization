@@ -1,348 +1,426 @@
-const moduleName = (path) => (path.includes('#') ? path.slice(path.indexOf('#') + 1) : path.split('/').pop());
-const lines = (path) => (model.modules[path].lines == null ? '行数不明' : num(model.modules[path].lines) + ' 行');
-const isShared = (path) => model.modules[path].users.length > 1;
-const own = (f) => (f.modules || []).filter((p) => !isShared(p));
-const selected = () => model.features.find((f) => f.id === selection);
-const recent = () => (pausedEvents || model.events).slice(0, 5);
+// The map at the grain a person reads it: files (not every method in them) and the data they read and write.
+const AGENT_NOTE = '橙色の点線・枠: agent の報告だけによる依存関係（パックの検出スクリプトでは確かめられていない）';
+const usersOf = (path) => model.files?.[path]?.users || [];
+const linesOf = (path) => model.files?.[path]?.lines;
+const kindOf = (path) => {
+  const name = fileName(path),
+    dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '—';
+};
+const COLUMN = 14; // nodes drawn per column; the rest are in the list below the diagram
+let focusNode = null;
 
-// cm logs completed commands, not reads or writes by an editor.
-function highlight(node, f) {
-  if (pausedEvents) return node;
-  const event = recent().find((e) => e.id === f.id);
-  const age = event && Date.now() - Date.parse(event.time);
-  if (event && age >= 0 && age < 8000) {
-    node.className += event.cmd === 'migrate' && event.code === 0 ? ' registered' : ' recent';
-    node.style.animationDelay = -age + 'ms';
+// The feature's module edges joined into file edges. A file edge is the agent's only if every edge behind it is.
+function fileEdges(f) {
+  const mods = new Set(f.modules || []),
+    pairs = new Map();
+  for (const e of model.edges || []) {
+    if (!mods.has(e.from)) continue;
+    const a = e.from.split('#')[0],
+      b = ['read', 'write'].includes(e.kind) ? e.to : e.to.split('#')[0];
+    if (a === b) continue;
+    const key = a + '\n' + b;
+    pairs.set(key, (pairs.has(key) ? pairs.get(key) : true) && !!e.agent);
   }
-  return node;
+  return [...pairs].map(([key, agent]) => [...key.split('\n'), agent]);
 }
 
-function pick(f) {
-  selection = selection === f.id ? null : f.id;
-  if (page === 'map') drawRelations();
-  else drawTiles();
-  const root = page === 'map' ? 'graph' : 'tiles';
-  $(root).querySelectorAll?.('button')[model.features.indexOf(f)]?.focus({ preventScroll: true });
-}
-function featureButton(f, cls, ...content) {
-  return highlight(
-    el(
-      'button',
-      {
-        class: 'feature ' + cls,
-        'aria-pressed': String(selection === f.id),
-        title: f.id + ' ' + f.name + '　' + f.detail,
-        onclick: () => pick(f),
-      },
-      ...content,
-    ),
-    f,
-  );
-}
-function tone(f) {
-  if (f.stage === 'decide') return 'decide';
-  if (f.stage === 'baseline') return 'todo';
-  if (f.proof?.verdict === 'PROVEN') return 'proven';
-  if (f.proof?.verdict === 'PARTLY PROVEN') return 'partly';
-  if (f.proof?.verdict === 'NOT PROVEN') return 'failed';
-  return 'working';
-}
-function statusText(f) {
-  if (f.stage === 'decide') return 'G3 差異 ' + (f.detail_ext.differenceCount ?? '—') + ' 件';
-  return f.proof?.verdict || LABEL[f.stage];
-}
-
-function selectionBox(paths) {
-  const f = selected();
-  if (!f)
-    return div(
-      'panel',
-      bold('機能を選んでください'),
-      div('mute', '機能を押すと、その機能が使うモジュールを明るく表示します。'),
-    );
-  const shared = paths.filter((p) => model.modules[p].users.includes(f.id));
-  const peers = new Set(shared.flatMap((p) => model.modules[p].users));
-  peers.delete(f.id);
-  return div(
-    'panel',
-    bold(f.id + '　' + f.name),
-    div('mute', 'もう一度押すと選択を外します'),
-    page === 'map' ? div('', small('共有モジュール'), div('', shared.map(moduleName).join('、') || 'なし')) : null,
-    div(
-      'impact',
-      peers.size
-        ? '同じモジュールを使う機能　' +
-            [...peers].join('、') +
-            '。共通の実装ファイルを変更した場合は再比較が必要です。'
-        : '表示中の共有モジュールを通じた影響はありません。',
-    ),
-    link(f, '機能の詳細を開く →'),
-  );
-}
-function sessionBox() {
-  const feed = recent();
-  return div(
-    'panel',
-    div(
-      'heading',
-      bold('セッション　', small(pausedEvents ? '一時停止中' : '最近の操作')),
-      el(
-        'button',
-        {
-          onclick: () => {
-            pausedEvents = pausedEvents ? null : model.events;
-            if (page === 'map') drawRelations();
-            else drawTiles();
-          },
-        },
-        pausedEvents ? '再開' : '一時停止',
-      ),
-    ),
-    feed.length
-      ? feed.map((e) =>
-          el(
-            'div',
-            { class: 'event', title: eventNote(e) },
-            span(e.code ? 'fail' : e.cmd === 'migrate' ? 'warn' : 'info', '●'),
-            div('', small(time(e.time) + '　' + eventText(e)), div('', eventNote(e))),
-          ),
-        )
-      : small('操作履歴はまだありません。'),
-  );
-}
-function tile(path, f) {
-  const m = model.modules[path];
-  const shared = !f;
-  const users = shared ? model.features.filter((row) => m.users.includes(row.id)) : [];
-  const done = users.filter((row) => row.stage === 'done').length;
-  const progress = users.every((row) => tone(row) === 'proven')
-    ? 'proven'
-    : users.some((row) => row.stage !== 'baseline')
-      ? 'working'
-      : 'todo';
-  const cls = shared ? 'shared ' + progress + (selection && !m.users.includes(selection) ? ' dim' : '') : tone(f);
-  return el(
-    'div',
-    {
-      class: 'tile ' + cls,
-      style: 'flex-grow:' + Math.max(1, m.lines || 1),
-      title: path + ' · ' + lines(path) + (shared ? '　' + m.users.join(' ') : ''),
-    },
-    bold(moduleName(path) + (shared ? ' ×' + m.users.length : '')),
-    small(shared ? '検収 ' + done + '/' + m.users.length + ' · ' + lines(path) : lines(path) + ' · ' + path),
-    shared ? small(m.users.join(' ')) : null,
-  );
-}
-function drawTiles() {
-  $('session').className = model.features.length < 5 ? 'compact' : '';
-  const paths = Object.keys(model.modules || {}),
-    shared = paths.filter(isShared);
-  const files = new Map(paths.map((p) => [p.split('#')[0], model.modules[p].lines]));
-  const total = [...files.values()].reduce((n, v) => n + (v || 0), 0);
-  const unknown = [...files.values()].filter((n) => n == null).length;
-  $('size').textContent =
-    `旧側 ${paths.length} モジュール · ${num(total)} 行（ファイル単位${unknown ? '、未計測 ' + unknown + ' 件' : ''}）`;
-  const rows = model.features.map((f) => {
-    const n = f.detail_ext.files?.length;
-    const mods = own(f);
-    return div(
-      'tileRow' + (selection && selection !== f.id ? ' dim' : ''),
-      featureButton(f, '', span('mono', f.id), '　', bold(f.name), div('state ' + tone(f), statusText(f))),
-      div(
-        'tileList',
-        mods.length ? mods.map((p) => tile(p, f)) : div('empty', '専用モジュールなし'),
-        div('target', small('新側'), div('mono', n ? n + ' ファイル' : '—')),
-      ),
-    );
-  });
-  $('tiles').replaceChildren(
-    ...(rows.length
-      ? [
-          ...rows,
-          div(
-            'tileRow last',
-            div('', bold('共有モジュール'), div('mute', '複数の機能から利用')),
-            div('tileList', shared.length ? shared.map((p) => tile(p)) : small('なし')),
-          ),
-          div(
-            'legend',
-            [
-              ['todo', '未着手'],
-              ['working', '③〜⑤ 作業中'],
-              ['decide', 'G3 判断待ち'],
-              ['partly', 'PARTLY'],
-              ['proven', 'PROVEN'],
-              ['failed', 'NOT PROVEN'],
-            ].map(([cls, text]) => span('', span('swatch ' + cls), text)),
-            span('info', '青い枠 = 最近の操作'),
-            span('warn', '黄色い枠 = 実装の登録'),
-          ),
-        ]
-      : [small('機能一覧を確定するとコードマップが表示されます。')]),
-  );
-  $('session').replaceChildren(sessionBox(), selectionBox(shared));
-}
-
-// Use the same layout for the global graph and a feature's entry-to-resource graph.
-// Edges use model identifiers only as Map keys; all geometry is calculated here.
+// Columns of nodes, left to right, with curves between them. Positions are computed here; ids are only Map keys.
 function diagram(columns, edges) {
-  const width = columns.at(-1).x + columns.at(-1).w;
-  const height = Math.max(120, ...columns.map((c) => c.nodes.length * 86));
+  // as wide as the page allows, so that a usual depth fits without scrolling; names cut short keep their full path in a title
+  const screen = globalThis.innerWidth || 1440;
+  const room = Math.min(screen - (screen > 900 ? 240 : 0), 1360) - 116;
+  const gap = 36,
+    row = 60,
+    top = 30;
+  const w = Math.max(140, Math.min(196, Math.floor((room + gap) / Math.max(columns.length, 1) - gap)));
+  const height = Math.max(...columns.map((c) => c.nodes.length), 1) * row + top;
+  const width = columns.length * (w + gap) - gap;
   const canvas = div('diagram');
   canvas.style.width = width + 'px';
-  canvas.style.height = height + 34 + 'px';
-  const points = new Map();
+  canvas.style.height = height + 'px';
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('width', width);
-  svg.setAttribute('height', height + 34);
+  svg.setAttribute('height', height);
   svg.setAttribute('aria-hidden', 'true');
   canvas.append(svg);
-  let reported = false; // anything here that only an agent reported: then the legend says what the marking means
-  for (const { title, nodes, x, w } of columns) {
-    canvas.append(el('b', { style: 'left:' + x + 'px' }, title));
-    if (!nodes.length) canvas.append(el('small', { style: 'left:' + x + 'px;top:52px' }, 'なし'));
+  const points = new Map();
+  let reported = false;
+  columns.forEach(({ title, nodes }, c) => {
+    const x = c * (w + gap);
+    canvas.append(el('b', { style: 'left:' + x + 'px;top:0' }, title));
     nodes.forEach(({ id, node }, i) => {
-      const y = 32 + (height * (i + 0.5)) / nodes.length;
-      points.set(id, { x, y, w });
+      const y = top + i * row;
+      points.set(id, { x, y: y + 24 });
       node.style.left = x + 'px';
       node.style.top = y + 'px';
       node.style.width = w + 'px';
       reported ||= node.className.split(' ').includes('agent');
       canvas.append(node);
     });
-  }
-  for (const [from, to, on, agent] of edges.sort((a, b) => Number(a[2]) - Number(b[2]))) {
+  });
+  for (const [from, to, agent] of edges) {
     const a = points.get(from),
       b = points.get(to);
-    if (!a || !b || a === b) continue;
+    if (!a || !b) continue;
+    const on = focusNode && (from === focusNode || to === focusNode);
     const path = document.createElementNS(ns, 'path');
-    const start = a.x + (b.x >= a.x ? a.w : 0),
-      end = b.x + (b.x > a.x ? 0 : b.w);
-    const mid = a.x === b.x ? start + 38 : (start + end) / 2;
-    path.setAttribute('d', `M${start} ${a.y} C${mid} ${a.y},${mid} ${b.y},${end} ${b.y}`);
-    path.setAttribute('class', (on ? 'active' : selection && page === 'map' ? 'faded' : '') + (agent ? ' agent' : ''));
+    const forward = b.x > a.x;
+    const start = a.x + w,
+      end = forward ? b.x : b.x + w;
+    const bend = forward ? (start + end) / 2 : Math.max(start, end) + 34;
+    path.setAttribute('d', `M${start} ${a.y} C${bend} ${a.y},${bend} ${b.y},${end} ${b.y}`);
+    path.setAttribute('class', (on ? 'active' : focusNode ? 'faded' : '') + (agent ? ' agent' : ''));
     reported ||= !!agent;
     svg.append(path);
   }
-  if (reported) {
-    canvas.style.height = height + 58 + 'px';
-    canvas.append(el('small', { class: 'legend', style: 'left:0;top:' + (height + 38) + 'px' }, AGENT_NOTE));
-  }
-  return canvas;
+  return { canvas, reported };
 }
-const AGENT_NOTE = '橙色の点線・枠: agent の報告だけによる依存関係（パックの検出スクリプトでは確かめられていない）';
-function moduleNode(p, active = false, dim = false, agent = false) {
-  const m = model.modules[p];
+
+function fileNode(f, item, agentFiles) {
+  const n = usersOf(item.path).length;
+  const agent = agentFiles.has(item.path);
   return {
-    id: p,
+    id: item.path,
     node: el(
-      'div',
+      'button',
       {
-        class: 'node ' + (isShared(p) ? 'pill ' : '') + (active ? 'active' : dim ? 'dim' : '') + (agent ? ' agent' : ''),
-        title: p + ' · ' + lines(p) + (agent ? ' · agent の報告だけでこの機能に含まれています' : ''),
+        class:
+          'node' +
+          (item.layer === 0 ? ' entry' : '') +
+          (n > 1 ? ' shared' : '') +
+          (agent ? ' agent' : '') +
+          (focusNode === item.path ? ' focus' : ''),
+        title:
+          item.path +
+          (item.parts.length ? '\n使う部分: ' + item.parts.join('、') : '') +
+          (n > 1 ? '\n' + n + ' 機能が使う: ' + usersOf(item.path).join(' ') : '') +
+          (agent ? '\nagent の報告だけでこの機能に含まれています' : ''),
+        onclick: () => {
+          focusNode = focusNode === item.path ? null : item.path;
+          drawDetail(model);
+        },
       },
-      bold(moduleName(p) + (isShared(p) ? '　×' + m.users.length : '')),
-      small(lines(p) + ' · ' + p),
+      bold(fileName(item.path)),
+      small(
+        (item.parts.length ? item.parts.length + ' か所' : 'ファイル全体') +
+          (linesOf(item.path) != null ? ' · ' + num(linesOf(item.path)) + ' 行' : '') +
+          (n > 1 ? ' · ' + n + ' 機能' : ''),
+      ),
     ),
   };
 }
-function resourceNodes(paths, active, agent) {
-  return [...new Set(paths)].map((p) => ({
-    id: p,
-    node: el(
-      'div',
-      {
-        title: p + (agent?.has(p) ? ' · agent の報告だけでこの機能に含まれています' : ''),
-        class: 'node data mono ' + (active?.has(p) ? 'active' : active ? 'dim' : '') + (agent?.has(p) ? ' agent' : ''),
-      },
-      p,
-    ),
-  }));
+function modeBadge(mode, agent) {
+  return span('mode ' + mode + (agent ? ' agent' : ''), mode);
 }
-function drawRelations() {
-  const fs = model.features,
-    modules = model.modules || {};
-  const shared = Object.keys(modules).filter(
-    (p) => isShared(p) && (!$('common').checked || modules[p].users.length < fs.length),
-  );
-  const related = shared.filter((p) => modules[p].users.includes(selection));
-  const peers = new Set(related.flatMap((p) => modules[p].users));
-  const edges = [],
-    resources = [],
-    active = new Set();
-  for (const p of shared) {
-    for (const id of modules[p].users) edges.push(['feature:' + id, p, id === selection]);
+function dependencyCard(f) {
+  const map = f.map || { files: [], data: [] };
+  const agentFiles = new Set(map.files.filter((x) => x.agent).map((x) => x.path));
+  const shared = map.files.filter((x) => usersOf(x.path).length > 1).length;
+  const layers = new Map();
+  for (const item of map.files) {
+    const key = item.layer ?? -1;
+    if (!layers.has(key)) layers.set(key, []);
+    layers.get(key).push(item);
   }
-  for (const e of model.edges || []) {
-    if (!['read', 'write'].includes(e.kind)) continue;
-    const m = modules[e.from];
-    if (isShared(e.from) && !shared.includes(e.from)) continue;
-    const on = m.users.includes(selection);
-    if (on) active.add(e.to);
-    resources.push(e.to);
-    edges.push([isShared(e.from) ? e.from : 'feature:' + m.users[0], e.to, on, !!e.agent]);
-  }
-  const nodes = fs.map((f) => ({
-    id: 'feature:' + f.id,
-    node: featureButton(
-      f,
-      selection && selection !== f.id && !peers.has(f.id) ? 'dim' : '',
-      div('', span('mono', f.id), '　', bold(f.name), '　', span('state ' + tone(f), statusText(f))),
-      small(own(f).map(moduleName).join('、') || '専用モジュールなし'),
-    ),
+  const order = [...layers.keys()].sort((a, b) => (a < 0) - (b < 0) || a - b);
+  const columns = order.map((k) => ({
+    title: k === 0 ? '入口' : k < 0 ? '経路不明' : k + ' 段先',
+    nodes: layers
+      .get(k)
+      .slice(0, COLUMN)
+      .map((item) => fileNode(f, item, agentFiles))
+      .concat(layers.get(k).length > COLUMN ? [{ id: 'more' + k, node: div('node more', small('ほか ' + (layers.get(k).length - COLUMN) + ' ファイル（下の一覧）')) }] : []),
   }));
-  $('graph').replaceChildren(
-    fs.length
-      ? diagram(
-          [
-            { title: '機能（専用モジュールを含む）', x: 0, w: 320, nodes },
-            {
-              title: '共有モジュール',
-              x: 460,
-              w: 230,
-              nodes: shared.map((p) => moduleNode(p, related.includes(p), !!selection)),
-            },
-            { title: 'データ・外部', x: 800, w: 190, nodes: resourceNodes(resources, selection ? active : null) },
-          ],
-          edges,
+  if (map.data.length)
+    columns.push({
+      title: 'データ',
+      nodes: map.data.map((r) => ({
+        id: r.id,
+        node: el(
+          'div',
+          { class: 'node data' + (r.agent ? ' agent' : ''), title: r.id + (r.agent ? '\nagent の報告だけでこの機能に含まれています' : '') },
+          bold(r.id),
+          small({ R: '読む', W: '書く', RW: '読む・書く' }[r.mode] || r.mode),
+        ),
+      })),
+    });
+  const drawn = map.files.length ? diagram(columns, fileEdges(f)) : null;
+  const others = (path) =>
+    usersOf(path)
+      .filter((id) => id !== f.id)
+      .map((id) => model.features.find((row) => row.id === id))
+      .filter(Boolean);
+  return card(
+    '依存関係',
+    '入口から ' + map.files.length + ' ファイル · 共有 ' + shared + ' · データ ' + map.data.length,
+    drawn
+      ? [
+          div('diagramWrap', drawn.canvas),
+          div(
+            'legend',
+            span('', span('sw entry'), '入口'),
+            span('', span('sw shared'), 'ほかの機能も使うファイル'),
+            span('', span('sw data'), 'データ'),
+            small('ファイルを押すと、そのつながりだけを強調します'),
+          ),
+          drawn.reported ? div('agentNote', AGENT_NOTE) : null,
+          el(
+            'details',
+            { class: 'group' },
+            el('summary', null, 'ファイルの一覧', span('count', map.files.length)),
+            div(
+              'tableWrap flat',
+              el(
+                'table',
+                null,
+                el('thead', null, el('tr', null, ['ファイル', '段', '使う部分', '行数', 'ほかに使う機能'].map((t) => el('th', null, t)))),
+                el(
+                  'tbody',
+                  null,
+                  map.files.map((x) =>
+                    el(
+                      'tr',
+                      null,
+                      el(
+                        'td',
+                        null,
+                        bold(fileName(x.path)),
+                        agentFiles.has(x.path) ? badge('agent', '?', 'agent のみ') : null,
+                        div('mute mono', folder(x.path)),
+                      ),
+                      el('td', { class: 'num' }, x.layer ?? '—'),
+                      el('td', { class: 'mono mute' }, x.parts.join('、') || 'ファイル全体'),
+                      el('td', { class: 'num' }, linesOf(x.path) != null ? num(linesOf(x.path)) : '—'),
+                      el('td', null, others(x.path).length ? others(x.path).flatMap((row, i) => [i ? ' ' : '', link(row)]) : '—'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ]
+      : el('p', { class: 'mute' }, '入口からたどれる旧側のファイルはまだありません。'),
+  );
+}
+
+// ---- shared files: what many features lean on --------------------------------------------------------------------
+let filesBody;
+function drawFiles(m) {
+  if (built !== 'map') {
+    built = 'map';
+    const search = el('input', {
+      type: 'search',
+      placeholder: 'ファイル名・フォルダで絞り込み',
+      'aria-label': 'ファイルを絞り込む',
+      oninput: () => {
+        ui.files = search.value;
+        fillFiles(model);
+      },
+    });
+    search.value = ui.files;
+    const common = el('input', {
+      type: 'checkbox',
+      onchange: () => {
+        ui.common = common.checked;
+        fillFiles(model);
+      },
+    });
+    common.checked = ui.common;
+    filesBody = div('stack');
+    $('view').replaceChildren(
+      pageHead(
+        '共有ファイル',
+        '複数の機能が使う旧側のファイルです。ここを変える機能は、使っているほかの機能の比較もやり直します。共通部品を切り出す順序を考えるときに使います。',
+      ),
+      div('toolbar', search, el('label', { class: 'toggle' }, common, '全機能が使うファイルを隠す')),
+      filesBody,
+    );
+  }
+  fillFiles(m);
+}
+function userBar(ids, max) {
+  const byId = new Map(model.features.map((f) => [f.id, f]));
+  const counts = STAGES.map((s) => [s, ids.filter((id) => byId.get(id)?.stage === s).length]);
+  return span(
+    'mini',
+    el(
+      'span',
+      { class: 'bar small', style: 'width:' + Math.max(8, Math.round((ids.length / max) * 120)) + 'px', title: counts.filter(([, n]) => n).map(([s, n]) => LABEL[s] + ' ' + n).join('、') },
+      counts.filter(([, n]) => n).map(([s, n]) => el('span', { class: 's-' + s, style: 'flex:' + n + ' 1 0' })),
+    ),
+    bold(ids.length),
+  );
+}
+function fillFiles(m) {
+  const all = Object.entries(m.files || {});
+  const total = m.features.length;
+  const q = ui.files.trim().toLowerCase();
+  const shared = all.filter(([, x]) => x.users.length > 1);
+  const everywhere = shared.filter(([, x]) => total > 1 && x.users.length === total).length;
+  const rows = shared
+    .filter(([p, x]) => (!ui.common || x.users.length < total) && (!q || p.toLowerCase().includes(q)))
+    .sort((a, b) => b[1].users.length - a[1].users.length || a[0].localeCompare(b[0]));
+  const max = Math.max(1, ...shared.map(([, x]) => x.users.length));
+  const byId = new Map(m.features.map((f) => [f.id, f]));
+  const a = m.assessment;
+  filesBody.replaceChildren(
+    div(
+      'stats',
+      div('stat', small('入口からたどれる旧側のファイル'), bold(num(all.length))),
+      div('stat', small('複数の機能が使う'), bold(num(shared.length))),
+      div('stat', small('すべての機能が使う'), bold(num(everywhere))),
+    ),
+    all.length
+      ? div(
+          'tableWrap',
+          el(
+            'table',
+            null,
+            el('thead', null, el('tr', null, ['ファイル', '種類', '行数', '使う機能（段階の内訳）', '機能'].map((t) => el('th', null, t)))),
+            el(
+              'tbody',
+              null,
+              rows.length
+                ? rows.map(([p, x]) =>
+                    el(
+                      'tr',
+                      null,
+                      el('td', null, bold(fileName(p)), div('mute mono', folder(p))),
+                      el('td', { class: 'mono mute' }, kindOf(p)),
+                      el('td', { class: 'num' }, x.lines != null ? num(x.lines) : '—'),
+                      el('td', null, userBar(x.users, max)),
+                      el(
+                        'td',
+                        { class: 'ids' },
+                        x.users.slice(0, 12).flatMap((id, i) => [i ? ' ' : '', byId.get(id) ? link(byId.get(id)) : id]),
+                        x.users.length > 12 ? small('　ほか ' + (x.users.length - 12)) : null,
+                      ),
+                    ),
+                  )
+                : el('tr', null, el('td', { colspan: 5, class: 'mute' }, '条件に合う共有ファイルはありません。')),
+            ),
+          ),
         )
-      : small('機能一覧を確定すると関連マップが表示されます。'),
+      : card('まだありません', null, el('p', { class: 'mute' }, '機能一覧を確定すると、機能が使うファイルが表示されます。')),
+    div('legend', STAGES.map((s) => span('', span('sw s-' + s), LABEL[s]))),
+    a
+      ? card(
+          '旧システムの概要',
+          '`cm assess` の結果',
+          a.components.map((k) =>
+            div('note', bold(k.id), '　', num(k.files) + ' ファイル / ' + num(k.lines) + ' 行　', small(k.languages.map((l) => l.ext + ' ' + num(l.lines)).join('、'))),
+          ),
+          div('note', '入口 ' + a.entries + '　モジュール ' + a.modules + '　依存関係 ' + a.edges + '　業務ルール ' + a.rules),
+        )
+      : null,
   );
-  $('mapInfo').replaceChildren(selectionBox(shared), sessionBox());
 }
-function featureDiagram(f) {
-  const entries = f.entries || [],
-    paths = f.modules || [];
-  const edges = entries.map((e, i) => ['entry:' + i, e.module, false]);
-  const resources = [],
-    agentModules = new Set(f.agentOnly?.modules || []),
-    agentResources = new Set(f.agentOnly?.resources || []);
-  for (const e of model.edges || []) {
-    if (!paths.includes(e.from)) continue;
-    edges.push([e.from, e.to, false, !!e.agent]);
-    if (['read', 'write'].includes(e.kind)) resources.push(e.to);
+
+// ---- data: which feature reads and writes what (CRUD) -------------------------------------------------------------
+let dataBody;
+function drawData(m) {
+  if (built !== 'data') {
+    built = 'data';
+    const search = el('input', {
+      type: 'search',
+      placeholder: '機能・テーブルで絞り込み',
+      'aria-label': '機能とデータを絞り込む',
+      oninput: () => {
+        ui.data = search.value;
+        fillData(model);
+      },
+    });
+    search.value = ui.data;
+    const writes = el('input', {
+      type: 'checkbox',
+      onchange: () => {
+        ui.writes = writes.checked;
+        fillData(model);
+      },
+    });
+    writes.checked = ui.writes;
+    dataBody = div('stack');
+    $('view').replaceChildren(
+      pageHead(
+        'データ',
+        '機能ごとに、読み書きするテーブルや外部リソース（CRUD）。書き込む機能は、比較でデータの変化（commands.observe）も確かめます。',
+      ),
+      div('toolbar', search, el('label', { class: 'toggle' }, writes, '書き込む機能だけ')),
+      dataBody,
+    );
   }
-  return diagram(
-    [
-      {
-        title: '入口',
-        x: 0,
-        w: 180,
-        nodes: entries.map((e, i) => ({
-          id: 'entry:' + i,
-          node: el('div', { class: 'node mono', title: e.name }, e.name),
-        })),
-      },
-      { title: f.id + ' 専用のモジュール', x: 228, w: 200, nodes: own(f).map((p) => moduleNode(p, false, false, agentModules.has(p))) },
-      {
-        title: '共有モジュール',
-        x: 524,
-        w: 210,
-        nodes: paths.filter(isShared).map((p) => moduleNode(p, false, false, agentModules.has(p))),
-      },
-      { title: 'データ', x: 830, w: 180, nodes: resourceNodes(resources, null, agentResources) },
-    ],
-    edges,
+  fillData(m);
+}
+function fillData(m) {
+  const q = ui.data.trim().toLowerCase();
+  const use = new Map();
+  for (const f of m.features)
+    for (const r of f.map?.data || []) {
+      const u = use.get(r.id) || { read: 0, write: 0 };
+      if (r.mode.includes('R')) u.read++;
+      if (r.mode.includes('W')) u.write++;
+      use.set(r.id, u);
+    }
+  let resources = [...use.keys()].sort((a, b) => use.get(b).read + use.get(b).write - use.get(a).read - use.get(a).write || a.localeCompare(b));
+  const matchRes = q && resources.some((r) => r.toLowerCase().includes(q));
+  if (matchRes) resources = resources.filter((r) => r.toLowerCase().includes(q));
+  const rows = m.features.filter((f) => {
+    const data = f.map?.data || [];
+    if (ui.writes && !data.some((r) => r.mode.includes('W'))) return false;
+    if (!q) return true;
+    if (matchRes) return data.some((r) => resources.includes(r.id));
+    return [f.id, f.name].some((t) => t.toLowerCase().includes(q));
+  });
+  if (!use.size) {
+    dataBody.replaceChildren(card('まだありません', null, el('p', { class: 'mute' }, 'データの読み書きは、まだどの機能からも見つかっていません。')));
+    return;
+  }
+  const agentSeen = m.features.some((f) => (f.map?.data || []).some((r) => r.agent));
+  dataBody.replaceChildren(
+    div(
+      'stats',
+      div('stat', small('テーブル・外部リソース'), bold(num(use.size))),
+      div('stat', small('書き込む機能'), bold(num(m.features.filter((f) => (f.map?.data || []).some((r) => r.mode.includes('W'))).length))),
+      div('stat', small('データに触れない機能'), bold(num(m.features.filter((f) => !(f.map?.data || []).length).length))),
+    ),
+    div(
+      'tableWrap crudWrap',
+      el(
+        'table',
+        { class: 'crud' },
+        el(
+          'thead',
+          null,
+          el(
+            'tr',
+            null,
+            el('th', { class: 'corner' }, '機能 ＼ データ'),
+            resources.map((r) => el('th', { class: 'res', title: r + '\n読む ' + use.get(r).read + ' 機能 · 書く ' + use.get(r).write + ' 機能' }, span('', r))),
+          ),
+        ),
+        el(
+          'tbody',
+          null,
+          rows.map((f) => {
+            const modes = new Map((f.map?.data || []).map((r) => [r.id, r]));
+            return el(
+              'tr',
+              null,
+              el('th', { class: 'who' }, span('mono', link(f)), ' ', f.name),
+              resources.map((r) => el('td', { class: 'cell' }, modes.has(r) ? modeBadge(modes.get(r).mode, modes.get(r).agent) : null)),
+            );
+          }),
+        ),
+      ),
+    ),
+    div(
+      'legend',
+      span('', modeBadge('R'), '読む'),
+      span('', modeBadge('W'), '書く'),
+      span('', modeBadge('RW'), '読む・書く'),
+      agentSeen ? span('agentNote', AGENT_NOTE) : null,
+    ),
   );
 }

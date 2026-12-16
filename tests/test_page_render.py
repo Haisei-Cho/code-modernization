@@ -38,42 +38,56 @@ def render(tmp_path: Path, model: dict) -> dict:
 
 def test_the_page_script_draws_the_model_and_never_as_markup(tmp_path: Path):
     drawn = render(tmp_path, MODEL)
-    assert drawn["prog"] == "1 / 2 機能" and "modernize-verify F-001" in drawn["next"]
-    assert "<img src=x onerror=alert(1)>" in drawn["rows"] and "PARTLY PROVEN" in drawn["rows"]  # text, not an element
-    assert "差異の判断" in drawn["rows"] and "second" in drawn["rows"] and "F-002" in drawn["waitingNote"] and drawn["waiting"] == "1 件"
-    assert "初期設定" in drawn["flow"] and "機能の調査" in drawn["flow"] and "証明" in drawn["flow"]
-    assert "old-web" in drawn["systems"] and "応答中" in drawn["systems"] and "canary 未登録" in drawn["notes"]
+    home = drawn["home"]
+    assert "/ 2 機能が検収済み" in home and "modernize-verify F-001" in home and drawn["nav"] == "active"
+    assert "G3 差異の判断" in home and "F-002" in home and "canary 未登録" in home and "g1" in home
+    assert "<img src=x onerror=alert(1)>" in drawn["features"] and "PARTLY PROVEN" in drawn["features"]  # text, not an element
+    assert "second" in drawn["searched"] and "<img" not in drawn["searched"]
+    assert "second" in drawn["chipped"] and "<img" not in drawn["chipped"]
+    assert "cm verify F-001" in drawn["history"] and "PASS" in drawn["history"]
+    assert "old-web" in drawn["systems"] and "応答中" in drawn["systems"] and "変更なし" in drawn["seal"]
+    assert drawn["navCount"] == "2" and "この機能は一覧にありません" in drawn["missing"]
 
 
-def test_feature_detail_and_global_map_use_the_same_shared_modules(tmp_path: Path):
+def with_map(agent: bool = False) -> dict:
     model = json.loads(json.dumps(MODEL))
-    model["modules"] = {"shared": {"lines": 38, "users": ["F-001", "F-002"]}}
-    model["edges"] = [{"from": "shared", "to": "db:ORDERS", "kind": "read"}]
-    for row in model["features"]:
-        row.update(entries=[{"name": "/entry", "module": "shared"}], modules=["shared"])
-    model["features"][1]["detail_ext"].update(
-        rules=[{"id": "R1", "text": "端数処理", "path": "shared", "line": 5, "scenarios": []}],
+    edit, shared = "web/Edit.java", "lib/Shared.java"
+    model["files"] = {edit: {"users": ["F-002"], "lines": 40}, shared: {"users": ["F-001", "F-002"], "lines": 38}}
+    model["modules"] = {edit + "#execute": {"users": ["F-002"]}, shared + "#find": {"users": ["F-001", "F-002"]}}
+    model["edges"] = [{"from": edit + "#execute", "to": shared + "#find", "kind": "call"},
+                      {"from": shared + "#find", "to": "db:ORDERS", "kind": "read", **({"agent": True} if agent else {})},
+                      {"from": edit + "#execute", "to": "db:ORDERS", "kind": "write"}]
+    first, second = model["features"]
+    first.update(entries=[{"name": "/list", "module": shared + "#find"}], modules=[shared + "#find"],
+                 map={"files": [{"path": shared, "layer": 0, "parts": ["find"], "agent": False}],
+                      "data": [{"id": "db:ORDERS", "mode": "R", "agent": False}]})
+    second.update(entries=[{"name": "/entry", "module": edit + "#execute"}], modules=[edit + "#execute", shared + "#find"],
+                  map={"files": [{"path": edit, "layer": 0, "parts": ["execute"], "agent": False},
+                                 {"path": shared, "layer": 1, "parts": ["find"], "agent": agent}],
+                       "data": [{"id": "db:ORDERS", "mode": "RW", "agent": agent}]})
+    second["detail_ext"].update(
+        rules=[{"id": "R1", "text": "端数処理", "path": shared, "line": 5, "scenarios": []}],
         files=["new/price"], scenarioCount=1, differenceCount=1,
         differences=[{"path": "order/price", "old": "2", "new": "3", "kind": "changed"}])
-    drawn = render(tmp_path, model)
-    for text in ("shared", "db:ORDERS", "F-001", "F-002"):
-        assert text in drawn["detail"] and text in drawn["graph"]
-    assert all(text in drawn["detail"] for text in ("端数処理", "new/price", "order/price", "/entry"))
-    assert drawn["lines"] == 3 and "db:ORDERS" not in drawn["filtered"] and "shared" not in drawn["filtered"]
-    assert "agent の報告だけ" not in drawn["graph"] + drawn["detail"] and drawn["graphAgent"] == drawn["detailAgent"] == 0
+    return model
+
+
+def test_a_feature_shows_its_files_by_layer_and_the_pages_share_them(tmp_path: Path):
+    drawn = render(tmp_path, with_map())
+    detail = drawn["detail"]
+    for text in ("Edit.java", "Shared.java", "db:ORDERS", "F-001", "端数処理", "new/price", "order/price", "/entry", "入口", "1 段先"):
+        assert text in detail, text
+    assert drawn["paths"] == 3                                        # one curve per file pair, not one per method
+    assert "Shared.java" in drawn["map"] and "Edit.java" not in drawn["map"]      # only what several features use
+    assert "Shared.java" not in drawn["filtered"]                     # every feature uses it: hidden on request
+    assert "db:ORDERS" in drawn["data"] and "RW" in drawn["data"] and "second" in drawn["data"]
+    assert "agent の報告だけ" not in detail + drawn["data"] and drawn["detailAgent"] == drawn["agentNodes"] == drawn["dataAgent"] == 0
 
 
 def test_what_only_an_agent_reported_is_drawn_apart_with_a_legend(tmp_path: Path):
-    model = json.loads(json.dumps(MODEL))
-    model["modules"] = {"shared": {"lines": 38, "users": ["F-001", "F-002"]}}
-    model["edges"] = [{"from": "shared", "to": "db:ORDERS", "kind": "read", "agent": True}]
-    for row in model["features"]:
-        row.update(entries=[{"name": "/entry", "module": "shared"}], modules=["shared"],
-                   agentOnly={"modules": [], "resources": ["db:ORDERS"]})
-    model["features"][1]["detail_ext"].update(rules=[], files=[], scenarioCount=0, differenceCount=0, differences=[])
-    drawn = render(tmp_path, model)
-    assert drawn["graphAgent"] == 1 and drawn["detailAgent"] == 1
-    assert "agent の報告だけによる依存関係" in drawn["graph"] and "agent の報告だけによる依存関係" in drawn["detail"]
+    drawn = render(tmp_path, with_map(agent=True))
+    assert drawn["detailAgent"] == 1 and drawn["agentNodes"] == 2 and drawn["dataAgent"] == 1
+    assert "agent の報告だけによる依存関係" in drawn["detail"] and "agent の報告だけによる依存関係" in drawn["data"]
 
 
 def test_every_script_in_the_page_parses(tmp_path: Path):

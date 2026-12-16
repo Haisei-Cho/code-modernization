@@ -283,6 +283,13 @@ def test_live_map_follows_real_edges_and_never_exposes_scenario_inputs(ready: Ho
     assert {"kind": "read", "from": shared, "to": "db:ORDERS", "agent": True} in model["edges"]
     assert not any(e.get("agent") for e in model["edges"] if e["to"] != shared and e["from"] != shared)
     assert model["features"][0]["agentOnly"] == {"modules": [shared], "resources": ["db:ORDERS"]}
+    # the page reads files, not every method in them: one file per path, its parts, how far from an entry, who uses it
+    assert model["files"]["legacy/orders/src/common"] == {"users": ["F-001", "F-002"], "lines": 2}
+    view = model["features"][0]["map"]
+    common = next(f for f in view["files"] if f["path"] == "legacy/orders/src/common")
+    assert common == {"path": "legacy/orders/src/common", "layer": 1, "parts": ["lookup"], "agent": True}
+    assert view["files"][0]["layer"] == 0 and all(f["layer"] is not None for f in view["files"])
+    assert view["data"] == [{"id": "db:ORDERS", "mode": "R", "agent": True}]
     assert "never-on-the-dashboard" not in json.dumps(model)
     row = model["features"][0]
     assert row["id"] == "F-001" and row["evidence"] == "triple" and len(row["entries"]) == 2

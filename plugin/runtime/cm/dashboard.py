@@ -110,18 +110,62 @@ def feature_detail(home: Path, row: dict, rules: list[dict]) -> dict:
     return detail
 
 
+def file_view(graph: dict, feature: dict, need: dict) -> dict:
+    """One feature's map at the grain a person reads it: files (with the parts of each it uses), how many steps each is
+    from the feature's entries, and the data it reads and writes. Module ids are ``path`` or ``path#symbol``."""
+    reached = set(need["modules"])
+    agent = set(need["agentOnly"]["modules"])
+    parts: dict[str, list[str]] = {}
+    for m in need["modules"]:
+        file, sep, symbol = m.partition("#")
+        parts.setdefault(file, [])
+        if sep:
+            parts[file].append(symbol)
+    out: dict[str, set[str]] = {}
+    data: dict[str, set[str]] = {}
+    for e in graph["edges"]:
+        if e["from"] not in reached:
+            continue
+        src = e["from"].partition("#")[0]
+        if e["kind"] in features.FOLLOW and e["to"] in reached:
+            out.setdefault(src, set()).add(e["to"].partition("#")[0])
+        elif e["kind"] in features.DATA and core.is_resource(e["to"]):
+            data.setdefault(e["to"], set()).add("W" if e["kind"] == "write" else "R")
+    layer = {graph["entries"][i]["module"].partition("#")[0]: 0 for i in feature["entries"] if i in graph["entries"]}
+    todo = list(layer)
+    while todo:
+        nxt = []
+        for f in todo:
+            for g in sorted(out.get(f, ())):
+                if g not in layer:
+                    layer[g] = layer[f] + 1
+                    nxt.append(g)
+        todo = nxt
+    files = [{"path": f, "layer": layer.get(f), "parts": sorted(set(p)),
+              "agent": all(m in agent for m in need["modules"] if m == f or m.startswith(f + "#"))}
+             for f, p in parts.items()]
+    files.sort(key=lambda x: (x["layer"] is None, x["layer"] or 0, x["path"]))
+    agent_data = set(need["agentOnly"]["resources"])
+    return {"files": files, "data": [{"id": r, "mode": "".join(sorted(data.get(r, {"R"}))),
+                                      "agent": r in agent_data} for r in need["resources"]]}
+
+
 def _add_map(home: Path, cfg: dict, model: dict) -> None:
     graph = features.graph(home)
     inventory = {f["id"]: f for f in features.active(features.load(home))}
     roots = [inside(home, c["path"]) for c in cfg["components"] if c["side"] == "legacy"]
-    modules = {}
+    modules: dict = {}
+    files: dict = {}
     order = {item["id"]: i for i, item in enumerate(model["order"])}
     model["features"].sort(key=lambda row: order.get(row["id"], -1))
     for row in model["features"]:
         feature = inventory[row["id"]]
         need = features.needs(graph, feature)
         paths = need["modules"]
-        row.update(evidence=feature["evidence"], modules=paths, agentOnly=need["agentOnly"], entries=[])
+        row.update(evidence=feature["evidence"], modules=paths, agentOnly=need["agentOnly"], entries=[],
+                   map=file_view(graph, feature, need))
+        for item in row["map"]["files"]:
+            files.setdefault(item["path"], {"users": []})["users"].append(row["id"])
         for key in feature["entries"]:
             entry = graph["entries"][key]
             row["entries"].append({"name": sources.entry_url(entry) or entry.get("name") or key, "module": entry["module"]})
@@ -132,7 +176,10 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
         row["detail_ext"] = feature_detail(home, row, rules)
     for path, module in modules.items():
         module["lines"] = _module_lines(home, roots, path.partition("#")[0])
+    for path, item in files.items():
+        item["lines"] = _module_lines(home, roots, path)
     model["modules"] = modules
+    model["files"] = files
     # an edge that only an agent reported (no pack's detector found it) is marked, so the page can draw it apart
     model["edges"] = [{**{k: e[k] for k in ("from", "to", "kind")}, **({} if features.computed(e) else {"agent": True})}
                       for e in graph["edges"] if e["from"] in modules and
