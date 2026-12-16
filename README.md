@@ -16,7 +16,7 @@ GitHub Copilot CLI でレガシーシステムを **1 機能ずつ移行し、�
 
 ```text
 workspace/
-├── code-modernization-v3/    このリポジトリ
+├── code-modernization/       このリポジトリ
 │   └── plugin/
 └── orders-work/              作業フォルダ
     ├── legacy/orders/        旧コード（読み取り専用）
@@ -29,7 +29,7 @@ workspace/
 ターミナルで [`--plugin-dir`](https://docs.github.com/ja/copilot/reference/copilot-cli-reference/cli-command-reference) に `plugin` ディレクトリを指定して起動します。
 
 ```sh
-copilot --plugin-dir="../code-modernization-v3/plugin"
+copilot --plugin-dir="../code-modernization/plugin"
 ```
 
 Copilot CLI の会話で「このシステムの移行を始めたい」と入力します。ブラウザで入力する場合は「初期設定をライブ画面で開いて」と伝えます。
@@ -65,13 +65,13 @@ Copilot CLI の会話で「このシステムの移行を始めたい」と入�
 **Windows（PowerShell）**
 
 ```powershell
-python -I -X utf8 "../code-modernization-v3/plugin/runtime/run.py" serve --open
+python -I -X utf8 "../code-modernization/plugin/runtime/run.py" serve --open
 ```
 
 **macOS・Linux・Git Bash**
 
 ```sh
-sh "../code-modernization-v3/plugin/bin/cm" serve --open
+sh "../code-modernization/plugin/bin/cm" serve --open
 ```
 
 既定の URL は [http://127.0.0.1:8765/](http://127.0.0.1:8765/) です。画面は 2 秒ごとに更新されます。
