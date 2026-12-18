@@ -3,6 +3,8 @@
 The model is built in a background thread whenever the files it is built from change; a request answers at once with
 the last one built. ``/api/model`` is the summary every view reads; one feature's details and map
 (``/api/feature/<ID>``) and the files and data shared between features (``/api/map``) are sent when a view shows them.
+``/api/events`` streams what a long command is doing (server-sent events), so the page shows each step without the model
+being built again; ``/api/runs`` is the same for a page that polls.
 
 On 127.0.0.1 only, and it answers only to a Host that is the machine itself (a page on another site cannot read it through DNS
 rebinding). Everything the page draws from the model goes in as text, never as markup. Intake and shutdown POST routes
@@ -27,7 +29,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import assess, core, features, flow, guard, intake, observe, packs, project, proof, sources, status
+from . import assess, core, features, flow, guard, intake, observe, packs, progress, project, proof, sources, status
 from .core import CONFIG, inside, read
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -116,10 +118,20 @@ def feature_detail(home: Path, row: dict, rules: list[dict]) -> dict:
     return detail
 
 
-def file_view(graph: dict, feature: dict, need: dict) -> dict:
+def edges_from(graph: dict) -> dict[str, list[dict]]:
+    """The graph's edges by the module they leave: a feature's map reads the edges of its own modules, not all of them."""
+    out: dict[str, list[dict]] = {}
+    for e in graph["edges"]:
+        out.setdefault(e["from"], []).append(e)
+    return out
+
+
+def file_view(graph: dict, feature: dict, need: dict, leaving: dict[str, list[dict]] | None = None) -> dict:
     """One feature's map at the grain a person reads it: files (with the parts of each it uses), how many steps each is
-    from the feature's entries, and the data it reads and writes. Module ids are ``path`` or ``path#symbol``."""
+    from the feature's entries, and the data it reads and writes. Module ids are ``path`` or ``path#symbol``.
+    ``leaving`` is ``edges_from(graph)``, made once for all the features."""
     reached = set(need["modules"])
+    leaving = edges_from(graph) if leaving is None else leaving
     agent = set(need["agentOnly"]["modules"])
     parts: dict[str, list[str]] = {}
     for m in need["modules"]:
@@ -129,9 +141,7 @@ def file_view(graph: dict, feature: dict, need: dict) -> dict:
             parts[file].append(symbol)
     out: dict[str, set[str]] = {}
     data: dict[str, set[str]] = {}
-    for e in graph["edges"]:
-        if e["from"] not in reached:
-            continue
+    for e in (e for m in need["modules"] for e in leaving.get(m, ())):
         src = e["from"].partition("#")[0]
         if e["kind"] in features.FOLLOW and e["to"] in reached:
             out.setdefault(src, set()).add(e["to"].partition("#")[0])
@@ -162,6 +172,7 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
     roots = [inside(home, c["path"]) for c in cfg["components"] if c["side"] == "legacy"]
     modules: dict = {}
     files: dict = {}
+    leaving = edges_from(graph)
     order = {item["id"]: i for i, item in enumerate(model["order"])}
     model["features"].sort(key=lambda row: order.get(row["id"], -1))
     for row in model["features"]:
@@ -169,7 +180,7 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
         need = features.needs(graph, feature)
         paths = need["modules"]
         row.update(evidence=feature["evidence"], modules=paths, agentOnly=need["agentOnly"], entries=[],
-                   map=file_view(graph, feature, need))
+                   map=file_view(graph, feature, need, leaving))
         for item in row["map"]["files"]:
             files.setdefault(item["path"], {"users": []})["users"].append(row["id"])
         for key in feature["entries"]:
@@ -450,15 +461,17 @@ class Builder:
             self.inputs = None
             self.again.set()
 
-    def ask(self) -> Snapshot | None:
-        """The last model built. Only the first request (or one after a change saved through the page) waits for one."""
+    def ask(self, wait: bool = True) -> Snapshot | None:
+        """The last model built. Only the first request (or one after a change saved through the page) waits for one;
+        with ``wait`` false, none does (the event stream asks every half second)."""
         with self.cond:
             self.asked = time.monotonic()
             if self.thread is None and not self.stopping.is_set():
                 self.thread = threading.Thread(target=self._run, name="cm-live-model", daemon=True)
                 self.thread.start()
-            self.cond.wait_for(lambda: self.stopping.is_set() or (self.snapshot is not None and self.finished >= self.need),
-                               self.FIRST_WAIT)
+            if wait:
+                self.cond.wait_for(lambda: self.stopping.is_set() or (self.snapshot is not None and self.finished >= self.need),
+                                   self.FIRST_WAIT)
             return self.snapshot
 
     def stop(self) -> None:
@@ -530,6 +543,14 @@ def stop(home: Path, port: int | None = None) -> None:
     print(f"ライブ画面に停止を要求しました（ポート {port}）。")
 
 
+EVENT_POLL, RUNS_SECONDS, PING_SECONDS = 0.5, 2.0, 15.0
+
+
+def _event(name: str, data, event_id: int | None = None) -> str:
+    head = f"id: {event_id}\n" if event_id is not None else ""
+    return f"{head}event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
     watch = Watch(home)
     builder = Builder(home, watch)
@@ -562,6 +583,50 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
 
         def _json(self, code: int, data) -> None:
             self._send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _events(self) -> None:
+            """Server-sent events. ``progress``: each new record of the progress log, its id the offset after it (a page
+            that connects again sends it as Last-Event-ID and misses nothing). ``runs``: the last runs, when one starts
+            or ends and when a step changes (checked every few seconds: a run whose process went away shows as
+            interrupted). ``model``: the version of a newly built model. A comment every 15 seconds keeps the line open."""
+            try:
+                offset = int(self.headers.get("Last-Event-ID") or -1)
+            except ValueError:
+                offset = -1
+            if offset < 0:  # a new page: from now on (the runs event says where each run is)
+                try:
+                    offset = (home / progress.LOG).stat().st_size
+                except OSError:
+                    offset = 0
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            runs, runs_at, version, quiet = None, float("-inf"), None, time.monotonic()
+            try:
+                while not (stopping.is_set() or builder.stopping.is_set()):
+                    watch.ask()  # a page is open: keep its facts and its model fresh
+                    snapshot = builder.ask(wait=False)
+                    found, offset = progress.tail(home, offset)
+                    chunks = [_event("progress", rec, at) for rec, at in found]
+                    if any(rec.get("phase") in ("start", "end", "step") for rec, _ in found) or time.monotonic() - runs_at >= RUNS_SECONDS:
+                        now_runs, runs_at = progress.view(home), time.monotonic()
+                        if now_runs != runs:
+                            runs = now_runs
+                            chunks.append(_event("runs", runs))
+                    if snapshot is not None and snapshot.version and snapshot.version != version:
+                        version = snapshot.version
+                        chunks.append(_event("model", {"version": version}))
+                    if not chunks and time.monotonic() - quiet >= PING_SECONDS:
+                        chunks.append(": ping\n\n")
+                    if chunks:
+                        self.wfile.write("".join(chunks).encode("utf-8"))
+                        self.wfile.flush()
+                        quiet = time.monotonic()
+                    builder.stopping.wait(EVENT_POLL)
+            except OSError:  # the page went away
+                return
 
         def do_POST(self):  # noqa: N802
             path = urllib.parse.urlsplit(self.path).path
@@ -616,6 +681,10 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 return self._json(200, {"token": token, "exists": cfg is not None, "scan": intake.scan(home), "form": form})
             if path == "/healthz":
                 return self._send(200, b"ok", "text/plain")
+            if path == "/api/events":
+                return self._events()
+            if path == "/api/runs":
+                return self._json(200, progress.view(home))
             if path in ("/api/model", "/api/map") or path.startswith("/api/feature/"):
                 watch.ask()  # a page is open: keep the slow facts fresh
                 snapshot = builder.ask()

@@ -15,7 +15,7 @@ const asked = (globalThis.asked = []);  // the If-None-Match of each model reque
 const fetched = (globalThis.fetched = []);  // the parts asked for
 globalThis.fetch = async (url, opt) => {
   if (url !== '/api/model') {
-    fetched.push(url);
+    if (url !== '/api/runs') fetched.push(url);
     return url in parts ? { status: 200, ok: true, text: async () => JSON.stringify(parts[url]) }
                         : { status: 404, ok: false, text: async () => JSON.stringify({ error: '機能が見つかりません' }) };
   }
@@ -64,5 +64,5 @@ const driver = `
 `;
 const views = await new Function('find', 'count', 'classes', 'withMap', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes, withMap);
 const out = {};
-for (const id of ['sys','goal','systems','seal','stamp','navCount','banner']) out[id] = (ids[id]?.textContent) ?? null;
+for (const id of ['sys','goal','systems','seal','stamp','navCount','banner','runs']) out[id] = (ids[id]?.textContent) ?? null;
 console.log(JSON.stringify({...out,...views}, null, 1));

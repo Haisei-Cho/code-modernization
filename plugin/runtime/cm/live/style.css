@@ -101,6 +101,13 @@ summary {cursor:pointer}
 #banner,#stopStatus {padding:12px 36px; font-size:13px; border-bottom:1px solid var(--hair)}
 #banner {background:color-mix(in srgb,var(--critical) 12%,var(--surface)); color:var(--critical-ink)}
 #stopStatus {background:var(--accent-wash); color:var(--accent-ink)}
+#runs {display:flex; flex-direction:column; gap:6px; padding:10px 36px; font-size:13px; border-bottom:1px solid var(--hair); background:var(--surface)}
+#runs[hidden] {display:none}
+#runs .run {display:flex; align-items:center; gap:4px 12px; flex-wrap:wrap}
+#runs .run.interrupted {color:var(--critical-ink)}
+#runs progress {width:160px; height:8px; accent-color:var(--accent)}
+.dot.busy {background:var(--accent); animation:pulse 1.2s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce) {.dot.busy {animation:none}}
 #view,#intakeView {max-width:1360px; margin:0 auto; padding:28px 36px 72px; display:flex; flex-direction:column; gap:20px}
 
 /* ---- building blocks ------------------------------------------------------------------------------------------- */
@@ -362,7 +369,7 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
   .sideLabel {display:none}
   #systems {flex-direction:row; flex-wrap:wrap; gap:6px 14px}
   #view,#intakeView {padding:20px 16px 48px}
-  #banner,#stopStatus {padding:12px 16px}
+  #banner,#stopStatus,#runs {padding:12px 16px}
   .wizard,.two {grid-template-columns:minmax(0,1fr)}
   .kpis {grid-template-columns:minmax(0,1fr)}
   .qrow {grid-template-columns:minmax(0,1fr)}
