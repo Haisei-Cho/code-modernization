@@ -32,7 +32,18 @@ def rows() -> list[dict]:
     else:
         out.append({"level": "warn", "id": "tree-sitter", "text": "tree-sitter も uv も見つかりません。クラスファイルがないソースは解析できません。"
                     "`python -m pip install tree-sitter tree-sitter-java` で cm を動かしている Python に入れるか、uv を入れてください。"})
+    out.append(jdtls_row())
     return out
+
+
+def jdtls_row() -> dict:
+    """The Java language server: not needed by the pack, but with it an agent follows definitions and references."""
+    found = shutil.which("jdtls") or shutil.which("jdtls.bat") or shutil.which("jdtls.py")
+    if found:
+        return {"level": "ok", "id": "jdtls", "text": f"jdtls（Java の言語サーバー）があります（{found}）。Copilot CLI の LSP に登録すると、"
+                "legacy-analyst が定義と参照をたどれます（pack-java のガイドを参照）。"}
+    return {"level": "ok", "id": "jdtls", "text": "jdtls（Java の言語サーバー）はありません。解析には不要です。入れて Copilot CLI の LSP に登録すると、"
+            "legacy-analyst が定義と参照をたどれ、`gaps` の確認が速くなります。"}
 
 
 if __name__ == "__main__":
