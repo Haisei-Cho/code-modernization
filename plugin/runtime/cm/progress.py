@@ -257,6 +257,49 @@ def active(home: Path, own: str | None = None) -> list[dict]:
     return [r for r in records(home) if r["run"] != own and running(r)]
 
 
+def view(home: Path, limit: int = 5) -> list[dict]:
+    """The last runs, newest first, as the live page shows them: running (at which step), ended (how), or interrupted
+    (no end, and its process is gone or its heartbeat stopped: nothing will finish it)."""
+    out = []
+    for rec in records(home)[-limit:][::-1]:
+        state, end = rec.get("state") or {}, rec.get("end")
+        row = {"run": rec["run"], "cmd": rec.get("cmd"), "feature": rec.get("feature"), "started": rec.get("started"),
+               "status": "ended" if end else "running" if running(rec) else "interrupted",
+               **{k: state[k] for k in ("step", "note", "i", "n") if k in state}}
+        if end:
+            row.update(code=end.get("code"), ended=end.get("time"), ms=end.get("ms"), summary=end.get("summary") or end.get("error"))
+        out.append(row)
+    return out
+
+
+def tail(home: Path, offset: int, most: int = 1_000_000) -> tuple[list[tuple[dict, int]], int]:
+    """The complete records of the progress log after byte ``offset``, each with the offset after it, and where to go
+    on from. A log shorter than ``offset`` was rotated: it is read from its start."""
+    path = home / LOG
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return [], 0
+    if size < offset:
+        offset = 0
+    if size == offset:
+        return [], offset
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            data = f.read(min(size - offset, most))
+    except OSError:
+        return [], offset
+    found, at = [], offset
+    for line in data.split(b"\n")[:-1]:  # the last piece is an unfinished line (or nothing)
+        at += len(line) + 1
+        try:
+            found.append((json.loads(line), at))
+        except ValueError:
+            continue
+    return found, at
+
+
 def describe(rec: dict) -> str:
     state = rec.get("state") or {}
     where = state.get("note", "")

@@ -27,6 +27,12 @@ MODEL = {"system": "employees", "goal": "G", "version": "v1", "generatedAt": "20
          "gaps": ["g1"], "doctor": {"checks": [{"level": "warn", "text": "canary 未登録"}]}}
 
 
+RUNS = [{"run": "r-00000002", "cmd": "verify", "feature": "F-002", "status": "running", "started": "2026-12-14T01:00:00+00:00",
+         "step": "scenario", "note": "シナリオ（旧 1 回目）s3", "i": 3, "n": 10},
+        {"run": "r-00000001", "cmd": "baseline", "feature": "F-001", "status": "interrupted", "started": "2026-12-14T00:50:00+00:00",
+         "step": "scenario", "note": "シナリオ（旧 2 回目）s1", "i": 1, "n": 4}]
+
+
 def render(tmp_path: Path, model: dict) -> dict:
     """The page drawn from what the server sends for ``model``: its summary, and each feature and the map when asked."""
     script = re.search(r"<script>(.*)</script>", dashboard.PAGE, re.S).group(1)
@@ -34,6 +40,7 @@ def render(tmp_path: Path, model: dict) -> dict:
     snapshot = dashboard.Snapshot(model)
     parts = {"/api/feature/" + fid: json.loads(snapshot.feature(fid)) for fid in snapshot.rows}
     parts["/api/map"] = json.loads(snapshot.map())
+    parts["/api/runs"] = RUNS
     sent = {"model": json.loads(snapshot.body), "parts": parts, "withMap": "files" in model}
     out = subprocess.run(["node", str(Path(__file__).with_name("render_page.mjs")), str(tmp_path / "page.js")], input=json.dumps(sent),
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -55,6 +62,9 @@ def test_the_page_script_draws_the_model_and_never_as_markup(tmp_path: Path):
     # the page tells the server which model it has; an unchanged model comes back as 304 and nothing is redrawn
     assert drawn["asked"] == [None, '"v1"'] and drawn["unchanged"] is True
     assert drawn["fetched"] == []  # no view here needed more than the summary
+    # a page without the event stream asks for the runs: one running (at its step), one cut off
+    assert "実行中" in drawn["runs"] and "cm verify F-002" in drawn["runs"] and "s3 3/10" in drawn["runs"]
+    assert "中断" in drawn["runs"] and "cm baseline F-001" in drawn["runs"] and "s1 1/4 で止まりました" in drawn["runs"]
 
 
 def with_map(agent: bool = False) -> dict:

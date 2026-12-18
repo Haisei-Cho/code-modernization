@@ -27,6 +27,7 @@
     </div>
   </aside>
   <div id="main">
+    <div id="runs" role="status" aria-live="polite" hidden></div>
     <div id="banner" role="alert" hidden></div>
     <div id="stopStatus" role="status" hidden></div>
     <main id="view"></main>
@@ -35,7 +36,8 @@
 </div>
 <script>/* scripts */
 tick();
-const pollTimer = setInterval(tick, 2000);
+let pollTimer = setInterval(tick, 2000);
+listen();
 </script>
 </body>
 </html>

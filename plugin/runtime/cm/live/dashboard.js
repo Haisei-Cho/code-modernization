@@ -503,6 +503,7 @@ $('stopServer').onclick = async () => {
     });
     if (!response.ok || !(await response.json()).stopping) throw new Error();
     clearInterval(pollTimer);
+    live.stream?.close();
     button.textContent = '停止済み';
     $('banner').hidden = true;
     $('stamp').textContent = '自動更新を停止しました';
@@ -517,8 +518,102 @@ $('stopServer').onclick = async () => {
   status.hidden = false;
 };
 
+// ---- runs: what a long command is doing now -------------------------------------------------------------------------
+// Each step comes as a server-sent event, without the model being built again; a page without the stream asks /api/runs.
+const live = { runs: [], steps: new Map(), stream: null, open: false };
+function clockOf(seconds) {
+  const s = Math.max(0, Math.floor(seconds)),
+    ss = String(s % 60).padStart(2, '0');
+  return s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + ss : Math.floor(s / 60) + ':' + ss;
+}
+function runRow(r) {
+  const at = live.steps.get(r.run) || {};
+  const note = at.note ?? r.note ?? '',
+    i = at.i ?? r.i,
+    n = at.n ?? r.n;
+  const where = note + (n ? ' ' + i + '/' + n : '');
+  const head = span('mono', 'cm ' + r.cmd + (r.feature ? ' ' + r.feature : ''));
+  if (r.status === 'running') {
+    const since = Date.parse(r.started);
+    return div(
+      'run running',
+      span('dot busy'),
+      bold('実行中'),
+      head,
+      span('', where),
+      n ? el('progress', { max: n, value: i }) : null,
+      Number.isNaN(since) ? null : small('経過 ' + clockOf((Date.now() - since) / 1000)),
+    );
+  }
+  if (r.status === 'interrupted')
+    return div(
+      'run interrupted',
+      span('dot down'),
+      bold('中断'),
+      head,
+      span('', (where ? where + ' で' : '') + '止まりました（プロセスが終了したか、応答がありません）。もう一度実行してください。'),
+    );
+  return div(
+    'run ended',
+    span('dot ' + (r.code ? 'down' : 'up')),
+    bold('終了'),
+    head,
+    span('', r.summary || '終了コード ' + r.code),
+    r.ms != null ? small(clockOf(r.ms / 1000)) : null,
+  );
+}
+function drawRuns() {
+  // what runs or was cut off, and what ended in the last 10 minutes
+  const shown = live.runs.filter((r) => r.status !== 'ended' || Date.now() - Date.parse(r.ended) < 600000).slice(0, 3);
+  $('runs').hidden = !shown.length;
+  $('runs').replaceChildren(...shown.map(runRow));
+}
+function setPoll(ms) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(tick, ms);
+}
+function listen() {
+  if (!globalThis.EventSource) return;
+  const s = (live.stream = new EventSource('/api/events'));
+  // while the stream is open it says when the model changed; the polling is only a fallback then
+  s.addEventListener('open', () => {
+    live.open = true;
+    setPoll(15000);
+  });
+  // the browser connects again by itself and sends the last id: nothing in between is lost
+  s.addEventListener('error', () => {
+    live.open = false;
+    if (!stopping) setPoll(2000);
+  });
+  s.addEventListener('runs', (e) => {
+    live.runs = JSON.parse(e.data);
+    drawRuns();
+  });
+  s.addEventListener('progress', (e) => {
+    const r = JSON.parse(e.data);
+    if (r.phase !== 'end') live.steps.set(r.run, r);
+    drawRuns();
+  });
+  s.addEventListener('model', (e) => {
+    if (!model || JSON.parse(e.data).version !== model.version) tick();
+  });
+}
+async function refreshRuns() {
+  if (live.open) return;
+  try {
+    const r = await fetch('/api/runs', { cache: 'no-store' });
+    if (r.ok) {
+      live.runs = JSON.parse(await r.text());
+      drawRuns();
+    }
+  } catch {
+    // the model's request says what is wrong
+  }
+}
+
 function tick() {
   if (stopping) return;
+  refreshRuns();
   return (polling ??= refresh().finally(() => (polling = null)));
 }
 async function refresh() {
