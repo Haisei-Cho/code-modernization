@@ -127,7 +127,7 @@ def test_the_summary_of_two_thousand_features_stays_under_a_megabyte(home: Home)
     assert len(snapshot.feature("F-0007")) < 100_000
 
 
-def listen(server, last: int | None = None):
+def listen(server, last: str | None = None):
     conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
     conn.request("GET", "/api/events", headers={"Last-Event-ID": str(last)} if last is not None else {})
     response = conn.getresponse()
@@ -169,12 +169,12 @@ def test_the_page_hears_each_step_of_a_run_as_it_happens_and_misses_none_when_it
     got = read_until(response, lambda ev: any(e["data"][0]["status"] == "running" for e in of(ev, "runs"))
                      and any(e["data"].get("phase") == "step" for e in of(ev, "progress")))
     step = next(e for e in of(got, "progress") if e["data"]["phase"] == "step")
-    assert step["data"]["note"] == "シナリオ（新）s1" and step["data"]["i"] == 1 and int(step["id"]) > 0
+    assert step["data"]["note"] == "シナリオ（新）s1" and step["data"]["i"] == 1 and int(step["id"].split(".")[0]) > 0
     conn.close()
     progress.step("compare", "旧と新を比較")
     progress.summary("PASS")
     progress.finish(0)
-    conn, response = listen(server, last=int(step["id"]))  # the page connects again: what it missed comes first
+    conn, response = listen(server, last=step["id"])  # the page connects again: what it missed comes first
     got = read_until(response, lambda ev: any(e["data"][0]["status"] == "ended" for e in of(ev, "runs")))
     assert [e["data"]["phase"] for e in of(got, "progress")] == ["step", "end"]
     assert of(got, "runs")[-1]["data"][0]["summary"] == "PASS"
@@ -236,6 +236,9 @@ def test_the_page_shows_a_run_step_by_step_through_the_event_stream(live, tmp_pa
         progress.summary("PASS")
         progress.finish(0)
         assert "終了" in shows(lambda s: "PASS" in s["runs"])["runs"]
+        from cm import hooks
+        hooks.note(home.root, {"kind": "edit", "tool": "edit", "paths": ["modernized/orders/src/OrderController.java"]})
+        assert "編集: modernized/orders/src/OrderController.java" in shows(lambda s: "編集" in s["runs"], seconds=3)["runs"]
         (home.root / "modernized/orders/src/OrderController.java").write_text("class OrderController { int x; }\n", encoding="utf-8")
         shows(lambda s: s["version"] != first["version"], seconds=5)
     finally:

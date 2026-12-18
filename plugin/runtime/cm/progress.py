@@ -272,10 +272,10 @@ def view(home: Path, limit: int = 5) -> list[dict]:
     return out
 
 
-def tail(home: Path, offset: int, most: int = 1_000_000) -> tuple[list[tuple[dict, int]], int]:
-    """The complete records of the progress log after byte ``offset``, each with the offset after it, and where to go
-    on from. A log shorter than ``offset`` was rotated: it is read from its start."""
-    path = home / LOG
+def tail(home: Path, offset: int, most: int = 1_000_000, log: Path = LOG) -> tuple[list[tuple[dict, int]], int]:
+    """The complete records of a log (the progress log unless ``log`` names another) after byte ``offset``, each with
+    the offset after it, and where to go on from. A log shorter than ``offset`` was rotated: it is read from its start."""
+    path = home / log
     try:
         size = path.stat().st_size
     except OSError:

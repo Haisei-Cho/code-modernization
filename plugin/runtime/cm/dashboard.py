@@ -29,7 +29,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import assess, core, features, flow, guard, intake, observe, packs, progress, project, proof, sources, status
+from . import assess, core, features, flow, guard, hooks, intake, observe, packs, progress, project, proof, sources, status
 from .core import CONFIG, inside, read
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -283,7 +283,7 @@ class Watch:
 # the observed bodies (the model reads the baseline and result files that name them). Watching them would build the
 # model again at every heartbeat.
 UNWATCHED_DIRS = {"runs", "logs", "canary", "observed"}
-UNWATCHED_FILES = {"progress.jsonl", "progress.1.jsonl", "canary-pending.json"}
+UNWATCHED_FILES = {"progress.jsonl", "progress.1.jsonl", "activity.jsonl", "activity.1.jsonl", "canary-pending.json"}
 
 
 def _listing(folder: Path, rows: list) -> None:
@@ -546,7 +546,7 @@ def stop(home: Path, port: int | None = None) -> None:
 EVENT_POLL, RUNS_SECONDS, PING_SECONDS = 0.5, 2.0, 15.0
 
 
-def _event(name: str, data, event_id: int | None = None) -> str:
+def _event(name: str, data, event_id: str | None = None) -> str:
     head = f"id: {event_id}\n" if event_id is not None else ""
     return f"{head}event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -585,19 +585,23 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             self._send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
         def _events(self) -> None:
-            """Server-sent events. ``progress``: each new record of the progress log, its id the offset after it (a page
-            that connects again sends it as Last-Event-ID and misses nothing). ``runs``: the last runs, when one starts
-            or ends and when a step changes (checked every few seconds: a run whose process went away shows as
-            interrupted). ``model``: the version of a newly built model. A comment every 15 seconds keeps the line open."""
-            try:
-                offset = int(self.headers.get("Last-Event-ID") or -1)
-            except ValueError:
-                offset = -1
-            if offset < 0:  # a new page: from now on (the runs event says where each run is)
+            """Server-sent events. ``progress``: each new record of the progress log; ``activity``: each new record of the
+            agent's activity log (the hooks write it). An event's id is where it leaves both logs (``<progress>.<activity>``
+            byte offsets): a page that connects again sends it as Last-Event-ID and misses nothing. ``runs``: the last
+            runs, when one starts or ends and when a step changes (checked every few seconds: a run whose process went
+            away shows as interrupted). ``model``: the version of a newly built model. A comment every 15 seconds keeps
+            the line open."""
+            logs = (progress.LOG, hooks.ACTIVITY)
+            last = (self.headers.get("Last-Event-ID") or "").split(".")
+            offsets = []
+            for n, log in enumerate(logs):
                 try:
-                    offset = (home / progress.LOG).stat().st_size
-                except OSError:
-                    offset = 0
+                    offsets.append(int(last[n]))
+                except (IndexError, ValueError):  # a new page: from now on (the runs event says where each run is)
+                    try:
+                        offsets.append((home / log).stat().st_size)
+                    except OSError:
+                        offsets.append(0)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -608,8 +612,11 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 while not (stopping.is_set() or builder.stopping.is_set()):
                     watch.ask()  # a page is open: keep its facts and its model fresh
                     snapshot = builder.ask(wait=False)
-                    found, offset = progress.tail(home, offset)
-                    chunks = [_event("progress", rec, at) for rec, at in found]
+                    before = offsets[1]  # each id says what was sent before it: the progress first, then the activity
+                    found, offsets[0] = progress.tail(home, offsets[0])
+                    done, offsets[1] = progress.tail(home, offsets[1], log=hooks.ACTIVITY)
+                    chunks = [_event("progress", rec, f"{at}.{before}") for rec, at in found]
+                    chunks += [_event("activity", rec, f"{offsets[0]}.{at}") for rec, at in done]
                     if any(rec.get("phase") in ("start", "end", "step") for rec, _ in found) or time.monotonic() - runs_at >= RUNS_SECONDS:
                         now_runs, runs_at = progress.view(home), time.monotonic()
                         if now_runs != runs:
