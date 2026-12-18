@@ -61,3 +61,5 @@ def test_the_agents_have_the_fields_copilot_needs():
         fm = frontmatter(agent)
         assert {"name", "description", "tools"} <= set(fm), agent.name
         assert fm["name"] == agent.name.removesuffix(".agent.md")
+        # the Home's AGENTS.md (rules, constraints) only where code is written: the readers run many at a time
+        assert fm["include-custom-instructions"] == ("true" if "edit" in fm["tools"] else "false"), agent.name

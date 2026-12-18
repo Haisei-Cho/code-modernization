@@ -239,7 +239,7 @@ G1 で聞くのは**人にしか分からないこと**だけである。新コ�
 | 構成要素 | 使い方 |
 |---|---|
 | skill | 入口層とパック層。説明文によって自動で選ばれる。本文は短くし、詳細は `references/` に置く |
-| custom agent | `legacy-analyst`（調査）、`migrator`（実装）、`verifier`（第三者レビュー）。調査系は読み取り専用 |
+| custom agent | `legacy-analyst`（調査）、`migrator`（実装）、`verifier`（第三者レビュー）。調査系は読み取り専用。作業フォルダの `AGENTS.md`（ルール・制約）を読み込むのは、コードを書く `migrator` だけ（`include-custom-instructions`。調査系は同時に多数動くため、文脈を節約する）。モデルは指定しない（使えるモデルは組織ごとに違い、存在しない名前を書くと agent が起動しない）。費用を抑えたい場合は、各 agent の frontmatter に `model` を追加する |
 | hook | `subagentStop` で、agent の最終回答に含まれる証拠の報告（`"cm": "evidence"` のコードブロック）を `cm hook subagent-stop` が検査して保存する。検査に通らなかった報告は受け付けず、理由を `.modernize/state/hook-log.jsonl` に残す。`postToolUse`（シェルのツール）では、`cm` のコマンドのあとに次の操作（`.modernize/state/next.json`。状態を変えたコマンドの終わりに `cm` が書く）か、実行中の処理を待つ指示を `additionalContext` で追加する。`notification`（シェルの終了）では、`--background` で始めた実行のうち、`cm wait` がまだ結果を出していないものの終了を伝える。hook は計算をせず、`cm` が残したファイルを読むだけで、コマンドラインも読み込まない（Python の起動を含めて約 0.1 秒。Windows PowerShell 経由では起動を含めて約 0.4 秒）。失敗しても終了コード 0 で何も出力しない。イベントの JSON は標準入力をそのまま引き継いで渡す（PowerShell のパイプは JSON をコンソールのコードページで変換し、日本語が壊れるため） |
 
 agent が作るのは**提案**だけである。保存する前に `cm` が形式と証拠の位置（ファイルと行）を検査し、通ったものだけを証拠にする。依存関係は両端のモジュールが実在するファイルを指しているかを確認し、確認できないものは除外して理由を残す（PACKS.md「detect.py の出力」）。
