@@ -15,6 +15,7 @@ EVIDENCE = Path("analysis/evidence")
 FEATURES = Path("analysis/features.json")
 MIGRATION = Path("migration")
 STATE = Path(".modernize/state")
+NEXT = STATE / "next.json"  # the next step as the last command worked it out: what the hooks tell the agent
 EVENTS = STATE / "events.jsonl"
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # Directories that never hold a system's own code. Build output names (build, target, vendor ...) are deliberately

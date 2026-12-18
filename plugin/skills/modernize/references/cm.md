@@ -2,7 +2,7 @@
 
 `cm` はこのプラグインのランタイム（判定とチェックを行うスクリプト）である。**作業フォルダ（Home Repo）をカレントディレクトリにして**実行する。SKILL.md があるフォルダの 2 つ上が `plugin/` で、起動スクリプトは `plugin/bin/` にある。
 
-- Windows: `pwsh -NoProfile -File "<plugin>/bin/cm.ps1" <サブコマンド>`（`pwsh` がなければ `powershell`）
+- Windows: `pwsh -NoProfile -File "<plugin>/bin/cm.ps1" <サブコマンド>`（`pwsh` がなければ `powershell -NoProfile -ExecutionPolicy Bypass -File ...`）
 - macOS / Linux / Git Bash: `sh "<plugin>/bin/cm" <サブコマンド>`
 
 終了コード:
@@ -12,6 +12,8 @@
 - 2: 入力が不正、または前提が満たされていない（理由が表示される。回避策を探さず、表示に従って直してから再実行する）
 - 3: Python 3.14 以上が見つからない（表示された案内をそのまま伝えて止まる）
 - 4 / 5: `cm wait` だけが使う（まだ実行中 / 中断）
+
+`cm` のコマンドを実行すると、hook が出力のあとに「次: …」（実行中の処理があれば「実行中: … `cm wait <ID>` で待ってください」）を追加する。これが表示されていれば、次の操作を知るためだけに `cm status` を実行しない。表示されない環境（hook が動いていない）では `cm status --json` の `next` を使う。
 
 時間のかかるコマンド（`baseline`・`verify`・`probe`）は `--background` を付けて開始し、続けて `cm wait <ID>` を 1 回だけ実行する。待っている間に出力を繰り返し読まない。実行中は、ほかの `baseline`・`verify`・`probe`・`migrate`・`harden` は受け付けられない（終了コード 2）。新コードも編集しない。
 

@@ -317,6 +317,14 @@ def ensure_idle(home: Path, own: str | None = None) -> None:
                       "実行中は新コードを編集しないでください（canary が実装ファイルを一時的に変えています）。")
 
 
+def mark_read(home: Path, run_id: str) -> None:
+    path = run_file(home, run_id)
+    rec = _load(path)
+    if rec is not None and not rec.get("read"):
+        rec["read"] = True
+        _store(path, rec)
+
+
 def prune(home: Path, keep: str | None = None) -> None:
     ended = [r for r in records(home) if r["run"] != keep and not running(r)]
     for rec in ended[:max(0, len(ended) - KEEP)]:
@@ -407,6 +415,7 @@ def wait(home: Path, feature: str, run_id: str | None = None, timeout: float = 5
         if "end" in rec:
             follow()
             end = rec["end"]
+            mark_read(home, rec["run"])  # the result is in front of the agent: a hook need not report it again
             out = path.with_suffix(".out")
             if out.is_file():
                 sys.stdout.write(out.read_text(encoding="utf-8", errors="replace"))

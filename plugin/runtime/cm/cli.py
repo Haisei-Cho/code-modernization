@@ -11,7 +11,7 @@ from pathlib import Path
 
 import time
 
-from . import assess, dashboard, doctor, env, features, flow, harden, hook, intake, packs, progress, proof, project, quality, sources, status
+from . import assess, dashboard, doctor, env, features, flow, harden, hooks, intake, packs, progress, proof, project, quality, sources, status
 from .core import CONFIG, EVIDENCE, STATE, Problem, event, inside, read, require, save, take_notes, write_text
 
 
@@ -89,7 +89,7 @@ def parser() -> argparse.ArgumentParser:
     sv.set_defaults(handler=_serve)
     add("harden", "record hardening findings for a feature's new code", _harden, fid=True, file=True)
     hk = sub.add_parser("hook", help="entry point for the host's hooks")
-    hk.add_argument("event", choices=["subagent-stop"])
+    hk.add_argument("event", choices=hooks.EVENTS)
     hk.set_defaults(handler=_hook)
     add("status", "where things stand and the next command", _status, json="machine-readable output",
         full="every feature (and for --json the whole model)")
@@ -173,9 +173,15 @@ def say(text: str, limit: int = LIMIT) -> None:
     print(head + f"\n…（長いため省略しました。全文: {where}）")
 
 
+_REMEMBERED: dict = {}
+
+
 def refresh(home: Path) -> None:
     if inside(home, CONFIG).exists():
-        status.report(home, status.model(home))
+        model = status.model(home)
+        status.report(home, model)
+        status.remember(home, model)
+        _REMEMBERED[home] = True
 
 
 def _init(home, a):
@@ -385,16 +391,8 @@ def _harden(home, a):
 
 
 def _hook(home, a):
-    """Never fails and never blocks: a hook that breaks must not stop the agent."""
-    try:
-        payload = json.load(sys.stdin)
-        cwd = Path(payload.get("cwd") or home)
-        line = hook.subagent_stop(cwd if (cwd / CONFIG).is_file() else home, payload)
-    except (ValueError, OSError, Problem, AttributeError, TypeError):
-        return 0
-    if line:
-        print(json.dumps({"decision": "allow", "reason": line}, ensure_ascii=False))
-    return 0
+    """Never fails and never blocks: a hook that breaks must not stop the agent (run.py comes to hooks.main directly)."""
+    return hooks.main(a.event, home)
 
 
 def _doctor(home, a):
@@ -445,6 +443,8 @@ def _serve(home, a):
 
 def _status(home, a):
     model = status.model(home)
+    if inside(home, CONFIG).exists():
+        status.remember(home, model)
     if a.json:
         out(model if a.full else status.brief(model))
         return 0
@@ -498,7 +498,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     home = Path(args.home).resolve()
     started = time.monotonic()
-    code, error = 0, None
+    code, error, began = 0, None, False
     own = getattr(args, "run", None) if args.cmd in progress.BACKGROUND else None  # set in the process --background started
     later = getattr(args, "background", False)  # this process only starts the run
     tracked = args.cmd in progress.TRACKED and not later
@@ -511,20 +511,28 @@ def main(argv: list[str] | None = None) -> int:
             progress.ensure_idle(home, own)
         if tracked and inside(home, CONFIG).exists():
             progress.begin(home, args.cmd, getattr(args, "id", None), own)
+            began = True
         code = args.handler(home, args) or 0
     except Problem as exc:
         print(str(exc), file=sys.stderr)
         code, error = 2, str(exc)
     except BaseException as exc:  # the run's record must still say that it ended, and how
-        progress.finish(130 if isinstance(exc, KeyboardInterrupt) else 2, f"予期しないエラー: {exc!r}")
+        if began:
+            progress.finish(130 if isinstance(exc, KeyboardInterrupt) else 2, f"予期しないエラー: {exc!r}")
         raise
+    if args.cmd not in QUIET and not later and not _REMEMBERED.pop(home, False) and home.is_dir() and inside(home, CONFIG).exists():
+        try:  # the next step, for the hooks: worked out once here, read by them in a few milliseconds
+            status.remember(home, status.model(home))
+        except (Problem, OSError):
+            pass
     if args.cmd not in QUIET and home.is_dir() and inside(home, CONFIG).exists():
         sub = getattr(args, "op", None)
-        run = progress.current()
+        run = progress.current() if began else None
         event(home, cmd=args.cmd + (f" {sub}" if sub else ""), id=getattr(args, "id", None), code=code,
               ms=int((time.monotonic() - started) * 1000), note=take_notes() or None, error=error,
               **({"run": run.id} if run else {}))
     else:
         take_notes()
-    progress.finish(code, error)
+    if began:  # only the run this command began: not one that a caller in the same process is recording
+        progress.finish(code, error)
     return code
