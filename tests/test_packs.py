@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from conftest import Home
 
@@ -136,3 +137,19 @@ def test_a_new_side_pack_s_canary_rules_are_checked(home: Home):
                                                         "detect": {"stack": ["mutlang"]}, "canary": canary})
     result = home.cm("packs", "check")
     assert result.code == 2 and "canary.rules" in result.err
+
+
+def test_the_java_pack_says_whether_the_language_server_is_there(monkeypatch):
+    import importlib.util
+    import shutil
+    path = Path(__file__).resolve().parents[1] / "plugin/skills/pack-java/scripts/check.py"
+    monkeypatch.syspath_prepend(str(path.parent))
+    spec = importlib.util.spec_from_file_location("java_check", path)
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    monkeypatch.setattr(shutil, "which", lambda name: "/opt/jdtls/bin/jdtls" if name == "jdtls" else None)
+    row = check.jdtls_row()
+    assert row["level"] == "ok" and "/opt/jdtls/bin/jdtls" in row["text"]
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    row = check.jdtls_row()
+    assert row["level"] == "ok" and "不要" in row["text"]  # the pack does not need it: never a warning
