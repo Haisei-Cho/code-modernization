@@ -520,7 +520,7 @@ $('stopServer').onclick = async () => {
 
 // ---- runs: what a long command is doing now -------------------------------------------------------------------------
 // Each step comes as a server-sent event, without the model being built again; a page without the stream asks /api/runs.
-const live = { runs: [], steps: new Map(), stream: null, open: false };
+const live = { runs: [], steps: new Map(), activity: null, stream: null, open: false };
 function clockOf(seconds) {
   const s = Math.max(0, Math.floor(seconds)),
     ss = String(s % 60).padStart(2, '0');
@@ -562,11 +562,21 @@ function runRow(r) {
     r.ms != null ? small(clockOf(r.ms / 1000)) : null,
   );
 }
+// what the agent did last (the hooks write it): a shell command, an edit, a session that started or ended
+function activityText(a) {
+  if (a.kind === 'shell') return 'シェル: ' + a.text;
+  if (a.kind === 'edit') return '編集: ' + (a.paths || []).join('、') + (a.more ? ' ほか ' + a.more : '');
+  return a.what === 'start' ? 'セッションを開始しました' : 'セッションを終了しました';
+}
 function drawRuns() {
   // what runs or was cut off, and what ended in the last 10 minutes
   const shown = live.runs.filter((r) => r.status !== 'ended' || Date.now() - Date.parse(r.ended) < 600000).slice(0, 3);
-  $('runs').hidden = !shown.length;
-  $('runs').replaceChildren(...shown.map(runRow));
+  const a = live.activity && Date.now() - Date.parse(live.activity.time) < 120000 ? live.activity : null;
+  $('runs').hidden = !shown.length && !a;
+  $('runs').replaceChildren(
+    ...shown.map(runRow),
+    ...(a ? [div('run activity', span('dot'), bold('agent'), span('mono', activityText(a)), small(time(a.time)))] : []),
+  );
 }
 function setPoll(ms) {
   clearInterval(pollTimer);
@@ -587,6 +597,10 @@ function listen() {
   });
   s.addEventListener('runs', (e) => {
     live.runs = JSON.parse(e.data);
+    drawRuns();
+  });
+  s.addEventListener('activity', (e) => {
+    live.activity = JSON.parse(e.data);
     drawRuns();
   });
   s.addEventListener('progress', (e) => {

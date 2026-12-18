@@ -119,13 +119,14 @@ def test_a_hook_starts_quickly_without_loading_the_command_line(ready: Home):
 def test_every_hook_has_both_shells_and_finds_the_plugin_the_same_way():
     doc = json.loads((ROOT / "plugin/hooks.json").read_text(encoding="utf-8"))
     hooks = doc["hooks"]
-    assert set(hooks) == {"subagentStop", "postToolUse", "notification"}
-    assert hooks["postToolUse"][0]["matcher"] == "bash|powershell"
+    assert set(hooks) == {"subagentStop", "postToolUse", "notification", "sessionStart", "sessionEnd"}
+    assert hooks["postToolUse"][0]["matcher"] == "bash|powershell|edit|create|apply_patch"
     assert hooks["notification"][0]["matcher"] == "shell_completed|shell_detached_completed"
     roots = set()
     for name, (entry,) in hooks.items():
         event = entry["bash"].split(" hook ")[1].split(";")[0]
-        assert event in ("subagent-stop", "tool-use", "notification") and entry["bash"].endswith("exit 0")
+        assert event in ("subagent-stop", "tool-use", "notification", "session-start", "session-end")
+        assert entry["bash"].endswith("exit 0")
         assert f"hook {event} }}; exit 0" in entry["powershell"] and "'powershell'" in entry["powershell"]  # no pwsh: Windows PowerShell
         roots.add(entry["bash"].split("[ -n \"$r\" ] &&")[0])
     assert len(roots) == 1
@@ -148,3 +149,48 @@ def test_the_powershell_hook_runs_on_windows_powershell_and_keeps_the_text_as_it
 def test_the_windows_launcher_has_a_bom():
     """Windows PowerShell 5.1 reads a script without one in the system code page, and the Japanese in it breaks the parse."""
     assert (ROOT / "plugin/bin/cm.ps1").read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def edit_event(home: Home, tool: str, args: dict) -> str:
+    return json.dumps({"cwd": str(home.root), "toolName": tool, "toolArgs": json.dumps(args),
+                       "toolResult": {"resultType": "success", "textResultForLlm": "ok"}})
+
+
+def activity(home: Home) -> list[dict]:
+    path = home.root / ".modernize/state/activity.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def test_an_edit_of_the_legacy_code_is_pointed_out_at_once(ready: Home):
+    legacy = next(c["path"] for c in ready.read(".modernize/config.json")["components"] if c["side"] == "legacy")
+    text = added(ready.cm("hook", "tool-use", stdin=edit_event(ready, "edit", {"path": str(ready.root / legacy / "x.jsp"), "old_str": "a", "new_str": "b"})))
+    assert text.startswith(f"旧コードを変更しました（{legacy}/x.jsp）") and "`cm doctor`" in text
+    patch = f"*** Begin Patch\n*** Update File: {legacy}/y.jsp\n@@\n-a\n+b\n*** End Patch"
+    assert "旧コードを変更しました" in added(ready.cm("hook", "tool-use", stdin=edit_event(ready, "apply_patch", {"input": patch})))
+    assert added(ready.cm("hook", "tool-use", stdin=edit_event(ready, "create", {"path": "notes/plan.md", "file_text": "x"}))) == ""
+    assert [a["paths"] for a in activity(ready)] == [[f"{legacy}/x.jsp"], [f"{legacy}/y.jsp"], ["notes/plan.md"]]
+
+
+def test_an_edit_of_the_new_code_while_a_run_goes_is_pointed_out(ready: Home):
+    target = next(c["path"] for c in ready.read(".modernize/config.json")["components"] if c["side"] == "target")
+    event = edit_event(ready, "edit", {"path": f"{target}/src/A.java"})
+    assert added(ready.cm("hook", "tool-use", stdin=event)) == ""  # nothing runs: editing the new code is the work
+    progress.begin(ready.root, "verify", "F-001")
+    try:
+        text = added(ready.cm("hook", "tool-use", stdin=event))
+    finally:
+        progress.finish(0)
+    assert text.startswith("verify F-001") and "実行中に新コードを変更しました" in text
+
+
+def test_a_session_is_told_the_next_step_and_both_ends_are_kept(ready: Home, tmp_path):
+    ready.cm("baseline", "F-001")
+    start = json.dumps({"cwd": str(ready.root), "source": "resume", "initialPrompt": "続けて"})
+    text = added(ready.cm("hook", "session-start", stdin=start))
+    assert "code-modernization" in text and "次: " in text
+    assert ready.cm("hook", "session-end", stdin=json.dumps({"cwd": str(ready.root), "reason": "complete"})).out == ""
+    assert [(a["kind"], a["what"]) for a in activity(ready) if a["kind"] == "session"] == [("session", "start"), ("session", "end")]
+    elsewhere = Home(tmp_path / "elsewhere")
+    elsewhere.root.mkdir()
+    assert elsewhere.cm("hook", "session-start", stdin=json.dumps({"cwd": str(elsewhere.root)})).out == ""
+    assert not (elsewhere.root / ".modernize").exists()  # a folder that is not a Home gets nothing written into it

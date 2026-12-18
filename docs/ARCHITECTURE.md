@@ -86,6 +86,7 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `migration/<機能ID>/proof.json` | 証明（7 つのチェック項目と判定） | `cm verify` / `probe` / `accept` / `proof` |
 | `analysis/assessment.json` | 規模と構造の概要 | `cm assess` |
 | `.modernize/state/events.jsonl` | 操作履歴（コマンド、結果、ひとこと。1 コマンド 1 行） | `cm`（自動）。ライブ画面が読む |
+| `.modernize/state/activity.jsonl` | agent の操作（シェル、編集、セッションの開始・終了） | hook が書き、ライブ画面が表示する |
 | `.modernize/state/runs/<run>.json`（`.out`・`.log`）、`progress.jsonl` | 時間のかかるコマンドの実行の記録（プロセス、心拍、終わり方。バックグラウンドでは出力も）と、ステップごとの進捗 | `verify` / `baseline` / `probe` / `detect`。`cm wait` が読む（ADR 0011） |
 | `.modernize/state/seal.json`、`doctor.json` | 旧コードの記録、事前チェックの結果 | `cm doctor`（記録は最初の `doctor` かベースライン） |
 | `.modernize/state/canary/<機能ID>.json` | canary の結果（実装・テスト・規則のダイジェストごとに再利用） | `cm verify` |
@@ -101,7 +102,7 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `packs list/active/check` | 共通 | パックの一覧・有効なパックの表示・仕様に沿っているかの検査 |
 | `detect` / `evidence add` | ② | 検出結果と agent の報告を、実在する位置と照合して証拠にする |
 | `sources documents/crawl/all` | ② | 資料からの候補の抽出、旧システムの GET による巡回 |
-| `hook subagent-stop / tool-use / notification` | 随時 | ホストの hook から呼ばれる。agent の報告の検査・保存 / `cm` のコマンドのあとに次の操作を追加 / `--background` の実行の終了を通知 |
+| `hook subagent-stop / tool-use / notification / session-start / session-end` | 随時 | ホストの hook から呼ばれる。agent の報告の検査・保存 / `cm` のコマンドのあとに次の操作を追加し、旧コードの編集と実行中の新コードの編集を指摘 / `--background` の実行の終了を通知 / セッションの開始時に次の操作を伝える |
 | `harden <ID>` | ⑥ | セキュリティ強化の指摘を、登録済みファイルの実在する行と照合して記録する |
 | `doctor [--run] [--reseal]` | ① | 事前チェックと、旧コードの記録 |
 | `probe <ID>` / `proof <ID>` | ⑤ | ベースラインにない入力での比較 / 証明の計算 |
@@ -241,7 +242,7 @@ G1 で聞くのは**人にしか分からないこと**だけである。新コ�
 |---|---|
 | skill | 入口層とパック層。説明文によって自動で選ばれる。本文は短くし、詳細は `references/` に置く |
 | custom agent | `legacy-analyst`（調査）、`migrator`（実装）、`verifier`（第三者レビュー）。調査系は読み取り専用。作業フォルダの `AGENTS.md`（ルール・制約）を読み込むのは、コードを書く `migrator` だけ（`include-custom-instructions`。調査系は同時に多数動くため、文脈を節約する）。モデルは指定しない（使えるモデルは組織ごとに違い、存在しない名前を書くと agent が起動しない）。費用を抑えたい場合は、各 agent の frontmatter に `model` を追加する |
-| hook | `subagentStop` で、agent の最終回答に含まれる証拠の報告（`"cm": "evidence"` のコードブロック）を `cm hook subagent-stop` が検査して保存する。検査に通らなかった報告は受け付けず、理由を `.modernize/state/hook-log.jsonl` に残す。`postToolUse`（シェルのツール）では、`cm` のコマンドのあとに次の操作（`.modernize/state/next.json`。状態を変えたコマンドの終わりに `cm` が書く）か、実行中の処理を待つ指示を `additionalContext` で追加する。`notification`（シェルの終了）では、`--background` で始めた実行のうち、`cm wait` がまだ結果を出していないものの終了を伝える。hook は計算をせず、`cm` が残したファイルを読むだけで、コマンドラインも読み込まない（Python の起動を含めて約 0.1 秒。Windows PowerShell 経由では起動を含めて約 0.4 秒）。失敗しても終了コード 0 で何も出力しない。イベントの JSON は標準入力をそのまま引き継いで渡す（PowerShell のパイプは JSON をコンソールのコードページで変換し、日本語が壊れるため） |
+| hook | `subagentStop` で、agent の最終回答に含まれる証拠の報告（`"cm": "evidence"` のコードブロック）を `cm hook subagent-stop` が検査して保存する。検査に通らなかった報告は受け付けず、理由を `.modernize/state/hook-log.jsonl` に残す。`postToolUse`（シェルのツール）では、`cm` のコマンドのあとに次の操作（`.modernize/state/next.json`。状態を変えたコマンドの終わりに `cm` が書く）か、実行中の処理を待つ指示を `additionalContext` で追加する。編集のツール（`edit`・`create`・`apply_patch`）のあとは、旧コードを変更していれば元に戻すよう、長いコマンドの実行中に新コードを変更していれば終わってからやり直すよう、その場で伝える。シェルと編集の操作、セッションの開始と終了は `.modernize/state/activity.jsonl` に残り、ライブ画面がストリームで表示する（コマンドの記録 `events.jsonl` には入れない。ツールを使うたびに画面のモデルを作り直さないため）。`sessionStart` では、次の操作を伝える。`notification`（シェルの終了）では、`--background` で始めた実行のうち、`cm wait` がまだ結果を出していないものの終了を伝える。hook は計算をせず、`cm` が残したファイルを読むだけで、コマンドラインも読み込まない（Python の起動を含めて約 0.1 秒。Windows PowerShell 経由では起動を含めて約 0.4 秒）。失敗しても終了コード 0 で何も出力しない。イベントの JSON は標準入力をそのまま引き継いで渡す（PowerShell のパイプは JSON をコンソールのコードページで変換し、日本語が壊れるため） |
 
 agent が作るのは**提案**だけである。保存する前に `cm` が形式と証拠の位置（ファイルと行）を検査し、通ったものだけを証拠にする。依存関係は両端のモジュールが実在するファイルを指しているかを確認し、確認できないものは除外して理由を残す（PACKS.md「detect.py の出力」）。
 
