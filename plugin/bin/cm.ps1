@@ -1,4 +1,4 @@
-# Launcher for the code-modernization runtime (Windows PowerShell 5.1 / PowerShell 7+).
+﻿# Launcher for the code-modernization runtime (Windows PowerShell 5.1 / PowerShell 7+).
 # Finds a Python >= 3.14 and runs the runtime. Search order:
 #   python, py -3, python3, python3.14 ... python3.20, then a uv-managed Python 3.14 ... 3.20
 #   (`uv python find`, which only looks and never downloads; versions are passed without `>=`,

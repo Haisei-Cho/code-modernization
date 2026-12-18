@@ -6,7 +6,7 @@ import html
 from pathlib import Path
 
 from . import features, flow, harden, packs, progress, project, proof
-from .core import CONFIG, EVIDENCE, FEATURES, Problem, inside, read, write_text
+from .core import CONFIG, EVIDENCE, FEATURES, NEXT, Problem, inside, now, read, save, write_text
 
 PREFIX = "/code-modernization:"
 LABEL = {"baseline": "ベースライン確定", "migrate": "実装", "verify": "比較", "decide": "差異の判断", "done": "完了"}
@@ -104,6 +104,14 @@ def brief(m: dict) -> dict:
         current = {"problems": m["problems"][:5]}
     return {"system": m["system"], "phase": m["phase"], "next": {k: v for k, v in nxt.items() if k != "feature"},
             "counts": m.get("counts") or m.get("inventory"), "current": current, "running": m.get("running", [])}
+
+
+def remember(home: Path, data: dict) -> None:
+    """Keep the next step where a hook reads it without working anything out (core.NEXT)."""
+    try:
+        save(inside(home, NEXT), {"time": now(), "phase": data.get("phase"), "next": data.get("next")})
+    except OSError:
+        pass
 
 
 def report(home: Path, data: dict) -> Path:

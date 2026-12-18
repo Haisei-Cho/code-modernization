@@ -31,7 +31,7 @@ GitHub Copilot CLI を使って、レガシーシステムを**機能単位**で
 │  - sources  : 資料の読み取り、稼働中の旧システムの巡回、照合の補助     │
 │  - flow     : 機能ごとの baseline / migrate / verify / accept と失効 │
 │  - harden   : セキュリティ強化の指摘の検査と記録                      │
-│  - hook     : subagentStop の報告を検査して証拠として保存             │
+│  - hooks    : agent の報告の保存、cm のあとの「次」、実行の終了の通知 │
 │  - proof    : 機能ごとの証明（7 つのチェック項目から判定を計算）、probe│
 │  - guard    : 旧コードの記録（初期設定時の内容と比べて変更を検出）     │
 │  - doctor   : 事前チェック（起動・リセット・テスト・環境変数・権限・ツール）│
@@ -101,7 +101,7 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `packs list/active/check` | 共通 | パックの一覧・有効なパックの表示・仕様に沿っているかの検査 |
 | `detect` / `evidence add` | ② | 検出結果と agent の報告を、実在する位置と照合して証拠にする |
 | `sources documents/crawl/all` | ② | 資料からの候補の抽出、旧システムの GET による巡回 |
-| `hook subagent-stop` | ② | ホストの hook から呼ばれ、agent の報告を自動で検査・保存する |
+| `hook subagent-stop / tool-use / notification` | 随時 | ホストの hook から呼ばれる。agent の報告の検査・保存 / `cm` のコマンドのあとに次の操作を追加 / `--background` の実行の終了を通知 |
 | `harden <ID>` | ⑥ | セキュリティ強化の指摘を、登録済みファイルの実在する行と照合して記録する |
 | `doctor [--run] [--reseal]` | ① | 事前チェックと、旧コードの記録 |
 | `probe <ID>` / `proof <ID>` | ⑤ | ベースラインにない入力での比較 / 証明の計算 |
@@ -240,7 +240,7 @@ G1 で聞くのは**人にしか分からないこと**だけである。新コ�
 |---|---|
 | skill | 入口層とパック層。説明文によって自動で選ばれる。本文は短くし、詳細は `references/` に置く |
 | custom agent | `legacy-analyst`（調査）、`migrator`（実装）、`verifier`（第三者レビュー）。調査系は読み取り専用 |
-| hook | `subagentStop` で、agent の最終回答に含まれる証拠の報告（`"cm": "evidence"` のコードブロック）を `cm hook subagent-stop` が検査して保存する。検査に通らなかった報告は受け付けず、理由を `.modernize/state/hook-log.jsonl` に残す。hook は agent の作業を止めない（失敗しても agent の作業は続く） |
+| hook | `subagentStop` で、agent の最終回答に含まれる証拠の報告（`"cm": "evidence"` のコードブロック）を `cm hook subagent-stop` が検査して保存する。検査に通らなかった報告は受け付けず、理由を `.modernize/state/hook-log.jsonl` に残す。`postToolUse`（シェルのツール）では、`cm` のコマンドのあとに次の操作（`.modernize/state/next.json`。状態を変えたコマンドの終わりに `cm` が書く）か、実行中の処理を待つ指示を `additionalContext` で追加する。`notification`（シェルの終了）では、`--background` で始めた実行のうち、`cm wait` がまだ結果を出していないものの終了を伝える。hook は計算をせず、`cm` が残したファイルを読むだけで、コマンドラインも読み込まない（Python の起動を含めて約 0.1 秒。Windows PowerShell 経由では起動を含めて約 0.4 秒）。失敗しても終了コード 0 で何も出力しない。イベントの JSON は標準入力をそのまま引き継いで渡す（PowerShell のパイプは JSON をコンソールのコードページで変換し、日本語が壊れるため） |
 
 agent が作るのは**提案**だけである。保存する前に `cm` が形式と証拠の位置（ファイルと行）を検査し、通ったものだけを証拠にする。依存関係は両端のモジュールが実在するファイルを指しているかを確認し、確認できないものは除外して理由を残す（PACKS.md「detect.py の出力」）。
 

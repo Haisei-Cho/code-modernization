@@ -13,6 +13,13 @@ if sys.version_info < (3, 14):
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+if sys.argv[1:2] == ["hook"] and len(sys.argv) == 3:  # the agent waits for a hook: no command line to load
+    from pathlib import Path
+
+    from cm.hooks import main as hook  # noqa: E402
+
+    raise SystemExit(hook(sys.argv[2], Path.cwd()))
+
 from cm.cli import main  # noqa: E402
 
 raise SystemExit(main())
