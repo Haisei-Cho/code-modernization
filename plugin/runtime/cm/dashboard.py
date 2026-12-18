@@ -1,5 +1,9 @@
 """The live page: ``cm serve`` shows progress, proof and activity, read from the files on disk (never from memory).
 
+The model is built in a background thread whenever the files it is built from change; a request answers at once with
+the last one built. ``/api/model`` is the summary every view reads; one feature's details and map
+(``/api/feature/<ID>``) and the files and data shared between features (``/api/map``) are sent when a view shows them.
+
 On 127.0.0.1 only, and it answers only to a Host that is the machine itself (a page on another site cannot read it through DNS
 rebinding). Everything the page draws from the model goes in as text, never as markup. Intake and shutdown POST routes
 need the per-run token, a local Origin and a JSON body. Only intake/apply writes project files.
@@ -33,10 +37,12 @@ class LiveServer(ThreadingHTTPServer):
     # On Windows SO_REUSEADDR lets two live servers listen on the same address.
     allow_reuse_address = os.name != "nt"
     watch = None
+    builder = None
 
     def server_close(self) -> None:
-        if self.watch is not None:
-            self.watch.stopping.set()
+        for worker in (self.watch, self.builder):
+            if worker is not None:
+                worker.stop()
         super().server_close()
 
 
@@ -228,6 +234,14 @@ class Watch:
                 self.thread.start()
             return dict(self.facts)
 
+    def peek(self) -> dict:
+        """The facts as far as they are known, without keeping the watcher going (only a page does that)."""
+        with self.lock:
+            return dict(self.facts)
+
+    def stop(self) -> None:
+        self.stopping.set()
+
     def _run(self) -> None:
         up_at = slow_at = float("-inf")
         while not self.stopping.is_set() and time.monotonic() - self.asked < self.IDLE_SECONDS:
@@ -332,6 +346,153 @@ def _build_model(home: Path, facts: dict | None) -> dict:
     return m
 
 
+def _bytes(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False).encode("utf-8")
+
+
+# what the lists need of a feature's comparison; the rest is sent with the feature (/api/feature/<ID>)
+SUMMARY_DETAIL = ("verdict", "accepted", "differenceCount", "scenarioCount")
+
+
+def summary_row(row: dict, files: dict) -> dict:
+    """A feature as the lists show it: its map, modules and comparison details are left out, and counted."""
+    out = {k: v for k, v in row.items() if k not in ("map", "modules", "agentOnly", "detail_ext", "entries")}
+    if "entries" in row:
+        out["entries"] = [{"name": e["name"]} for e in row["entries"]]
+    if "detail_ext" in row:
+        out["detail_ext"] = {k: row["detail_ext"][k] for k in SUMMARY_DETAIL if k in row["detail_ext"]}
+    if row.get("proof"):  # the verdict and each check's state: the reasons are in the feature's details
+        out["proof"] = {**row["proof"], "checks": [{k: c[k] for k in ("id", "name", "status") if k in c}
+                                                    for c in row["proof"].get("checks", [])]}
+    if "map" in row:
+        paths = [x["path"] for x in row["map"]["files"]]
+        out["size"] = {"files": len(paths), "shared": sum(len(files.get(p, {}).get("users", ())) > 1 for p in paths),
+                       "data": len(row["map"]["data"])}
+    return out
+
+
+class Snapshot:
+    """One built model, in the pieces the page asks for: the summary every view reads (``/api/model``), one feature
+    with its details and map (``/api/feature/<ID>``), and the files and data shared between features (``/api/map``).
+    A piece is put together when first asked for and kept with the model it came from."""
+
+    def __init__(self, model: dict) -> None:
+        self.version = model.get("version")
+        rows = model.get("features") or []
+        self.rows = {r["id"]: r for r in rows}
+        self.files = model.get("files") or {}
+        self.edges: dict[str, list[dict]] = {}
+        for e in model.get("edges") or []:
+            self.edges.setdefault(e["from"], []).append(e)
+        if "error" in model:
+            self.body = _bytes({"error": model["error"]})
+        else:
+            # the rows are in the order of work already: the order itself (with its counts) is not drawn
+            brief = {k: v for k, v in model.items() if k not in ("modules", "files", "edges", "features", "order")}
+            self.body = _bytes({**brief, "features": [summary_row(r, self.files) for r in rows], "fileCount": len(self.files)})
+        self.parts: dict[str, bytes | None] = {}
+
+    def file_edges(self, row: dict) -> list[list]:
+        """The feature's module edges joined into file edges; a file edge is the agent's only if every edge behind it is."""
+        pairs: dict[tuple[str, str], bool] = {}
+        for module in row.get("modules") or []:
+            for e in self.edges.get(module, ()):
+                a = e["from"].partition("#")[0]
+                b = e["to"] if e["kind"] in features.DATA else e["to"].partition("#")[0]
+                if a != b:
+                    pairs[(a, b)] = pairs.get((a, b), True) and bool(e.get("agent"))
+        return [[a, b, agent] for (a, b), agent in pairs.items()]
+
+    def feature(self, fid: str) -> bytes | None:
+        key = "feature:" + fid
+        if key not in self.parts:
+            row = self.rows.get(fid)
+            self.parts[key] = None if row is None else _bytes({
+                **row, "version": self.version, "fileEdges": self.file_edges(row),
+                "fileInfo": {x["path"]: self.files[x["path"]] for x in (row.get("map") or {"files": []})["files"]
+                             if x["path"] in self.files}})
+        return self.parts[key]
+
+    def map(self) -> bytes:
+        if "map" not in self.parts:
+            self.parts["map"] = _bytes({
+                "version": self.version, "fileCount": len(self.files),
+                "files": {p: x for p, x in self.files.items() if len(x["users"]) > 1},
+                "data": {fid: r["map"]["data"] for fid, r in self.rows.items() if r.get("map")}})
+        return self.parts["map"]
+
+
+class Builder:
+    """Builds the page's model in a background thread whenever what it is built from changes, so that a request
+    answers at once with the last model built (a large system's model takes seconds). Like the Watch, it runs only while
+    a page keeps asking; it reads the Watch's facts without keeping the Watch going."""
+
+    CHECK_SECONDS, IDLE_SECONDS, FIRST_WAIT = 0.5, 10.0, 30.0
+
+    def __init__(self, home: Path, watch: Watch) -> None:
+        self.home, self.watch = home, watch
+        self.snapshot: Snapshot | None = None
+        self.inputs: str | None = None
+        self.known: dict = {}
+        self.seen: dict = {}
+        self.asked = 0.0
+        self.started = self.finished = 0  # looks at the inputs, counted
+        self.need = 0  # the first look that began after a change saved through the page
+        self.cond = threading.Condition()
+        self.thread: threading.Thread | None = None
+        self.again = threading.Event()
+        self.stopping = threading.Event()
+
+    def changed(self) -> None:
+        """Something was saved through the page: the next answer waits for a model that has it."""
+        with self.cond:
+            self.need = self.started + 1
+            self.inputs = None
+            self.again.set()
+
+    def ask(self) -> Snapshot | None:
+        """The last model built. Only the first request (or one after a change saved through the page) waits for one."""
+        with self.cond:
+            self.asked = time.monotonic()
+            if self.thread is None and not self.stopping.is_set():
+                self.thread = threading.Thread(target=self._run, name="cm-live-model", daemon=True)
+                self.thread.start()
+            self.cond.wait_for(lambda: self.stopping.is_set() or (self.snapshot is not None and self.finished >= self.need),
+                               self.FIRST_WAIT)
+            return self.snapshot
+
+    def stop(self) -> None:
+        self.stopping.set()
+        with self.cond:
+            self.cond.notify_all()
+
+    def _run(self) -> None:
+        while True:
+            with self.cond:  # decided under the lock that ask() starts a thread under: no request waits for a thread that left
+                if self.stopping.is_set() or time.monotonic() - self.asked >= self.IDLE_SECONDS:
+                    self.thread = None
+                    self.cond.notify_all()
+                    return
+                self.started += 1
+                look = self.started
+            facts = self.watch.peek()
+            try:
+                inputs = model_inputs(self.home, facts, self.known)
+                if inputs != self.inputs:
+                    snapshot = Snapshot(build_model(self.home, facts, self.seen))
+                    with self.cond:
+                        self.snapshot, self.inputs = snapshot, inputs
+            except Exception as exc:  # noqa: BLE001 - the thread must not die: the page shows why, and the next look tries again
+                text = str(exc) if isinstance(exc, core.Problem) else f"ライブ画面のモデルを作れませんでした: {exc!r}"
+                with self.cond:
+                    self.snapshot, self.inputs = Snapshot({"error": text}), None
+            with self.cond:
+                self.finished = look
+                self.cond.notify_all()
+            self.again.wait(self.CHECK_SECONDS)
+            self.again.clear()
+
+
 def _home_id(home: Path) -> str:
     return core.digest(os.path.normcase(str(home.resolve())))
 
@@ -371,11 +532,10 @@ def stop(home: Path, port: int | None = None) -> None:
 
 def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
     watch = Watch(home)
+    builder = Builder(home, watch)
     token = secrets.token_urlsafe(24)
-    lock = threading.Lock()
     write_lock = threading.Lock()
     stopping = threading.Event()
-    memo: dict = {"at": 0.0, "body": b"", "version": None, "inputs": None, "known": {}, "seen": {}}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "cm-live"
@@ -432,8 +592,8 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                     if path.endswith("/preview"):
                         return self._json(200, intake.preview(home, form))
                     result = intake.apply(home, form)
-                    memo.update(at=0.0, inputs=None)
                     watch.again.set()
+                    builder.changed()
                     core.event(home, cmd="intake", code=0, note=f"初期設定を保存しました（{result['system']}）")
                     return self._json(200, result)
             except (core.Problem, ValueError) as exc:
@@ -456,27 +616,26 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 return self._json(200, {"token": token, "exists": cfg is not None, "scan": intake.scan(home), "form": form})
             if path == "/healthz":
                 return self._send(200, b"ok", "text/plain")
-            if path == "/api/model":
-                facts = watch.ask()
-                with lock:  # looked at once per second at most, however many tabs are open; built only when it changed
-                    if time.monotonic() - memo["at"] > 1.0:
-                        try:
-                            inputs = model_inputs(home, facts, memo["known"])
-                            if inputs != memo["inputs"]:
-                                m = build_model(home, facts, memo["seen"])
-                                memo.update(body=json.dumps(m, ensure_ascii=False).encode("utf-8"), version=m["version"], inputs=inputs)
-                        except core.Problem as exc:
-                            memo.update(body=json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8"), version=None, inputs=None)
-                        memo["at"] = time.monotonic()
-                    body, version = memo["body"], memo["version"]
-                if version and self.headers.get("If-None-Match") == f'"{version}"':
-                    return self._send(304, b"", "application/json; charset=utf-8", version)  # the page has it already
-                return self._send(200, body, "application/json; charset=utf-8", version)
+            if path in ("/api/model", "/api/map") or path.startswith("/api/feature/"):
+                watch.ask()  # a page is open: keep the slow facts fresh
+                snapshot = builder.ask()
+                if snapshot is None:
+                    return self._json(503, {"error": "ライブ画面のモデルを作成しています。しばらくお待ちください。"})
+                kind = "application/json; charset=utf-8"
+                if path == "/api/map":
+                    return self._send(200, snapshot.map(), kind)
+                if path.startswith("/api/feature/"):
+                    fid = urllib.parse.unquote(path.removeprefix("/api/feature/"))
+                    body = snapshot.feature(fid)
+                    return self._send(200, body, kind) if body is not None else self._json(404, {"error": f"機能が見つかりません: {fid}"})
+                if snapshot.version and self.headers.get("If-None-Match") == f'"{snapshot.version}"':
+                    return self._send(304, b"", kind, snapshot.version)  # the page has it already
+                return self._send(200, snapshot.body, kind, snapshot.version)
             self._send(404, b"not found", "text/plain")
 
     try:
         server = LiveServer(("127.0.0.1", port), Handler)
-        server.watch = watch
+        server.watch, server.builder = watch, builder
         return server
     except OSError as exc:
         if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) != 10048:

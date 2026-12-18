@@ -163,14 +163,25 @@ function warningsCard(f) {
     : null;
 }
 function drawDetail(m) {
-  const f = m.features.find((row) => row.id === featureId);
-  if (!f) {
+  const row = m.features.find((r) => r.id === featureId);
+  if (!row) {
     $('view').replaceChildren(
       div('crumbs', el('a', { href: '#features' }, '機能'), ' › ', featureId || ''),
       card('この機能は一覧にありません', null, el('p', { class: 'mute' }, '機能一覧が変わった可能性があります。')),
     );
     return;
   }
+  const full = part('/api/feature/' + encodeURIComponent(row.id));
+  if (!full || full.error) {
+    $('view').replaceChildren(
+      div('crumbs', el('a', { href: '#features' }, '機能'), ' › ', row.id),
+      div('pageHead', div('', el('h1', null, span('mono id', row.id), row.name)), div('', verdict(row))),
+      full ? unread('機能の詳細', full) : loading('機能の詳細'),
+    );
+    return;
+  }
+  // the summary's row is the newest state; the details (and the reasons of each proof check) come with the feature
+  const f = { ...full, ...row, detail_ext: full.detail_ext, entries: full.entries, proof: full.proof };
   const d = f.detail_ext;
   $('view').replaceChildren(
     div('crumbs', el('a', { href: '#features' }, '機能'), ' › ', f.id),

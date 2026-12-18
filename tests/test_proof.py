@@ -270,7 +270,7 @@ def test_the_live_page_builds_the_model_only_when_something_changed_and_sends_it
     base = f"http://127.0.0.1:{server.server_port}"
 
     def ask(tag=None):
-        time.sleep(1.05)  # the server looks again at most once a second
+        time.sleep(0.6)  # the server looks again twice a second, in the background
         req = urllib.request.Request(base + "/api/model", headers={"If-None-Match": tag} if tag else {})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
@@ -286,7 +286,10 @@ def test_the_live_page_builds_the_model_only_when_something_changed_and_sends_it
         assert ask(tag)[:3] == (304, tag, b"") and ask(tag)[0] == 304 and len(builds) == counted  # nothing changed: not built again
         code_file = ready.root / "modernized/orders/src/OrderController.java"  # registered by F-001
         code_file.write_text("class OrderController { int changed; }" + chr(10), encoding="utf-8")
-        code, new_tag, body = ask(tag)
+        for _ in range(20):
+            code, new_tag, body = ask(tag)
+            if code == 200:
+                break
         row = next(r for r in json.loads(body)["features"] if r["id"] == "F-001")
         assert code == 200 and new_tag != tag and row["stage"] == "migrate" and len(builds) == counted + 1
     finally:

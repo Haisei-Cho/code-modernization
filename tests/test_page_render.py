@@ -28,9 +28,14 @@ MODEL = {"system": "employees", "goal": "G", "version": "v1", "generatedAt": "20
 
 
 def render(tmp_path: Path, model: dict) -> dict:
+    """The page drawn from what the server sends for ``model``: its summary, and each feature and the map when asked."""
     script = re.search(r"<script>(.*)</script>", dashboard.PAGE, re.S).group(1)
     (tmp_path / "page.js").write_text(script, encoding="utf-8")
-    out = subprocess.run(["node", str(Path(__file__).with_name("render_page.mjs")), str(tmp_path / "page.js")], input=json.dumps(model),
+    snapshot = dashboard.Snapshot(model)
+    parts = {"/api/feature/" + fid: json.loads(snapshot.feature(fid)) for fid in snapshot.rows}
+    parts["/api/map"] = json.loads(snapshot.map())
+    sent = {"model": json.loads(snapshot.body), "parts": parts, "withMap": "files" in model}
+    out = subprocess.run(["node", str(Path(__file__).with_name("render_page.mjs")), str(tmp_path / "page.js")], input=json.dumps(sent),
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
@@ -49,6 +54,7 @@ def test_the_page_script_draws_the_model_and_never_as_markup(tmp_path: Path):
     assert drawn["navCount"] == "2" and "この機能は一覧にありません" in drawn["missing"]
     # the page tells the server which model it has; an unchanged model comes back as 304 and nothing is redrawn
     assert drawn["asked"] == [None, '"v1"'] and drawn["unchanged"] is True
+    assert drawn["fetched"] == []  # no view here needed more than the summary
 
 
 def with_map(agent: bool = False) -> dict:
@@ -76,6 +82,10 @@ def with_map(agent: bool = False) -> dict:
 
 def test_a_feature_shows_its_files_by_layer_and_the_pages_share_them(tmp_path: Path):
     drawn = render(tmp_path, with_map())
+    assert "読み込んでいます" in drawn["loading"] and "second" in drawn["loading"]  # the summary's row, until the rest comes
+    # each part is asked for once for this model: the detail when shown, the map once for both the files and the data
+    assert drawn["fetched"] == ["/api/feature/F-002", "/api/map"]
+    assert "2 ファイル · 共有 1" in drawn["features"] and "データ 1" in drawn["features"]
     detail = drawn["detail"]
     for text in ("Edit.java", "Shared.java", "db:ORDERS", "F-001", "端数処理", "new/price", "order/price", "/entry", "入口", "1 段先"):
         assert text in detail, text
