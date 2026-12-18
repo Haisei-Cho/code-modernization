@@ -74,7 +74,7 @@ python -I -X utf8 "../code-modernization/plugin/runtime/run.py" serve --open
 sh "../code-modernization/plugin/bin/cm" serve --open
 ```
 
-既定の URL は [http://127.0.0.1:8765/](http://127.0.0.1:8765/) です。画面は 2 秒ごとに更新されます。
+既定の URL は [http://127.0.0.1:8765/](http://127.0.0.1:8765/) です。`verify` などの長いコマンドの進み具合（実行中のステップ、中断）と、エージェントの直近の操作は、その場で画面の上部に表示されます。機能の一覧と進捗は、ファイルが変わると更新されます。
 
 ### ライブ画面を停止する
 
