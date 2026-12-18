@@ -49,13 +49,15 @@ def model(home: Path, active: list[dict] | None = None) -> dict:
         return {**base, "phase": "discover", "next": {"command": PREFIX + "modernize-discover", "reason": "機能一覧がまだ作成されていません。"}}
     doc = features.load(home)
     g = features.graph(home)
-    problems = features.check(home, doc)
+    problems = features.check(home, doc, g)
     review = features.pending_review(doc)
     proposed = [f for f in doc["features"] if f["status"] == "proposed"]
     if problems or proposed:
         reason = (f"機能一覧に問題があります（{len(problems)} 件）: {problems[0]}" if problems
                   else f"確認が必要な機能が {len(review)} 件、未確定の機能が {len(proposed)} 件あります（確認ポイント G2）。")
-        return {**base, "phase": "discover", "gaps": g["gaps"], "review": [f["id"] for f in review],
+        return {**base, "phase": "discover", "gaps": g["gaps"], "review": [f["id"] for f in review], "problems": problems,
+                "inventory": {"features": len(doc["features"]), "proposed": len(proposed), "review": len(review),
+                           "problems": len(problems), "gaps": len(g["gaps"])},
                 "next": {"command": PREFIX + "modernize-discover", "reason": reason}}
     rows = []
     for f in features.active(doc):
@@ -73,17 +75,35 @@ def model(home: Path, active: list[dict] | None = None) -> dict:
     nxt = {"command": None, "reason": "すべての機能が完了しています。"}
     for item in order:
         r = by_id[item["id"]]
-        nxt = {"command": f"{PREFIX}modernize-{r['stage'] if r['stage'] != 'decide' else 'verify'} {r['id']}",
-               "reason": f"{r['id']} {r['name']}: {r['detail']}（新規モジュール {len(item['new'])}、再利用 {len(item['reused'])}）"}
+        nxt = {"command": f"{PREFIX}modernize-{r['stage'] if r['stage'] != 'decide' else 'verify'} {r['id']}", "feature": r["id"],
+               "reason": f"{r['id']} {r['name']}: {r['detail']}（新規モジュール {item['new']}、再利用 {item['reused']}）"}
         break
     if nxt["command"] is None:  # everything is compared: the next work is whatever the proof still lacks
         for r in rows:
             if r["todo"]:
-                nxt = {"command": f"{PREFIX}modernize-verify {r['id']}", "reason": f"{r['id']} {r['name']}: 検収は完了していますが、証明に不足があります。{r['todo'][0]}"}
+                nxt = {"command": f"{PREFIX}modernize-verify {r['id']}", "feature": r["id"],
+                       "reason": f"{r['id']} {r['name']}: 検収は完了していますが、証明に不足があります。{r['todo'][0]}"}
                 break
     proven = [r for r in rows if (r.get("proof") or {}).get("verdict") == "PROVEN"]
+    stages = {k: sum(1 for r in rows if r["stage"] == k) for k in LABEL}
     return {**base, "phase": "migrate" if order else "finished", "features": rows, "order": order, "gaps": g["gaps"], "next": nxt,
-            "counts": {"total": len(rows), "done": len(done), "proven": len(proven)}}
+            "counts": {"total": len(rows), "done": len(done), "proven": len(proven), "stages": stages, "gaps": len(g["gaps"])}}
+
+
+def brief(m: dict) -> dict:
+    """What the agent needs to go on: the next command, its feature, the counts and what is running. Everything else is
+    in ``--full`` (the live page and REPORT.html read the whole model directly)."""
+    nxt = m["next"]
+    row = next((r for r in m.get("features", []) if r["id"] == nxt.get("feature")), None)
+    current = None
+    if row:
+        current = {k: row[k] for k in ("id", "name", "stage", "detail", "command", "todo") if k in row}
+        if row.get("proof"):
+            current["proof"] = row["proof"]["verdict"]
+    if m.get("phase") == "discover" and m.get("problems"):
+        current = {"problems": m["problems"][:5]}
+    return {"system": m["system"], "phase": m["phase"], "next": {k: v for k, v in nxt.items() if k != "feature"},
+            "counts": m.get("counts") or m.get("inventory"), "current": current, "running": m.get("running", [])}
 
 
 def report(home: Path, data: dict) -> Path:

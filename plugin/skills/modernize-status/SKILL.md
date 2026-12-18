@@ -13,6 +13,6 @@ description: 移行作業のライブ画面を開きたいとき、または「�
 2. `cm report` で `REPORT.html` を更新し、作業フォルダの `REPORT.html` を開くよう案内する（5 秒ごとに自動で再読み込みされる静的なページ）。ライブ画面を希望されたら `cm serve --open` をバックグラウンドで実行する。起動時に表示された URL と、画面左下の「サーバーを停止」で終了できることを伝える。
 3. 次の操作が人の確認（機能一覧、差異）の場合は、何を決めればよいかを 1 文で添える。
 
-機能ごとの**証明**（PROVEN / PARTLY PROVEN / NOT PROVEN）は `cm proof <ID>` で再計算できる。不足がある場合の対処は、`cm status --json` の各機能の `todo` に表示される。
+機能ごとの**証明**（PROVEN / PARTLY PROVEN / NOT PROVEN）は `cm proof <ID>` で再計算できる。不足がある場合の対処は、`cm status --json` の `current.todo`（次の操作の機能）か、`cm proof <ID>` の各項目の `hint` に表示される。すべての機能の一覧は `cm status --full` で出る（長い場合は省略され、全体の保存先が示される）。
 
 状態は、`cm` がディスク上のファイルから毎回計算する。会話の記憶に頼らない。

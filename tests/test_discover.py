@@ -187,7 +187,8 @@ def test_order_starts_with_the_feature_needing_the_fewest_modules_and_reuses_sha
     detected.cm("features", "confirm", "--ids", "F-002")
     steps = detected.cm("features", "order").json()
     assert [s["id"] for s in steps] == ["F-002", "F-001"]
-    assert "legacy/orders/pages/order.jsp" in steps[1]["reused"]
+    # the form class and the JSP are built for F-002 and reused by F-001 (counts: `features show` lists the modules)
+    assert steps[1]["reused"] == 2 and steps[0]["reused"] == 0
 
 
 def test_status_walks_from_intake_to_discovery_to_the_first_baseline(struts_home: Home):
