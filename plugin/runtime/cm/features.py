@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import heapq
+import re
 from pathlib import Path
 
 from . import core, sources
@@ -169,9 +171,9 @@ def derive(home: Path, system: str) -> dict:
     return {"system": system, "features": rows}
 
 
-def check(home: Path, doc: dict) -> list[str]:
+def check(home: Path, doc: dict, g: dict | None = None) -> list[str]:
     """Every problem. A confirmed inventory must claim every entry or exclude it with a reason."""
-    g = graph(home)
+    g = g if g is not None else graph(home)
     problems: list[str] = []
     ids: set[str] = set()
     claimed: dict[str, str] = {}
@@ -236,21 +238,80 @@ def shared(g: dict, doc: dict) -> dict[str, list[str]]:
 
 
 def order(g: dict, doc: dict, skip: set[str] | None = None) -> list[dict]:
-    """Fewest modules not yet built first; the first feature is the pilot. ``skip`` are already finished."""
+    """Fewest modules not yet built first; the first feature is the pilot. ``skip`` are already finished. Each step
+    says how many modules it builds (``new``) and how many it reuses (``reused``); ``cm features show`` lists them.
+
+    Building a feature lowers the count of only the features that share its new modules, so only those are looked at
+    again (a heap with stale entries skipped): the same order as choosing the minimum afresh each time, without
+    comparing every pending feature with everything built so far."""
     skip = skip or set()
-    pending = {f["id"]: (f, set(needs(g, f)["modules"])) for f in active(doc)}
+    mods = {f["id"]: set(closure(g, list(f.get("entries", [])))[0]) for f in active(doc)}
+    names = {f["id"]: f["name"] for f in active(doc)}
     built: set[str] = set()
     for key in skip:
-        if key in pending:
-            built |= pending.pop(key)[1]
+        if key in mods:
+            built |= mods.pop(key)
+    users: dict[str, list[str]] = {}
+    for key, ms in mods.items():
+        for m in ms - built:
+            users.setdefault(m, []).append(key)
+    new = {key: len(ms - built) for key, ms in mods.items()}
+    heap = [(new[key], len(ms), key) for key, ms in mods.items()]
+    heapq.heapify(heap)
+    done: set[str] = set()
     result = []
-    while pending:
-        key = min(pending, key=lambda i: (len(pending[i][1] - built), len(pending[i][1]), i))
-        f, mods = pending.pop(key)
-        result.append({"id": key, "name": f["name"], "new": sorted(mods - built), "reused": sorted(mods & built)})
-        built |= mods
+    while heap:
+        count, total, key = heapq.heappop(heap)
+        if key in done or count != new[key]:
+            continue  # a count that has gone down since
+        done.add(key)
+        fresh = mods[key] - built
+        result.append({"id": key, "name": names[key], "new": len(fresh), "reused": total - len(fresh)})
+        built |= fresh
+        touched = set()
+        for m in fresh:
+            for other in users.get(m, ()):
+                if other not in done:
+                    new[other] -= 1
+                    touched.add(other)
+        for other in touched:
+            heapq.heappush(heap, (new[other], len(mods[other]), other))
     return result
 
 
 def save_doc(home: Path, doc: dict) -> None:
     save(inside(home, FEATURES), doc)
+
+
+# A gap is a sentence from a detector or an agent: where (paths, names, numbers) and what. Taking the where out leaves
+# what kind of gap it is, whatever the technology: the same sentence with other paths is the same kind.
+WHERE = re.compile(r"[\x21-\x7e]+")
+
+
+def gap_kind(text: str) -> str:
+    kind = re.sub(r"…(?:\s*…)+", "…", WHERE.sub("…", text)).strip()
+    return kind[:100] or "…"
+
+
+def gap_summary(gaps: list[str], top: int = 10, examples: int = 3) -> dict:
+    """How many gaps of each kind, the most common kinds first, each with a few of its gaps."""
+    kinds: dict[str, list[str]] = {}
+    for text in gaps:
+        kinds.setdefault(gap_kind(text), []).append(text)
+    rows = sorted(kinds.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+    return {"total": len(gaps), "kinds": [{"kind": "k-" + digest(k)[:6], "text": k, "count": len(v), "examples": v[:examples]}
+                                          for k, v in rows[:top]],
+            **({"otherKinds": len(rows) - top} if len(rows) > top else {})}
+
+
+def gaps_of(g: dict, kind: str | None = None, path: str | None = None, feature: dict | None = None) -> list[str]:
+    """The gaps of one kind (its ``k-`` id or words of its text), that name a path, or that name a file of a feature."""
+    found = g["gaps"]
+    if kind:
+        found = [x for x in found if ("k-" + digest(gap_kind(x))[:6]) == kind or (not kind.startswith("k-") and kind in gap_kind(x))]
+    if path:
+        found = [x for x in found if path in x]
+    if feature is not None:
+        files = {m.partition("#")[0] for m in closure(g, list(feature.get("entries", [])))[0]}
+        found = [x for x in found if any(f in x for f in files)]
+    return found

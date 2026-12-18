@@ -10,7 +10,7 @@ description: 確定済みのベースラインをもとに、1 つの機能を�
 ## 手順
 
 1. 対象の機能を決める（`cm status --json` の `next`）。ベースラインがなければ、先に `modernize-baseline` を行う。
-2. `cm guide migrate` で、パックの置き換えガイドを読む。`cm features show --json` で、必要なモジュール（`modules`）と共有モジュール（`shared`）を確認する。**作成済みのモジュールは再利用し、作り直さない。**
+2. `cm guide migrate` で、パックの置き換えガイドを読む。`cm features show --id <ID> --json` で、必要なモジュール（`modules`）と共有モジュール（`shared`）を確認する。**作成済みのモジュールは再利用し、作り直さない。**
 3. ベースライン（`migration/<ID>/baseline.json` と `observed/`）を読み、旧システムが返したもの（ステータス、リダイレクト、本文）を実装の目標にする。
 4. 新側のプロジェクトがまだなければ作り、**起動・テストのコマンドを登録する**（初期設定では聞いていない）。`cm init --file 新側.json` は同じ `id` のコンポーネントを更新するので、新側の項目だけを書けばよい。
    ```json

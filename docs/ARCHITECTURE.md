@@ -114,7 +114,8 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `verify <ID>` | ⑤ | 新旧を比較し、判定を計算する。差異がなければテストと canary を実行する（ADR 0010） |
 | `wait <ID>` | ③ ⑤ | `--background` で開始した `baseline` / `verify` / `probe` を待ち、その出力と終了コードを返す（ADR 0011） |
 | `accept <ID>` | G3 | 差異ごとの受け入れ（理由は必須） |
-| `status` / `report` | 随時 | 現在の状況と次の操作、`REPORT.html` |
+| `status` / `report` | 随時 | 現在の状況と次の操作（機能ごとの一覧は `--full`）、`REPORT.html` |
+| `gaps` | ② | 検出スクリプトと agent が決められなかった箇所を、種類ごとに数える / 種類・パス・機能で取り出す |
 
 ## 4. 人への確認は 3 か所
 

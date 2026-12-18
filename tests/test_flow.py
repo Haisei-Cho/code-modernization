@@ -64,7 +64,7 @@ def register(home: Home):
 
 
 def stage(home: Home, fid="F-001"):
-    return next(r for r in home.cm("status", "--json").json()["features"] if r["id"] == fid)
+    return next(r for r in home.cm("status", "--json", "--full").json()["features"] if r["id"] == fid)
 
 
 def test_the_baseline_is_stable_when_volatile_values_are_normalised_away(ready: Home):

@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
 import time
 
 from . import assess, dashboard, doctor, env, features, flow, harden, hook, intake, packs, progress, proof, project, quality, sources, status
-from .core import CONFIG, EVIDENCE, Problem, event, inside, read, require, save, take_notes
+from .core import CONFIG, EVIDENCE, STATE, Problem, event, inside, read, require, save, take_notes, write_text
 
 
 def parser() -> argparse.ArgumentParser:
@@ -49,6 +50,8 @@ def parser() -> argparse.ArgumentParser:
     ft.add_argument("op", choices=["derive", "check", "show", "confirm", "order"])
     ft.add_argument("--auto", action="store_true", help="confirm every proposed feature backed by document, code and running system")
     ft.add_argument("--ids", nargs="*", help="confirm these features")
+    ft.add_argument("--id", help="show: this feature only")
+    ft.add_argument("--all", action="store_true", help=f"show / order: every feature (default: the first {SHOWN})")
     ft.add_argument("--json", action="store_true")
     ft.set_defaults(handler=_features)
     background = "start in a process of its own and return at once with the run's id; then `cm wait <ID>`"
@@ -88,7 +91,14 @@ def parser() -> argparse.ArgumentParser:
     hk = sub.add_parser("hook", help="entry point for the host's hooks")
     hk.add_argument("event", choices=["subagent-stop"])
     hk.set_defaults(handler=_hook)
-    add("status", "where things stand and the next command", _status, json="machine-readable output")
+    add("status", "where things stand and the next command", _status, json="machine-readable output",
+        full="every feature (and for --json the whole model)")
+    gp = sub.add_parser("gaps", help="what the detectors and agents could not settle: counts by kind, or the gaps of one kind / path / feature")
+    gp.add_argument("--kind", help="a kind's id (k-...) from the summary, or words of its text")
+    gp.add_argument("--path", help="gaps that name this path (or any part of it)")
+    gp.add_argument("--feature", help="gaps that name a file of this feature")
+    gp.add_argument("--limit", type=int, default=50)
+    gp.set_defaults(handler=_gaps)
     add("report", "rewrite REPORT.html", _report)
     return cli
 
@@ -99,8 +109,68 @@ def data(path: str):
     return result
 
 
+LIMIT = 8192  # bytes of one command's output: what an agent reads into its context
+SHOWN = 20  # features listed when nothing asks for all of them
+_OUT: dict = {"home": None, "cmd": "cm"}
+
+
+def keep_full(text: str, suffix: str) -> str:
+    """Save an output that is too long to print; returns where (Home-relative when the Home is set up)."""
+    home = _OUT["home"]
+    name = f"{_OUT['cmd'].replace(' ', '-')}{suffix}"
+    if home is not None and inside(home, CONFIG).exists():
+        path = inside(home, STATE / "out" / name)
+        write_text(path, text)
+        return path.relative_to(home).as_posix()
+    path = Path(tempfile.gettempdir()) / f"cm-out-{name}"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def _shrink(value, items: int, chars: int, where: str, omitted: dict):
+    if isinstance(value, dict):
+        return {k: _shrink(v, items, chars, f"{where}.{k}" if where else k, omitted) for k, v in value.items()}
+    if isinstance(value, list):
+        if len(value) > items:
+            omitted[where or "items"] = omitted.get(where or "items", 0) + len(value) - items
+        return [_shrink(v, items, chars, f"{where}[]", omitted) for v in value[:items]]
+    if isinstance(value, str) and len(value) > chars:
+        return value[:chars] + "…"
+    return value
+
+
+def fit(value, limit: int = LIMIT) -> str:
+    """The JSON of ``value``; if longer than ``limit`` bytes, the whole of it is saved and what is printed keeps every
+    key but shortens long lists and strings, and says what it left out (``truncated``). Always valid JSON."""
+    text = json.dumps(value, ensure_ascii=False, indent=2)
+    if len(text.encode("utf-8")) <= limit:
+        return text
+    where = keep_full(text, ".json")
+    for items, chars in ((20, 400), (10, 200), (5, 120), (3, 80), (1, 40)):
+        omitted: dict = {}
+        small = _shrink(value, items, chars, "", omitted)
+        note = {"full": where, "omitted": omitted, "note": "出力が長いため省略しました。全体は full のファイルにあります。"}
+        small = {**small, "truncated": note} if isinstance(small, dict) else {"items": small, "truncated": note}
+        shown = json.dumps(small, ensure_ascii=False, indent=2)
+        if len(shown.encode("utf-8")) <= limit:
+            return shown
+    return json.dumps({"truncated": {"full": where, "note": "出力が長いため省略しました。全体は full のファイルにあります。"}}, ensure_ascii=False)
+
+
 def out(value) -> None:
-    print(json.dumps(value, ensure_ascii=False, indent=2))
+    print(fit(value))
+
+
+def say(text: str, limit: int = LIMIT) -> None:
+    """Text output, cut at a line when it is longer than ``limit`` bytes (the whole of it is saved)."""
+    raw = text.encode("utf-8")
+    if len(raw) <= limit:
+        print(text)
+        return
+    where = keep_full(text, ".txt")
+    head = raw[:limit - 200].decode("utf-8", "ignore")
+    head = head[:head.rfind("\n")] if "\n" in head else head
+    print(head + f"\n…（長いため省略しました。全文: {where}）")
 
 
 def refresh(home: Path) -> None:
@@ -160,7 +230,9 @@ def _detect(home, a):
             stats[f"{pack['id']}:{cid}"] = result["stats"]
     require(ran, "実行できる検出スクリプトがありません。有効なパックを確認してください（cm packs active）。")
     refresh(home)
-    out({**count, "gaps": sorted(set(gaps)), **({"stats": stats} if stats else {}), "map": features.health(features.graph(home))})
+    # the gaps by kind, a few of each: an agent reads the ones it is given with `cm gaps --kind`, not all of them here
+    out({**count, "gaps": {**features.gap_summary(sorted(set(gaps))), "more": "cm gaps --kind <kind>"},
+         **({"stats": stats} if stats else {}), "map": features.health(features.graph(home))})
 
 
 def _evidence(home, a):
@@ -195,21 +267,25 @@ def _features(home, a):
         refresh(home)
         print(f"機能の案を {len(doc['features'])} 件作成しました。利用者の目的ごとにまとめて名前を付け、evidence を設定してください。")
         gaps = (read(inside(home, "analysis/sources/discrepancies.json")) or {}).get("gaps", [])
-        for g in gaps[:30]:
+        for g in gaps[:10]:
             print("食い違い: " + g)
+        if len(gaps) > 10:
+            print(f"食い違いはほかに {len(gaps) - 10} 件あります（analysis/sources/discrepancies.json）。")
         return 0
     doc = features.load(home)
     g = features.graph(home)
     if a.op == "check":
-        problems = features.check(home, doc)
-        for p in problems[:50]:
+        problems = features.check(home, doc, g)
+        for p in problems[:20]:
             print(p, file=sys.stderr)
+        if len(problems) > 20:
+            print(f"ほかに {len(problems) - 20} 件あります。", file=sys.stderr)
         if problems:
             return 2
         print(f"機能一覧に問題はありません（機能 {len(doc['features'])} 件）。")
         return 0
     if a.op == "confirm":
-        problems = features.check(home, doc)
+        problems = features.check(home, doc, g)
         require(not problems, "機能一覧に問題があるため確定できません: " + (problems[0] if problems else ""))
         done = features.confirm(doc, a.ids, a.auto)
         features.save_doc(home, doc)
@@ -217,17 +293,36 @@ def _features(home, a):
         out({"confirmed": done, "needsReview": [f["id"] for f in features.pending_review(doc)]})
         return 0
     if a.op == "order":
-        out(features.order(g, doc))
+        steps = features.order(g, doc)
+        out(steps if a.all else steps[:SHOWN])
+        if len(steps) > SHOWN and not a.all:
+            print(f"ほかに {len(steps) - SHOWN} 件あります（すべて: --all）。", file=sys.stderr)
         return 0
+    chosen = doc["features"]
+    if a.id:
+        chosen = [f for f in chosen if f["id"] == a.id]
+        require(chosen, f"機能が見つかりません: {a.id}")
+    elif not a.all:
+        chosen = chosen[:SHOWN]
     shared = features.shared(g, doc)
-    rows = [{**f, **features.needs(g, f), "shared": [m for m in features.needs(g, f)["modules"] if m in shared]} for f in doc["features"]]
+    rows = []
+    for f in chosen:
+        need = features.needs(g, f)
+        rows.append({**f, **need, "shared": [m for m in need["modules"] if m in shared]})
+    mine = {m for r in rows for m in r["shared"]}
+    rest = len(doc["features"]) - len(chosen)
     if a.json:
-        out({"features": rows, "shared": shared, "needsReview": [f["id"] for f in features.pending_review(doc)]})
+        out({"features": rows, "shared": {m: ids for m, ids in shared.items() if m in mine},
+             "needsReview": [f["id"] for f in features.pending_review(doc)], **({"more": rest} if rest else {})})
     else:
+        lines = []
         for r in rows:
             only = len(r["agentOnly"]["modules"])
-            print(f"{r['id']} [{r['status']}/{r['evidence']}] {r['name']} — モジュール {len(r['modules'])}"
-                  + (f"（agent の報告だけによるもの {only}）" if only else "") + f"、共有 {len(r['shared'])}")
+            lines.append(f"{r['id']} [{r['status']}/{r['evidence']}] {r['name']} — モジュール {len(r['modules'])}"
+                         + (f"（agent の報告だけによるもの {only}）" if only else "") + f"、共有 {len(r['shared'])}")
+        if rest:
+            lines.append(f"ほかに {rest} 件あります（すべて: --all、1 件: --id <ID>）。")
+        say("\n".join(lines))
     return 0
 
 
@@ -351,13 +446,44 @@ def _serve(home, a):
 def _status(home, a):
     model = status.model(home)
     if a.json:
-        out(model)
-    else:
-        print(f"システム: {model['system'] or '未設定'}\n次の操作: {model['next']['command']}\n{model['next']['reason']}")
-        for r in model.get("running", []):
-            print(f"実行中: {r['text']}（`cm wait {r['feature']}` で待てます）" if r.get("feature") else f"実行中: {r['text']}")
-        for r in model["features"]:
-            print(f"  {r['id']} {status.LABEL[r['stage']]}: {r['name']}（{r['detail']}）")
+        out(model if a.full else status.brief(model))
+        return 0
+    brief = status.brief(model)
+    lines = [f"システム: {model['system'] or '未設定'}", f"次の操作: {model['next']['command']}", model["next"]["reason"]]
+    counts = model.get("counts") or model.get("inventory") or {}
+    if model.get("inventory"):
+        lines.append(f"機能 {counts['features']} 件（未確定 {counts['proposed']}、確認が必要 {counts['review']}）、"
+                     f"問題 {counts['problems']} 件、調査の gaps {counts['gaps']} 件（`cm gaps`）")
+    elif counts.get("stages") is not None:
+        by_stage = "、".join(f"{status.LABEL[k]} {v}" for k, v in counts["stages"].items() if v)
+        lines.append(f"完了 {counts['done']} / {counts['total']}（証明済み {counts['proven']}）。段階ごと: {by_stage}")
+    current = brief.get("current") or {}
+    for t in current.get("todo", [])[:3]:
+        lines.append(f"  不足: {t}")
+    for p in current.get("problems", []):
+        lines.append(f"  問題: {p}")
+    for r in model.get("running", []):
+        lines.append(f"実行中: {r['text']}（`cm wait {r['feature']}` で待てます）" if r.get("feature") else f"実行中: {r['text']}")
+    if a.full:
+        lines += [f"  {r['id']} {status.LABEL[r['stage']]}: {r['name']}（{r['detail']}）" for r in model["features"]]
+    elif model["features"]:
+        lines.append("機能ごとの一覧: cm status --full")
+    say("\n".join(lines))
+    return 0
+
+
+def _gaps(home, a):
+    g = features.graph(home)
+    feature = None
+    if a.feature:
+        feature = next((f for f in features.load(home)["features"] if f["id"] == a.feature), None)
+        require(feature, f"機能が見つかりません: {a.feature}")
+    if not (a.kind or a.path or feature):
+        out(features.gap_summary(g["gaps"]))
+        return 0
+    found = features.gaps_of(g, a.kind, a.path, feature)
+    limit = max(1, a.limit)
+    out({"total": len(found), "gaps": found[:limit], **({"more": len(found) - limit} if len(found) > limit else {})})
     return 0
 
 
@@ -365,7 +491,7 @@ def _report(home, a):
     print(status.report(home, status.model(home)))
 
 
-QUIET = {"status", "report", "packs", "guide", "serve", "hook", "wait"}
+QUIET = {"status", "report", "packs", "guide", "serve", "hook", "wait", "gaps"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -376,6 +502,7 @@ def main(argv: list[str] | None = None) -> int:
     own = getattr(args, "run", None) if args.cmd in progress.BACKGROUND else None  # set in the process --background started
     later = getattr(args, "background", False)  # this process only starts the run
     tracked = args.cmd in progress.TRACKED and not later
+    _OUT.update(home=home, cmd=args.cmd + (f" {args.op}" if isinstance(getattr(args, "op", None), str) else ""))
     try:
         require(home.is_dir(), f"作業フォルダがありません: {home}")
         env.load(home)
