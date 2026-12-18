@@ -10,7 +10,7 @@ from pathlib import Path
 
 import time
 
-from . import assess, dashboard, doctor, env, features, flow, harden, hook, intake, packs, proof, project, quality, sources, status
+from . import assess, dashboard, doctor, env, features, flow, harden, hook, intake, packs, progress, proof, project, quality, sources, status
 from .core import CONFIG, EVIDENCE, Problem, event, inside, read, require, save, take_notes
 
 
@@ -51,10 +51,12 @@ def parser() -> argparse.ArgumentParser:
     ft.add_argument("--ids", nargs="*", help="confirm these features")
     ft.add_argument("--json", action="store_true")
     ft.set_defaults(handler=_features)
-    add("baseline", "run a feature's scenarios on the legacy system and fix the baseline", _baseline, fid=True,
-        restart="take a new baseline (earlier comparisons become stale)")
+    background = "start in a process of its own and return at once with the run's id; then `cm wait <ID>`"
+    runs = [add("baseline", "run a feature's scenarios on the legacy system and fix the baseline", _baseline, fid=True,
+                restart="take a new baseline (earlier comparisons become stale)", background=background)]
     add("migrate", "register the new code a feature was built in", _migrate, fid=True, file=True)
-    add("verify", "run the new system and compare with the baseline", _verify, fid=True)
+    runs.append(add("verify", "run the new system, compare with the baseline, then (nothing different) the tests and the canary",
+                    _verify, fid=True, background=background, no_canary="this time, run the tests without the canary"))
     add("accept", "gate G3: accept differences, each with a reason", _accept, fid=True, file=True)
     so = sub.add_parser("sources", help="read the documents and crawl the running legacy system (2 of the 3 sources of the inventory)")
     so.add_argument("op", choices=["documents", "crawl", "all"])
@@ -66,7 +68,15 @@ def parser() -> argparse.ArgumentParser:
     dr.add_argument("--reseal", action="store_true", help="accept the legacy code as it is now (a person's decision: the change was intended)")
     dr.set_defaults(handler=_doctor)
     add("assess", "size, entries, modules and hotspots of the system (analysis/assessment.json)", _assess)
-    add("probe", "compare old and new on inputs that were not in the baseline (the old system is the oracle)", _probe, fid=True, file=True)
+    runs.append(add("probe", "compare old and new on inputs that were not in the baseline (the old system is the oracle)", _probe,
+                    fid=True, file=True, background=background))
+    for p in runs:
+        p.add_argument("--run", help=argparse.SUPPRESS)  # set by --background for the process it starts
+    wt = sub.add_parser("wait", help="wait for a run started with --background: its progress, then its output and exit code")
+    wt.add_argument("id")
+    wt.add_argument("--run", help="the run's id (default: the feature's latest run)")
+    wt.add_argument("--timeout", type=float, default=540.0, help="seconds to wait (default 540); exit code 4 if it still runs")
+    wt.set_defaults(handler=_wait)
     add("proof", "recompute a feature's proof (PROVEN / PARTLY PROVEN / NOT PROVEN) from the files", _proof, fid=True)
     sv = sub.add_parser("serve", help="the live page: progress, proof and activity, refreshed every 2 seconds")
     sv.add_argument("--port", type=int, help="起動時の既定は 8765。停止時は最後に起動したポート")
@@ -135,19 +145,19 @@ def _detect(home, a):
     gaps: list[str] = []
     stats: dict[str, dict] = {}
     ran = 0
-    for pack in packs.resolve(home, cfg):
-        if pack["side"] != "legacy" or not (pack.get("tools") or {}).get("detect"):
-            continue
-        for cid in pack["components"]:
-            result = packs.run_detect(home, cfg, pack, project.component(cfg, cid))
-            save(inside(home, EVIDENCE / f"detect-{cid}-{pack['id']}.json"), result)
-            ran += 1
-            count["entries"] += len(result["entries"])
-            count["edges"] += len(result["edges"])
-            count["rejected"] += len(result["rejected"])
-            gaps += result["gaps"]
-            if result.get("stats"):
-                stats[f"{pack['id']}:{cid}"] = result["stats"]
+    jobs = [(pack, cid) for pack in packs.resolve(home, cfg) if pack["side"] == "legacy" and (pack.get("tools") or {}).get("detect")
+            for cid in pack["components"]]
+    for n, (pack, cid) in enumerate(jobs, 1):
+        progress.step("detect", f"検出（{pack['id']} / {cid}）", n, len(jobs))
+        result = packs.run_detect(home, cfg, pack, project.component(cfg, cid))
+        save(inside(home, EVIDENCE / f"detect-{cid}-{pack['id']}.json"), result)
+        ran += 1
+        count["entries"] += len(result["entries"])
+        count["edges"] += len(result["edges"])
+        count["rejected"] += len(result["rejected"])
+        gaps += result["gaps"]
+        if result.get("stats"):
+            stats[f"{pack['id']}:{cid}"] = result["stats"]
     require(ran, "実行できる検出スクリプトがありません。有効なパックを確認してください（cm packs active）。")
     refresh(home)
     out({**count, "gaps": sorted(set(gaps)), **({"stats": stats} if stats else {}), "map": features.health(features.graph(home))})
@@ -221,9 +231,18 @@ def _features(home, a):
     return 0
 
 
+def _background(home, a, args: list[str]):
+    project.load(home)  # a missing or broken configuration is said here, not in a process nobody watches
+    out(progress.spawn(home, a.cmd, a.id, args))
+    return 0
+
+
 def _baseline(home, a):
+    if a.background:
+        return _background(home, a, ["--restart"] if a.restart else [])
     record = flow.baseline(home, project.load(home), a.id, a.restart)
     refresh(home)
+    progress.summary("確定" if record["usable"] else f"揺れ {len(record['drift'])} 件")
     out({"feature": a.id, "usable": record["usable"], "drift": record["drift"]})
     return 0 if record["usable"] else 1
 
@@ -236,10 +255,14 @@ def _migrate(home, a):
 
 
 def _verify(home, a):
-    result = flow.verify(home, project.load(home), a.id)
+    if a.background:
+        return _background(home, a, ["--no-canary"] if a.no_canary else [])
+    result = flow.verify(home, project.load(home), a.id, canary=not a.no_canary)
     refresh(home)
-    out({k: result[k] for k in ("feature", "verdict", "tests", "warnings", "differences")})
-    return 0 if result["verdict"] == "PASS" else 1
+    n = len(result["differences"])
+    progress.summary("PASS" if not n else f"DIFFERENCES {n}" + ("（受け入れ済み）" if result.get("accepted") else ""))
+    out({k: result[k] for k in ("feature", "verdict", "accepted", "testsSkipped", "tests", "warnings", "differences") if k in result})
+    return 0 if result["verdict"] == "PASS" or result.get("accepted") else 1
 
 
 def _accept(home, a):
@@ -292,12 +315,16 @@ def _assess(home, a):
 
 
 def _probe(home, a):
+    if a.background:
+        require(a.file != "-", "--background では --file にファイルを指定してください（標準入力は使えません）。")
+        return _background(home, a, ["--file", str(Path(a.file).resolve())])
     cfg = project.load(home)
     record = proof.probe(home, cfg, a.id, data(a.file))
     proof.refresh(home, cfg, a.id)
     refresh(home)
     from .core import note
     note(f"{a.id}: 新しい入力で {record['steps']} ステップ、差異 {len(record['differences'])} 件")
+    progress.summary(f"{record['steps']} ステップ、差異 {len(record['differences'])} 件")
     out({"feature": a.id, "steps": record["steps"], "differences": record["differences"], "needs": proof.PROBE_MIN})
     return 0 if not record["differences"] else 1
 
@@ -308,6 +335,10 @@ def _proof(home, a):
     refresh(home)
     out({"feature": a.id, "verdict": record["verdict"], "checks": [{k: c[k] for k in ("name", "status", "detail", "hint") if k in c} for c in record["checks"]]})
     return 0 if record["verdict"] == "PROVEN" else 1
+
+
+def _wait(home, a):
+    return progress.wait(home, a.id, a.run, a.timeout)
 
 
 def _serve(home, a):
@@ -323,6 +354,8 @@ def _status(home, a):
         out(model)
     else:
         print(f"システム: {model['system'] or '未設定'}\n次の操作: {model['next']['command']}\n{model['next']['reason']}")
+        for r in model.get("running", []):
+            print(f"実行中: {r['text']}（`cm wait {r['feature']}` で待てます）" if r.get("feature") else f"実行中: {r['text']}")
         for r in model["features"]:
             print(f"  {r['id']} {status.LABEL[r['stage']]}: {r['name']}（{r['detail']}）")
     return 0
@@ -332,7 +365,7 @@ def _report(home, a):
     print(status.report(home, status.model(home)))
 
 
-QUIET = {"status", "report", "packs", "guide", "serve", "hook"}
+QUIET = {"status", "report", "packs", "guide", "serve", "hook", "wait"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -340,18 +373,31 @@ def main(argv: list[str] | None = None) -> int:
     home = Path(args.home).resolve()
     started = time.monotonic()
     code, error = 0, None
+    own = getattr(args, "run", None) if args.cmd in progress.BACKGROUND else None  # set in the process --background started
+    later = getattr(args, "background", False)  # this process only starts the run
+    tracked = args.cmd in progress.TRACKED and not later
     try:
         require(home.is_dir(), f"作業フォルダがありません: {home}")
         env.load(home)
-        quality.recover(home)  # a canary interrupted half-way left a changed file: put it back first
+        quality.recover(home, own)  # a canary interrupted half-way left a changed file: put it back first
+        if args.cmd in progress.EXCLUSIVE and not later:
+            progress.ensure_idle(home, own)
+        if tracked and inside(home, CONFIG).exists():
+            progress.begin(home, args.cmd, getattr(args, "id", None), own)
         code = args.handler(home, args) or 0
     except Problem as exc:
         print(str(exc), file=sys.stderr)
         code, error = 2, str(exc)
+    except BaseException as exc:  # the run's record must still say that it ended, and how
+        progress.finish(130 if isinstance(exc, KeyboardInterrupt) else 2, f"予期しないエラー: {exc!r}")
+        raise
     if args.cmd not in QUIET and home.is_dir() and inside(home, CONFIG).exists():
         sub = getattr(args, "op", None)
+        run = progress.current()
         event(home, cmd=args.cmd + (f" {sub}" if sub else ""), id=getattr(args, "id", None), code=code,
-              ms=int((time.monotonic() - started) * 1000), note=take_notes() or None, error=error)
+              ms=int((time.monotonic() - started) * 1000), note=take_notes() or None, error=error,
+              **({"run": run.id} if run else {}))
     else:
         take_notes()
+    progress.finish(code, error)
     return code

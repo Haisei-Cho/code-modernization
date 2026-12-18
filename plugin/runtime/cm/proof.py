@@ -47,7 +47,10 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
 
     # 1 the new system's own tests ran
     tests = result.get("tests") or {}
-    if not tests:
+    again = "差異を直すか受け入れたあと、`cm verify` をもう一度実行してください（受け入れた差異は、同じ差異であればそのまま有効です）"
+    if result.get("testsSkipped"):
+        add("tests", "新システムのテストが実行された", "gap", "差異があったため、テストは実行していません。", again)
+    elif not tests:
         add("tests", "新システムのテストが実行された", "gap", "commands.test が登録されていないため、テストは実行されていません。")
     else:
         counted = [r for r in tests.values() if isinstance(r, dict) and r.get("tests")]
@@ -72,11 +75,11 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
     #   different writes are not the same behaviour
     state = flow.stage(home, cfg, g, f)
     diffs = result["differences"]
-    accepted = read(base / flow.ACCEPTANCE)
+    accepted = flow.acceptance(base, result)
     unseen = unseen_data(before, result, docs[0])
     if state["stage"] not in ("done", "decide"):
         add("same", "ベースラインと同じ振る舞い", "gap", "比較が最新ではありません: " + state["detail"])
-    elif diffs and not (accepted and accepted["result"] == digest(result)):
+    elif diffs and not accepted:
         add("same", "ベースラインと同じ振る舞い", "fail", f"差異 {len(diffs)} 件が未解決です。")
     elif unseen:
         add("same", "ベースラインと同じ振る舞い", "gap",
@@ -85,7 +88,7 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
             "ベースラインを取り直して（`cm baseline --restart`）、もう一度比較してください")
     elif not diffs:
         add("same", "ベースラインと同じ振る舞い", "pass", "旧システムのベースラインとの差異はありません。")
-    elif accepted and accepted["result"] == digest(result):
+    elif accepted:
         add("same", "ベースラインと同じ振る舞い", "pass", f"差異 {len(diffs)} 件は、理由を記録したうえで受け入れ済みです（acceptance.json）。")
 
     # 4 fresh inputs: legacy and new run on inputs nobody used for the baseline
@@ -106,9 +109,14 @@ def compute(home: Path, cfg: dict, fid: str) -> dict | None:
     name = "テストが失敗を検出できる（canary）"
     runs = [r for r in tests.values() if isinstance(r, dict) and r.get("canary") != "skipped"]
     missed = [m for r in runs for m in r.get("mutants", []) if m.get("result") == "survived"]
-    if not runs:
+    if result.get("testsSkipped"):
+        add("canary", name, "gap", "差異があったため、canary は実行していません。", again)
+    elif not runs:
         add("canary", name, "gap", "この機能の実装があるコンポーネントで、新システムのテストが実行されていないため、確認できません。",
             "modernize-migrate で commands.test を登録してください")
+    elif any(r.get("canary") == "off" for r in runs):
+        add("canary", name, "gap", "canary を実行していません（config の canary: off、または --no-canary）。",
+            "新側のコンポーネントの canary を final に戻すか外して、--no-canary を付けずに `cm verify` を実行してください")
     elif all(r.get("canary") == "detected" for r in runs):
         n = sum(len(r.get("mutants", [])) for r in runs)
         add("canary", name, "pass", f"この機能の実装を {n} か所意図的に変えると、いずれもテストが失敗しました（変えた箇所は元に戻しました）。")
@@ -168,7 +176,7 @@ def current(home: Path, fid: str) -> dict | None:
 def probe(home: Path, cfg: dict, fid: str, doc: dict) -> dict:
     """Run extra scenarios on the legacy system and on the new one and compare them directly. The legacy system is the
     oracle: no baseline is needed for inputs that did not exist when the baseline was taken."""
-    from . import observe, packs
+    from . import observe, packs, progress
     f = flow.feature(home, fid)
     base = flow.folder(home, fid)
     impl = read(base / flow.IMPLEMENTATION)
@@ -183,11 +191,12 @@ def probe(home: Path, cfg: dict, fid: str, doc: dict) -> dict:
     run = uuid.uuid4().hex[:8]
     folder = base / "observed"
     with observe.running(home, cfg, "legacy"), observe.running(home, cfg, "target"):
-        first = observe.capture(home, cfg, items, active, "legacy", folder, f"probe-legacy-{run}-1", expect_strict=True)
-        second = observe.capture(home, cfg, items, active, "legacy", folder, f"probe-legacy-{run}-2", expect_strict=False)
+        first = observe.capture(home, cfg, items, active, "legacy", folder, f"probe-legacy-{run}-1", expect_strict=True, label="旧 1 回目")
+        second = observe.capture(home, cfg, items, active, "legacy", folder, f"probe-legacy-{run}-2", expect_strict=False, label="旧 2 回目")
         drift = observe.differences(first, second, folder, folder)
         require(not drift, "旧システムの出力に揺れがあります（" + (f"{len(drift)} 件: {drift[0]['path']}" if drift else "") + "）。シナリオの normalize で正規化してから再実行してください。")
-        after = observe.capture(home, cfg, items, active, "target", folder, f"probe-target-{run}", expect_strict=False)
+        after = observe.capture(home, cfg, items, active, "target", folder, f"probe-target-{run}", expect_strict=False, label="新")
+    progress.step("compare", "旧と新を比較")
     diffs = observe.differences(first, after, folder, folder)
     record = {"feature": fid, "implementation": digest(impl["files"]), "scenarios": flow.executed(doc), "steps": _step_count(items),
               "differences": diffs, "time": now()}

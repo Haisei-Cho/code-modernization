@@ -365,6 +365,8 @@ def test_dashboard_shows_g3_reasons_only_for_the_current_comparison(ready: Home,
     assert row["stage"] == "decide" and row["detail_ext"]["differenceCount"] == len(diffs)
     decisions = [{"path": d["path"], "reason": f"確認済み {i}"} for i, d in enumerate(diffs)]
     assert ready.cm("accept", "F-001", "--file", "-", stdin=json.dumps(decisions)).code == 0
+    assert current()["stage"] == "verify"  # decided; the tests run with the next comparison
+    assert ready.cm("verify", "F-001").code == 0
     row = current()
     assert row["stage"] == "done"
     assert [d["reason"] for d in row["detail_ext"]["differences"]] == [d["reason"] for d in decisions]

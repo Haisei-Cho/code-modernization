@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from . import features, flow, harden, packs, project, proof
+from . import features, flow, harden, packs, progress, project, proof
 from .core import CONFIG, EVIDENCE, FEATURES, Problem, inside, read, write_text
 
 PREFIX = "/code-modernization:"
@@ -38,7 +38,9 @@ def model(home: Path, active: list[dict] | None = None) -> dict:
     cfg = project.load(home)
     if active is None:
         active = [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in packs.resolve(home, cfg)]
-    base = {"system": cfg["system"], "active": active, "features": []}
+    base = {"system": cfg["system"], "active": active, "features": [],
+            "running": [{"run": r["run"], "cmd": r.get("cmd"), "feature": r.get("feature"), "text": progress.describe(r)}
+                        for r in progress.active(home)]}
     evidence = inside(home, EVIDENCE)
     if not (evidence.is_dir() and any(evidence.glob("*.json"))):
         return {**base, "phase": "discover", "next": {"command": PREFIX + "modernize-discover",
