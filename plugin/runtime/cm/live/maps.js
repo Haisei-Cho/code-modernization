@@ -1,7 +1,8 @@
 // The map at the grain a person reads it: files (not every method in them) and the data they read and write.
 const AGENT_NOTE = '橙色の点線・枠: agent の報告だけによる依存関係（パックの検出スクリプトでは確かめられていない）';
-const usersOf = (path) => model.files?.[path]?.users || [];
-const linesOf = (path) => model.files?.[path]?.lines;
+// f is a feature as /api/feature/<ID> sends it: with its map, its file edges and who else uses each of its files
+const usersOf = (f, path) => f.fileInfo?.[path]?.users || [];
+const linesOf = (f, path) => f.fileInfo?.[path]?.lines;
 const kindOf = (path) => {
   const name = fileName(path),
     dot = name.lastIndexOf('.');
@@ -10,20 +11,6 @@ const kindOf = (path) => {
 const COLUMN = 14; // nodes drawn per column; the rest are in the list below the diagram
 let focusNode = null;
 
-// The feature's module edges joined into file edges. A file edge is the agent's only if every edge behind it is.
-function fileEdges(f) {
-  const mods = new Set(f.modules || []),
-    pairs = new Map();
-  for (const e of model.edges || []) {
-    if (!mods.has(e.from)) continue;
-    const a = e.from.split('#')[0],
-      b = ['read', 'write'].includes(e.kind) ? e.to : e.to.split('#')[0];
-    if (a === b) continue;
-    const key = a + '\n' + b;
-    pairs.set(key, (pairs.has(key) ? pairs.get(key) : true) && !!e.agent);
-  }
-  return [...pairs].map(([key, agent]) => [...key.split('\n'), agent]);
-}
 
 // Columns of nodes, left to right, with curves between them. Positions are computed here; ids are only Map keys.
 function diagram(columns, edges) {
@@ -79,7 +66,7 @@ function diagram(columns, edges) {
 }
 
 function fileNode(f, item, agentFiles) {
-  const n = usersOf(item.path).length;
+  const n = usersOf(f, item.path).length;
   const agent = agentFiles.has(item.path);
   return {
     id: item.path,
@@ -95,7 +82,7 @@ function fileNode(f, item, agentFiles) {
         title:
           item.path +
           (item.parts.length ? '\n使う部分: ' + item.parts.join('、') : '') +
-          (n > 1 ? '\n' + n + ' 機能が使う: ' + usersOf(item.path).join(' ') : '') +
+          (n > 1 ? '\n' + n + ' 機能が使う: ' + usersOf(f, item.path).join(' ') : '') +
           (agent ? '\nagent の報告だけでこの機能に含まれています' : ''),
         onclick: () => {
           focusNode = focusNode === item.path ? null : item.path;
@@ -105,7 +92,7 @@ function fileNode(f, item, agentFiles) {
       bold(fileName(item.path)),
       small(
         (item.parts.length ? item.parts.length + ' か所' : 'ファイル全体') +
-          (linesOf(item.path) != null ? ' · ' + num(linesOf(item.path)) + ' 行' : '') +
+          (linesOf(f, item.path) != null ? ' · ' + num(linesOf(f, item.path)) + ' 行' : '') +
           (n > 1 ? ' · ' + n + ' 機能' : ''),
       ),
     ),
@@ -117,7 +104,7 @@ function modeBadge(mode, agent) {
 function dependencyCard(f) {
   const map = f.map || { files: [], data: [] };
   const agentFiles = new Set(map.files.filter((x) => x.agent).map((x) => x.path));
-  const shared = map.files.filter((x) => usersOf(x.path).length > 1).length;
+  const shared = map.files.filter((x) => usersOf(f, x.path).length > 1).length;
   const layers = new Map();
   for (const item of map.files) {
     const key = item.layer ?? -1;
@@ -146,9 +133,10 @@ function dependencyCard(f) {
         ),
       })),
     });
-  const drawn = map.files.length ? diagram(columns, fileEdges(f)) : null;
+  // file edges (the feature's module edges joined by file; one is the agent's only if every edge behind it is)
+  const drawn = map.files.length ? diagram(columns, f.fileEdges || []) : null;
   const others = (path) =>
-    usersOf(path)
+    usersOf(f, path)
       .filter((id) => id !== f.id)
       .map((id) => model.features.find((row) => row.id === id))
       .filter(Boolean);
@@ -192,7 +180,7 @@ function dependencyCard(f) {
                       ),
                       el('td', { class: 'num' }, x.layer ?? '—'),
                       el('td', { class: 'mono mute' }, x.parts.join('、') || 'ファイル全体'),
-                      el('td', { class: 'num' }, linesOf(x.path) != null ? num(linesOf(x.path)) : '—'),
+                      el('td', { class: 'num' }, linesOf(f, x.path) != null ? num(linesOf(f, x.path)) : '—'),
                       el('td', null, others(x.path).length ? others(x.path).flatMap((row, i) => [i ? ' ' : '', link(row)]) : '—'),
                     ),
                   ),
@@ -254,10 +242,14 @@ function userBar(ids, max) {
   );
 }
 function fillFiles(m) {
-  const all = Object.entries(m.files || {});
+  const mp = part('/api/map');
+  if (!mp || mp.error) {
+    filesBody.replaceChildren(mp ? unread('共有ファイル', mp) : loading('共有ファイル'));
+    return;
+  }
   const total = m.features.length;
   const q = ui.files.trim().toLowerCase();
-  const shared = all.filter(([, x]) => x.users.length > 1);
+  const shared = Object.entries(mp.files);
   const everywhere = shared.filter(([, x]) => total > 1 && x.users.length === total).length;
   const rows = shared
     .filter(([p, x]) => (!ui.common || x.users.length < total) && (!q || p.toLowerCase().includes(q)))
@@ -268,11 +260,11 @@ function fillFiles(m) {
   filesBody.replaceChildren(
     div(
       'stats',
-      div('stat', small('入口からたどれる旧側のファイル'), bold(num(all.length))),
+      div('stat', small('入口からたどれる旧側のファイル'), bold(num(mp.fileCount))),
       div('stat', small('複数の機能が使う'), bold(num(shared.length))),
       div('stat', small('すべての機能が使う'), bold(num(everywhere))),
     ),
-    all.length
+    mp.fileCount
       ? div(
           'tableWrap',
           el(
@@ -354,10 +346,16 @@ function drawData(m) {
   fillData(m);
 }
 function fillData(m) {
+  const mp = part('/api/map');
+  if (!mp || mp.error) {
+    dataBody.replaceChildren(mp ? unread('データ', mp) : loading('データ'));
+    return;
+  }
+  const dataOf = (f) => mp.data[f.id] || [];
   const q = ui.data.trim().toLowerCase();
   const use = new Map();
   for (const f of m.features)
-    for (const r of f.map?.data || []) {
+    for (const r of dataOf(f)) {
       const u = use.get(r.id) || { read: 0, write: 0 };
       if (r.mode.includes('R')) u.read++;
       if (r.mode.includes('W')) u.write++;
@@ -367,7 +365,7 @@ function fillData(m) {
   const matchRes = q && resources.some((r) => r.toLowerCase().includes(q));
   if (matchRes) resources = resources.filter((r) => r.toLowerCase().includes(q));
   const rows = m.features.filter((f) => {
-    const data = f.map?.data || [];
+    const data = dataOf(f);
     if (ui.writes && !data.some((r) => r.mode.includes('W'))) return false;
     if (!q) return true;
     if (matchRes) return data.some((r) => resources.includes(r.id));
@@ -377,13 +375,13 @@ function fillData(m) {
     dataBody.replaceChildren(card('まだありません', null, el('p', { class: 'mute' }, 'データの読み書きは、まだどの機能からも見つかっていません。')));
     return;
   }
-  const agentSeen = m.features.some((f) => (f.map?.data || []).some((r) => r.agent));
+  const agentSeen = m.features.some((f) => dataOf(f).some((r) => r.agent));
   dataBody.replaceChildren(
     div(
       'stats',
       div('stat', small('テーブル・外部リソース'), bold(num(use.size))),
-      div('stat', small('書き込む機能'), bold(num(m.features.filter((f) => (f.map?.data || []).some((r) => r.mode.includes('W'))).length))),
-      div('stat', small('データに触れない機能'), bold(num(m.features.filter((f) => !(f.map?.data || []).length).length))),
+      div('stat', small('書き込む機能'), bold(num(m.features.filter((f) => dataOf(f).some((r) => r.mode.includes('W'))).length))),
+      div('stat', small('データに触れない機能'), bold(num(m.features.filter((f) => !dataOf(f).length).length))),
     ),
     div(
       'tableWrap crudWrap',
@@ -404,7 +402,7 @@ function fillData(m) {
           'tbody',
           null,
           rows.map((f) => {
-            const modes = new Map((f.map?.data || []).map((r) => [r.id, r]));
+            const modes = new Map(dataOf(f).map((r) => [r.id, r]));
             return el(
               'tr',
               null,

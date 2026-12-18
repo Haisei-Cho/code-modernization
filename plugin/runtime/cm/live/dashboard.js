@@ -18,6 +18,30 @@ let model,
 // What the person typed or picked stays across the 2-second refreshes.
 const ui = { stage: 'all', query: '', files: '', common: false, data: '', writes: false };
 
+// The model is a summary. A view that shows more (one feature's details and map, the files and data features share)
+// asks for it when drawn, once per model version; until it comes, the last one (or nothing) is shown.
+const parts = new Map();
+function part(url) {
+  const have = parts.get(url);
+  if (have && (have.version === model.version || have.loading)) return have.data;
+  const asked = model.version;
+  parts.set(url, { version: have?.version, data: have?.data ?? null, loading: true });
+  fetch(url, { cache: 'no-store' })
+    .then(async (r) => {
+      const d = JSON.parse(await r.text());
+      if (!r.ok || d.error) throw new Error(d.error || String(r.status));
+      return d;
+    })
+    .catch((err) => ({ error: err.message }))
+    .then((d) => {
+      parts.set(url, { version: asked, data: d });
+      if (model && !stopping) render();
+    });
+  return have?.data ?? null;
+}
+const loading = (title) => card(title, null, el('p', { class: 'mute' }, '読み込んでいます…'));
+const unread = (title, d) => card(title, null, el('p', { class: 'mute' }, '読み込めませんでした: ' + d.error));
+
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -77,7 +101,7 @@ function dots(f) {
     'dots',
     Array.from({ length: 7 }, (_, i) => {
       const k = f.proof?.checks[i];
-      return el('i', { class: k?.status || '', title: k ? i + 1 + ' ' + k.name + ' · ' + k.detail : '未計算' });
+      return el('i', { class: k?.status || '', title: k ? i + 1 + ' ' + k.name + ' · ' + (k.detail || CHECK[k.status]?.[2] || k.status) : '未計算' });
     }),
   );
 }
@@ -391,8 +415,7 @@ function fillFeatures(m) {
           null,
           rows.length
             ? rows.map(([f, n]) => {
-                const map = f.map || { files: [], data: [] };
-                const shared = map.files.filter((x) => (model.files?.[x.path]?.users.length || 0) > 1).length;
+                const size = f.size || { files: 0, shared: 0, data: 0 };
                 const first = (f.entries || [])[0];
                 return el(
                   'tr',
@@ -410,8 +433,8 @@ function fillFeatures(m) {
                   el(
                     'td',
                     { class: 'mute' },
-                    div('', map.files.length + ' ファイル · 共有 ' + shared),
-                    div('', 'データ ' + map.data.length),
+                    div('', size.files + ' ファイル · 共有 ' + size.shared),
+                    div('', 'データ ' + size.data),
                   ),
                   el('td', { class: 'actions' }, f.command ? copyBtn(f.command) : null),
                 );
