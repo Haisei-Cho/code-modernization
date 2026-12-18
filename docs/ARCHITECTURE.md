@@ -115,6 +115,7 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `wait <ID>` | ③ ⑤ | `--background` で開始した `baseline` / `verify` / `probe` を待ち、その出力と終了コードを返す（ADR 0011） |
 | `accept <ID>` | G3 | 差異ごとの受け入れ（理由は必須） |
 | `status` / `report` | 随時 | 現在の状況と次の操作（機能ごとの一覧は `--full`）、`REPORT.html` |
+| `features groups` / `features group` | ② | 入口をフォルダ（または URL の先頭）ごとにまとめた一覧（agent の担当の手がかり）/ 入口を機能にまとめる・除外する（evidence は元の案の出典から計算する。`features.json` を手で編集しない） |
 | `gaps` | ② | 検出スクリプトと agent が決められなかった箇所を、種類ごとに数える / 種類・パス・機能で取り出す |
 
 ## 4. 人への確認は 3 か所
