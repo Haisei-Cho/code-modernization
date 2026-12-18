@@ -315,3 +315,116 @@ def gaps_of(g: dict, kind: str | None = None, path: str | None = None, feature: 
         files = {m.partition("#")[0] for m in closure(g, list(feature.get("entries", [])))[0]}
         found = [x for x in found if any(f in x for f in files)]
     return found
+
+
+# ---- grouping entries into features --------------------------------------------------------------------------------
+# A feature is what a user sets out to do; it may have several entries. The groups below are only where to start: the
+# entries that sit together (in one folder of the code, or under one first segment of the URL). Nothing here knows a
+# technology: only the shape of the path counts.
+BY = ("folder", "url")
+
+
+def area(entry: dict, by: str = "folder") -> str:
+    if by == "url":
+        url = sources.entry_url(entry)
+        if url:
+            first = url.split("?")[0].strip("/").split("/")[0]
+            return "/" + first.rsplit(".", 1)[0] if first else "/"
+    path = str(entry.get("path") or entry.get("module", "")).partition("#")[0]
+    return path.rsplit("/", 1)[0] if "/" in path else "."
+
+
+def groups(g: dict, doc: dict, by: str = "folder") -> list[dict]:
+    """The entries by area, the largest areas first: each with its entries, the features that hold them now, and the
+    gaps that name its folder (an area is what one legacy-analyst can be given)."""
+    owner = {i: f["id"] for f in doc.get("features", []) for i in f.get("entries", [])}
+    found: dict[str, list[str]] = {}
+    for i, e in sorted(g["entries"].items()):
+        found.setdefault(area(e, by), []).append(i)
+    out = []
+    for key, ids in found.items():
+        folders = {area(g["entries"][i], "folder") for i in ids}
+        out.append({"key": key, "entries": ids, "names": [str(g["entries"][i].get("name") or i) for i in ids],
+                    "features": sorted({owner[i] for i in ids if i in owner}),
+                    "gaps": sum(1 for x in g["gaps"] if any(f + "/" in x for f in folders if f != "."))})
+    out.sort(key=lambda r: (-len(r["entries"]), r["key"]))
+    return out
+
+
+def _weakest(levels: list[str]) -> str:
+    """The evidence of features put together: what all of them have (triple only if every one is triple)."""
+    have = set(levels)
+    if have <= {"triple"}:
+        return "triple"
+    if have <= {"triple", "document"}:
+        return "document"
+    if have <= {"triple", "runtime"}:
+        return "runtime"
+    return "code"
+
+
+def regroup(g: dict, doc: dict, spec: dict) -> dict:
+    """Put entries together into features, or exclude them with a reason, as ``spec`` says:
+    ``{"features": [{"name", "entries": [...]}], "exclude": [{"entries": [...], "reason"}]}``. Only proposed features
+    change; each new feature keeps the smallest ID of those it takes entries from, and its evidence is what all of them
+    had (the script works it out: it is never written by hand). Returns what changed."""
+    require(isinstance(spec, dict), "まとめ方は JSON のオブジェクトで指定してください。")
+    wanted = [(r, False) for r in spec.get("features") or []] + [(r, True) for r in spec.get("exclude") or []]
+    require(wanted, "features か exclude を指定してください。")
+    rows = doc["features"]
+    holder = {i: f for f in rows for i in f.get("entries", [])}
+    seen: set[str] = set()
+    plans = []
+    for r, excluded in wanted:
+        require(isinstance(r, dict) and isinstance(r.get("entries"), list) and r["entries"], "各項目に entries（入口の ID の一覧）が必要です。")
+        reason = r.get("reason")
+        if excluded:
+            require(isinstance(reason, str) and reason.strip(), f"除外には理由（reason）が必要です: {r['entries'][:3]}")
+        else:
+            require(isinstance(r.get("name"), str) and r["name"].strip(), f"機能名（name）がありません: {r['entries'][:3]}")
+        for i in r["entries"]:
+            require(i in g["entries"], f"入口 {i} が証拠にありません。")
+            require(i not in seen, f"入口 {i} が 2 つの項目に入っています。")
+            seen.add(i)
+            f = holder.get(i)
+            require(f is None or f["status"] == "proposed", f"入口 {i} は確定済み（または除外済み）の機能 {f and f['id']} にあります。確定済みの機能は変えられません。")
+        plans.append((r, reason if excluded else None, excluded))
+    used = {f["id"] for f in rows}
+    taken = {i for r, _, _ in plans for i in r["entries"]}
+    kept = []
+    for f in rows:  # what is left of each old feature: its other entries
+        rest = [i for i in f.get("entries", []) if i not in taken]
+        if f["status"] != "proposed" or rest == f.get("entries"):
+            kept.append(f)
+        elif rest:
+            kept.append({**f, "entries": rest})
+    free = sorted({f["id"] for f in rows} - {f["id"] for f in kept})
+    made, number = [], len(rows) + 1
+    for r, reason, excluded in plans:
+        olds = list({id(f): f for f in (holder[i] for i in r["entries"] if i in holder)}.values())
+        ids = sorted({f["id"] for f in olds if f["id"] in free})
+        if ids:
+            fid = ids[0]
+            free.remove(fid)
+        else:
+            while f"F-{number:03d}" in used:
+                number += 1
+            fid = f"F-{number:03d}"
+            used.add(fid)
+        levels = [f.get("evidence", "code") for f in olds] or ["code"]
+        row = {"id": fid, "name": r.get("name") or (olds[0]["name"] if olds else r["entries"][0]), "entries": list(r["entries"]),
+               "source": "document" if any(f.get("source") == "document" for f in olds) else "derived",
+               "evidence": _weakest(levels), "status": "excluded" if excluded else "proposed"}
+        merged = {"document": [], "runtime": []}
+        for f in olds:
+            for k in merged:
+                merged[k] += [x for x in (f.get("sources") or {}).get(k, []) if x not in merged[k]]
+        if any(merged.values()):
+            row["sources"] = {k: v[:3] for k, v in merged.items()}
+        if excluded:
+            row["reason"] = reason
+        made.append(row)
+    order = {f["id"]: n for n, f in enumerate(rows)}
+    doc["features"] = sorted(kept + made, key=lambda f: (order.get(f["id"], len(rows)), f["id"]))
+    removed = sorted({f["id"] for f in rows} - {f["id"] for f in doc["features"]})
+    return {"made": [f["id"] for f in made], "removed": removed, "features": len(doc["features"])}

@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 
 from . import assess, dashboard, doctor, env, features, flow, harden, hooks, intake, packs, progress, proof, project, quality, sources, status
-from .core import CONFIG, EVIDENCE, STATE, Problem, event, inside, read, require, save, take_notes, write_text
+from .core import CONFIG, EVIDENCE, FEATURES, STATE, Problem, event, inside, read, require, save, take_notes, write_text
 
 
 def parser() -> argparse.ArgumentParser:
@@ -47,11 +47,14 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("phase", choices=list(packs.PHASES))
     g.set_defaults(handler=_guide)
     ft = sub.add_parser("features", help="the feature inventory")
-    ft.add_argument("op", choices=["derive", "check", "show", "confirm", "order"])
+    ft.add_argument("op", choices=["derive", "check", "show", "confirm", "order", "groups", "group"])
     ft.add_argument("--auto", action="store_true", help="confirm every proposed feature backed by document, code and running system")
     ft.add_argument("--ids", nargs="*", help="confirm these features")
     ft.add_argument("--id", help="show: this feature only")
     ft.add_argument("--all", action="store_true", help=f"show / order: every feature (default: the first {SHOWN})")
+    ft.add_argument("--by", choices=features.BY, default="folder", help="groups: entries by the folder of their code or the first segment of their URL")
+    ft.add_argument("--key", help="groups: the entries of this group only")
+    ft.add_argument("--file", help="group: how to put entries together (JSON; - for stdin)")
     ft.add_argument("--json", action="store_true")
     ft.set_defaults(handler=_features)
     background = "start in a process of its own and return at once with the run's id; then `cm wait <ID>`"
@@ -278,8 +281,32 @@ def _features(home, a):
         if len(gaps) > 10:
             print(f"食い違いはほかに {len(gaps) - 10} 件あります（analysis/sources/discrepancies.json）。")
         return 0
+    if a.op == "groups":  # also before there is an inventory: it is how the code is split between the analysts
+        g = features.graph(home)
+        doc = features.load(home) if inside(home, FEATURES).exists() else {"features": []}
+        found = features.groups(g, doc, a.by)
+        if a.key:
+            one = next((r for r in found if r["key"] == a.key), None)
+            require(one, f"そのまとまりはありません: {a.key}（`cm features groups --by {a.by}` で一覧を確認してください）")
+            out({"key": one["key"], "entries": [{"id": i, "name": n} for i, n in zip(one["entries"], one["names"])],
+                 "features": one["features"], "gaps": one["gaps"]})
+            return 0
+        rows = [{"key": r["key"], "entries": len(r["entries"]), "examples": r["names"][:3], "features": len(r["features"]),
+                 "gaps": r["gaps"]} for r in found]
+        out({"by": a.by, "groups": len(rows), "entries": len(g["entries"]), "list": rows if a.all else rows[:SHOWN],
+             **({"more": len(rows) - SHOWN} if len(rows) > SHOWN and not a.all else {}),
+             "next": "cm features groups --key <key> で入口の一覧、まとめたら cm features group --file <JSON>"})
+        return 0
     doc = features.load(home)
     g = features.graph(home)
+    if a.op == "group":
+        require(a.file, "--file（まとめ方の JSON）を指定してください。")
+        changed = features.regroup(g, doc, data(a.file))
+        problems = features.check(home, doc, g)
+        features.save_doc(home, doc)
+        refresh(home)
+        out({**changed, "problems": len(problems), **({"firstProblems": problems[:5]} if problems else {})})
+        return 0
     if a.op == "check":
         problems = features.check(home, doc, g)
         for p in problems[:20]:
