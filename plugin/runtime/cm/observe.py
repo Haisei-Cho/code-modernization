@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from . import env as envfile
-from . import project
+from . import progress, project
 from .core import Problem, digest, identifier, inside, require, save, write_text
 from .packs import valid_rule
 
@@ -189,6 +189,7 @@ def running(home: Path, cfg: dict, side: str):
         for comp in (c for c in cfg["components"] if c["side"] == side and c.get("url")):
             if is_up(comp["url"]) or "start" not in (comp.get("commands") or {}):
                 continue
+            progress.step("start", f"{comp['id']} を起動")
             log = inside(home, f".modernize/state/logs/{comp['id']}.log")
             log.parent.mkdir(parents=True, exist_ok=True)
             with open(log, "wb") as out:
@@ -373,11 +374,12 @@ def with_scenario_defaults(scenario: dict, step: dict) -> dict:
 
 
 def capture(home: Path, cfg: dict, scenarios: list[dict], packs: list[dict], side: str, folder: Path, tag: str,
-            expect_strict: bool) -> dict:
+            expect_strict: bool, label: str = "") -> dict:
     """Run every scenario against ``side``. With ``expect_strict`` (the legacy side) a wrong status is an error:
     a baseline must be a behaviour we understand. On the new side it is simply recorded and compared."""
     observed: dict[str, dict] = {}
-    for s in scenarios:
+    for n, s in enumerate(scenarios, 1):
+        progress.step("scenario", f"シナリオ（{label or side}）{s['id']}", n, len(scenarios))
         comp = project.component(cfg, s.get(side) or project.sole(cfg, side)["id"], side)
         rules = rules_for(packs, s, side)
         if s["writes"]:

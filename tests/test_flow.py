@@ -156,7 +156,11 @@ def test_differences_are_accepted_only_with_a_reason_for_each_and_the_acceptance
 
     ok = [{"path": d["path"], "reason": "PRG をやめて直接応答にした。仕様変更として了承済み"} for d in diffs]
     assert ready.cm("accept", "F-001", "--file", "-", stdin=json.dumps(ok)).code == 0
-    assert stage(ready)["stage"] == "done"
+    # the tests did not run while there were differences: decided, the feature goes back to be compared once more
+    assert stage(ready)["stage"] == "verify" and "テスト" in stage(ready)["detail"]
+    again = ready.cm("verify", "F-001")
+    assert again.code == 0 and again.json()["accepted"] is True and again.json()["tests"]["new-web"]["status"] == "ok"
+    assert stage(ready)["stage"] == "done" and "受け入れ済み" in stage(ready)["detail"]
 
     routes(new)  # fixed afterwards: a new verify is a new result, and the old acceptance no longer applies to anything
     ready.cm("verify", "F-001")

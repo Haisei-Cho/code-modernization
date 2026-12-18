@@ -14,7 +14,7 @@ import time
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
 
-from . import observe
+from . import observe, progress
 from .core import STATE, Problem, digest, inside, note, read, require, save
 
 MUTANTS = 3  # changes per feature that the tests must notice
@@ -68,10 +68,11 @@ def counts(home: Path, comp: dict, since: float | None = None, before: dict[Path
     return total
 
 
-def recover(home: Path) -> None:
-    """Put back a file that a canary run left changed (it was interrupted between the change and the restore)."""
+def recover(home: Path, own: str | None = None) -> None:
+    """Put back a file that a canary run left changed (it was interrupted between the change and the restore). Not
+    while another run is going on: its canary may be changing the file right now (``own`` is this process's run)."""
     pending = inside(home, PENDING)
-    if not pending.is_file():
+    if not pending.is_file() or progress.active(home, own):
         return
     record = read(pending) or {}
     backup = inside(home, record.get("backup") or CACHE / "backup")
@@ -178,6 +179,7 @@ def canary(home: Path, comp: dict, registered: dict[str, str], fid: str | None, 
         if len(mutants) == MUTANTS or tries == TRIES:
             break
         tries += 1
+        progress.step("canary", f"canary（{place['path']}:{place['line']}）", tries, TRIES)
         result = attempt(home, comp, place, rules["rules"][place["rule"]])
         if result:
             mutants.append(result)
@@ -190,8 +192,10 @@ def canary(home: Path, comp: dict, registered: dict[str, str], fid: str | None, 
 
 
 def run(home: Path, comp: dict, registered: dict[str, str], current, fid: str | None = None,
-        active: list[dict] | None = None) -> tuple[dict, list[str]]:
-    """Run ``commands.test`` for one new-side component, then the canary. Returns (record, warnings); a failure raises."""
+        active: list[dict] | None = None, with_canary: bool = True) -> tuple[dict, list[str]]:
+    """Run ``commands.test`` for one new-side component, then the canary (unless it is off). Returns (record,
+    warnings); a failure raises."""
+    progress.step("test", f"テスト（{comp['id']}）")
     started = time.time()
     observe.run_command(home, comp, "test")  # a non-zero exit stops here with the reason
     record: dict = {"status": "ok"}
@@ -203,6 +207,10 @@ def run(home: Path, comp: dict, registered: dict[str, str], current, fid: str | 
         require(found["tests"] > 0, f"{comp['id']}: テストが 0 件です。テストが実行されていない可能性があります。")
         require(found["failures"] + found["errors"] == 0, f"{comp['id']}: テストレポートに失敗があります（失敗 {found['failures']} 件、エラー {found['errors']} 件）。")
         record.update(found)
+    if not with_canary:
+        record.update({"canary": "off", "mutants": []})
+        warnings.append(f"{comp['id']}: canary は実行していません（config の canary: off、または --no-canary）。証明のチェック「canary」は不足のままです。")
+        return record, warnings
     record.update(canary(home, comp, registered, fid, active or []))
     require(current() == registered, f"{comp['id']}: canary のあと、実装ファイルが元に戻っていません。登録したファイルを確認してください。")
     if record["canary"] == "survived":

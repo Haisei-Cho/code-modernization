@@ -67,6 +67,8 @@ def validate(home: Path, cfg: dict) -> dict:
         if c.get("url"):
             c["url"] = validate_url(c["url"])
         require(type(c.get("testOnly", False)) is bool, f"{c['id']}: testOnly は true か false にしてください。")
+        require(c.get("canary", "final") in ("final", "off") and (c["side"] == "target" or "canary" not in c),
+                f"{c['id']}: canary は新側のコンポーネントに final（差異がなくなった比較のあとに実行。既定）か off（実行しない）で指定してください。")
         require(type(c.get("startTimeout", 1)) is int and c.get("startTimeout", 1) > 0, f"{c['id']}: startTimeout は秒数（正の整数）で指定してください。")
         require(isinstance(c.get("testReports", []), list) and all(isinstance(x, str) and x for x in c.get("testReports", [])),
                 f"{c['id']}: testReports は、component からの相対パスの glob（文字列）の配列で指定してください。")

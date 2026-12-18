@@ -40,6 +40,7 @@ GitHub Copilot CLI を使って、レガシーシステムを**機能単位**で
 │  - dashboard: ライブ画面（`cm serve`。2 秒ごとに更新。書き込むのは初期設定だけ）│
 │  - intake   : 初期設定フォーム（画面から `cm init` と同じ設定を作る）    │
 │  - status   : 現在の状況の計算と REPORT.html の再生成                 │
+│  - progress : 時間のかかるコマンドの進捗、バックグラウンド実行と `cm wait`（ADR 0011）│
 ├─ パック層（技術ごと。差し替え・追加できる）─────────────────────┤
 │ skills/pack-<id>/ : SKILL.md + pack.json + references/ + scripts/ │
 │   旧側: pack-struts1, pack-java ...   新側: pack-spring-boot ...  │
@@ -84,7 +85,8 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `migration/<機能ID>/probe.json`、`probe-scenarios.json` | ベースラインにない入力での新旧比較の結果と、そのシナリオ | `cm probe` |
 | `migration/<機能ID>/proof.json` | 証明（7 つのチェック項目と判定） | `cm verify` / `probe` / `accept` / `proof` |
 | `analysis/assessment.json` | 規模と構造の概要 | `cm assess` |
-| `.modernize/state/events.jsonl` | 操作履歴（コマンド、結果、ひとこと） | `cm`（自動）。ライブ画面が読む |
+| `.modernize/state/events.jsonl` | 操作履歴（コマンド、結果、ひとこと。1 コマンド 1 行） | `cm`（自動）。ライブ画面が読む |
+| `.modernize/state/runs/<run>.json`（`.out`・`.log`）、`progress.jsonl` | 時間のかかるコマンドの実行の記録（プロセス、心拍、終わり方。バックグラウンドでは出力も）と、ステップごとの進捗 | `verify` / `baseline` / `probe` / `detect`。`cm wait` が読む（ADR 0011） |
 | `.modernize/state/seal.json`、`doctor.json` | 旧コードの記録、事前チェックの結果 | `cm doctor`（記録は最初の `doctor` かベースライン） |
 | `.modernize/state/canary/<機能ID>.json` | canary の結果（実装・テスト・規則のダイジェストごとに再利用） | `cm verify` |
 | `.modernize/state/target-files.json` | 直前の登録時点の、新側の全ファイルの内容のダイジェスト（登録漏れの検出に使う） | `cm baseline`（初回）/ `migrate` |
@@ -109,7 +111,8 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `features derive/check/show/confirm/order` | ② | 機能一覧の作成・網羅性の検査・確定・順序の提案 |
 | `baseline <ID>` | ③ | 旧システムでシナリオを実行し、ベースラインを確定する（`--restart` で取り直し） |
 | `migrate <ID>` | ④ | 新コードの変更ファイルを登録する |
-| `verify <ID>` | ⑤ | 新旧を比較し、判定を計算する |
+| `verify <ID>` | ⑤ | 新旧を比較し、判定を計算する。差異がなければテストと canary を実行する（ADR 0010） |
+| `wait <ID>` | ③ ⑤ | `--background` で開始した `baseline` / `verify` / `probe` を待ち、その出力と終了コードを返す（ADR 0011） |
 | `accept <ID>` | G3 | 差異ごとの受け入れ（理由は必須） |
 | `status` / `report` | 随時 | 現在の状況と次の操作、`REPORT.html` |
 
@@ -141,7 +144,7 @@ G1 で聞くのは**人にしか分からないこと**だけである。新コ�
 | パックの質問への回答 | 人（G1、任意） | AGENTS.md に書く。分からないものは agent が後で確認する |
 | 新側の URL・起動・テスト・テストレポート・リセット | agent（④ プロジェクトを作るとき） | `cm init --file` で新側のコンポーネントだけを更新する |
 | 旧側の起動コマンド、データの観測、バッチ、ビルド済みのファイル | agent か人（必要なときに） | 旧システムは稼働しているものを使うのが基本 |
-| canary | `cm`（⑤ `cm verify`） | 登録するものはない（ADR 0009） |
+| canary | `cm`（⑤ `cm verify`） | 登録するものはない（ADR 0009）。止めるときだけ、新側のコンポーネントに `canary: "off"`（ADR 0010） |
 
 認証情報の値は、config・AGENTS.md・証拠・画面のどこにも書かない。`cm` は起動のたびに作業フォルダの `.env`（`名前=値`）を読み込み（同じ名前の環境変数がすでにあれば、そちらを使う）、登録したコマンドには、システムの基本的な環境変数と、`.env` にある名前と、config が使う名前だけを渡す。`cm init` は `.env` を `.gitignore` に加え、必要な名前を `.env.example` に書く。
 
@@ -206,7 +209,7 @@ G1 で聞くのは**人にしか分からないこと**だけである。新コ�
 | 2 | 機能の業務ルールがシナリオで確認された | 機能に関わる業務ルールがすべて、いずれかのシナリオの `rules` に含まれている |
 | 3 | ベースラインと同じ振る舞い | 差異が 0、またはすべての差異が理由付きで受け入れ済み。さらに、更新を伴うシナリオでは、データの変化（`commands.observe`）を旧と新の両方で比較している（画面が同じでも、書き込んだデータが違えば同じ振る舞いではないため） |
 | 4 | ベースラインにない入力でも、旧と新が一致 | `cm probe` が 10 ステップ以上を旧と新で実行し、差異が 0（正解は旧システムなので、ベースラインは使わない） |
-| 5 | テストが失敗しうる（canary） | `cm` が機能の実装（テスト以外）を 1 行ずつ一時的に変える（最大 3 か所。規則は新側のパック）と、そのたびにテストが失敗し、そのあと実装が元に戻った（ADR 0009） |
+| 5 | テストが失敗しうる（canary） | `cm` が機能の実装（テスト以外）を 1 行ずつ一時的に変える（最大 3 か所。規則は新側のパック）と、そのたびにテストが失敗し、そのあと実装が元に戻った（ADR 0009）。差異のある比較のあとや `canary: "off"` のときは実行しないので不足になる（ADR 0010） |
 | 6 | 旧コードが変更されていない | 初期設定時に記録した内容と一致する |
 | 7 | ベースラインが安定している | 旧システムで 2 回実行して揺れが 0 で、機能の入口と実行するシナリオも変わっていない |
 

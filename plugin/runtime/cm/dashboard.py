@@ -79,8 +79,8 @@ def feature_detail(home: Path, row: dict, rules: list[dict]) -> dict:
             detail["differences"].append({**item, "path": d["path"], "kind": d["kind"],
                                           "excerpt": [line[:500] for line in d.get("excerpt", [])]})
         detail["differenceCount"] = len(result["differences"])
-        accepted = read(base / flow.ACCEPTANCE)
-        detail["accepted"] = bool(accepted and accepted["result"] == core.digest(result))
+        accepted = flow.acceptance(base, result)
+        detail["accepted"] = bool(accepted)
         if detail["accepted"]:
             for item, decision in zip(detail["differences"], accepted["exceptions"]):
                 item["reason"] = decision["reason"]
@@ -254,13 +254,21 @@ class Watch:
             self.stopping.wait(0.25)
 
 
+# Written while a command runs, never read by the model: the progress of runs, system logs, the canary's backup and
+# the observed bodies (the model reads the baseline and result files that name them). Watching them would build the
+# model again at every heartbeat.
+UNWATCHED_DIRS = {"runs", "logs", "canary", "observed"}
+UNWATCHED_FILES = {"progress.jsonl", "progress.1.jsonl", "canary-pending.json"}
+
+
 def _listing(folder: Path, rows: list) -> None:
     try:
         with os.scandir(folder) as found:
             for entry in found:
                 if entry.is_dir(follow_symlinks=False):
-                    _listing(Path(entry.path), rows)
-                elif entry.is_file(follow_symlinks=False):
+                    if entry.name not in UNWATCHED_DIRS:
+                        _listing(Path(entry.path), rows)
+                elif entry.is_file(follow_symlinks=False) and entry.name not in UNWATCHED_FILES:
                     info = entry.stat(follow_symlinks=False)  # from the listing itself on Windows: no file is opened
                     rows.append((entry.path, info.st_mtime_ns, info.st_size))
     except OSError:

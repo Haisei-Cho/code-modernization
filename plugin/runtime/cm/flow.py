@@ -7,7 +7,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from . import features, guard, observe, packs, project, quality
+from . import features, guard, observe, packs, progress, project, quality
 from .core import MIGRATION, STATE, Problem, digest, identifier, inside, linked, note, now, read, require, save
 
 BASELINE, IMPLEMENTATION, RESULT, ACCEPTANCE, SCENARIOS = ("baseline.json", "implementation.json", "result.json",
@@ -83,8 +83,9 @@ def baseline(home: Path, cfg: dict, fid: str, restart: bool = False) -> dict:
     run = uuid.uuid4().hex[:8]
     obs_dir = base / "observed"
     with observe.running(home, cfg, "legacy"):
-        first = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-1", expect_strict=True)
-        second = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-2", expect_strict=False)
+        first = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-1", expect_strict=True, label="旧 1 回目")
+        second = observe.capture(home, cfg, items, active, "legacy", obs_dir, f"legacy-{run}-2", expect_strict=False, label="旧 2 回目")
+    progress.step("compare", "1 回目と 2 回目を比較（揺れの確認）")
     drift = observe.differences(first, second, obs_dir, obs_dir)
     record = {"feature": fid, "fingerprint": fp, "scenarios": executed(doc), "observed": first, "drift": drift,
               "usable": not drift, "time": now()}
@@ -194,7 +195,25 @@ def current_files(home: Path, impl: dict) -> dict[str, str]:
     return result
 
 
-def verify(home: Path, cfg: dict, fid: str) -> dict:
+def acceptance(base: Path, result: dict | None) -> dict | None:
+    """The person's decision (G3) that holds for this result: made on it, or on the very same differences found again
+    by a later comparison (the same paths, values and changed lines). A difference that changes in any way needs a new
+    decision."""
+    record = read(base / ACCEPTANCE)
+    if record and result and result.get("differences") and (
+            record.get("result") == digest(result) or record.get("differences") == digest(result["differences"])):
+        return record
+    return None
+
+
+def canary_on(comp: dict) -> bool:
+    return comp.get("canary", "final") != "off"
+
+
+def verify(home: Path, cfg: dict, fid: str, canary: bool = True) -> dict:
+    """Compare first, then test. While the new system differs from the baseline, its tests and the canary are not run:
+    the code is about to change again, and each canary runs the tests several times. They run once nothing differs, or
+    when every difference is one a person has already accepted."""
     f = feature(home, fid)
     g = features.graph(home)
     base = folder(home, fid)
@@ -207,24 +226,35 @@ def verify(home: Path, cfg: dict, fid: str) -> dict:
     require(current_files(home, impl) == impl["files"], f"{fid}: 登録後に実装ファイルが変更されています。`cm migrate` で登録し直してください。")
     items, _ = scenarios(home, cfg, f)
     active = packs.resolve(home, cfg)
-    tests, warnings = {}, []
-    for comp in (c for c in cfg["components"] if c["side"] == "target"):
-        if "test" in (comp.get("commands") or {}):
-            record, notes = quality.run(home, comp, impl["files"], lambda: current_files(home, impl), fid, active)
-            tests[comp["id"]] = record
-            warnings += notes
-    if not tests:
-        warnings.append("新側のテストコマンド（commands.test）が登録されていないため、テストと canary は実行していません（modernize-migrate で登録します）。")
     obs_dir = base / "observed"
     tag = f"target-{uuid.uuid4().hex[:8]}"
     with observe.running(home, cfg, "target"):
-        after = observe.capture(home, cfg, items, active, "target", obs_dir, tag, expect_strict=False)
+        after = observe.capture(home, cfg, items, active, "target", obs_dir, tag, expect_strict=False, label="新")
+    progress.step("compare", "ベースラインと比較")
     diffs = observe.differences(before["observed"], after, obs_dir, obs_dir)
+    accepted = read(base / ACCEPTANCE) or {}
+    held = bool(diffs) and accepted.get("differences") == digest(diffs)
+    tests, warnings, skipped = {}, [], None
+    if diffs and not held:
+        skipped = "differences"
+        warnings.append("差異があるため、テストと canary は実行していません。差異がなくなるか、すべての差異を受け入れたあとの `cm verify` で実行します。")
+    else:
+        for comp in (c for c in cfg["components"] if c["side"] == "target"):
+            if "test" in (comp.get("commands") or {}):
+                record, notes = quality.run(home, comp, impl["files"], lambda: current_files(home, impl), fid, active,
+                                            with_canary=canary and canary_on(comp))
+                tests[comp["id"]] = record
+                warnings += notes
+        if not tests:
+            warnings.append("新側のテストコマンド（commands.test）が登録されていないため、テストと canary は実行していません（modernize-migrate で登録します）。")
     result = {"feature": fid, "baseline": digest(before), "implementation": digest(impl["files"]), "tests": tests,
+              **({"testsSkipped": skipped} if skipped else {}), **({"accepted": True} if held else {}),
               "warnings": warnings, "observed": after, "differences": diffs, "verdict": "PASS" if not diffs else "DIFFERENCES",
               "time": now()}
     save(base / RESULT, result)
-    note(f"{fid}: {result['verdict']}、差異 {len(diffs)} 件、テスト {sum(r.get('tests', 0) for r in tests.values() if isinstance(r, dict))} 件")
+    ran = sum(r.get("tests", 0) for r in tests.values() if isinstance(r, dict))
+    note(f"{fid}: {result['verdict']}、差異 {len(diffs)} 件" + ("（受け入れ済み）" if held else "")
+         + ("、テストは差異の解消後に実行" if skipped else f"、テスト {ran} 件"))
     from . import proof
     proof.refresh(home, cfg, fid)
     return result
@@ -239,7 +269,8 @@ def accept(home: Path, fid: str, decisions: list[dict], cfg: dict | None = None)
     require(isinstance(decisions, list) and [d.get("path") for d in decisions] == paths
             and all(isinstance(d.get("reason"), str) and d["reason"].strip() for d in decisions),
             "すべての差異について、同じ順序で path と reason（受け入れる理由）を指定してください。")
-    record = {"feature": fid, "result": digest(result), "exceptions": decisions, "time": now()}
+    record = {"feature": fid, "result": digest(result), "differences": digest(result["differences"]), "exceptions": decisions,
+              "time": now()}
     save(base / ACCEPTANCE, record)
     note(f"{fid}: 差異 {len(decisions)} 件を受け入れ済み")
     if cfg:
@@ -265,8 +296,9 @@ def stage(home: Path, cfg: dict, g: dict, f: dict) -> dict:
     if not result or result["baseline"] != digest(before) or result["implementation"] != digest(impl["files"]):
         return {"stage": "verify", "detail": "比較を実施していないか、結果が古くなっています"}
     if result["differences"]:
-        accepted = read(base / ACCEPTANCE)
-        if not accepted or accepted["result"] != digest(result):
+        if not acceptance(base, result):
             return {"stage": "decide", "detail": f"差異 {len(result['differences'])} 件の判断が必要です"}
+        if result.get("testsSkipped"):
+            return {"stage": "verify", "detail": f"差異 {len(result['differences'])} 件は受け入れ済みです。テストと canary を実行するため、もう一度比較してください"}
         return {"stage": "done", "detail": f"差異 {len(result['differences'])} 件を受け入れ済み"}
     return {"stage": "done", "detail": "旧システムと一致しています"}
