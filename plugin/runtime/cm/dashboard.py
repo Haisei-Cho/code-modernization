@@ -134,9 +134,11 @@ def file_view(graph: dict, feature: dict, need: dict, leaving: dict[str, list[di
     leaving = edges_from(graph) if leaving is None else leaving
     agent = set(need["agentOnly"]["modules"])
     parts: dict[str, list[str]] = {}
+    by_agent: dict[str, bool] = {}  # every module of the file (the whole file or its parts) is reached through agents only
     for m in need["modules"]:
         file, sep, symbol = m.partition("#")
         parts.setdefault(file, [])
+        by_agent[file] = by_agent.get(file, True) and m in agent
         if sep:
             parts[file].append(symbol)
     out: dict[str, set[str]] = {}
@@ -157,9 +159,7 @@ def file_view(graph: dict, feature: dict, need: dict, leaving: dict[str, list[di
                     layer[g] = layer[f] + 1
                     nxt.append(g)
         todo = nxt
-    files = [{"path": f, "layer": layer.get(f), "parts": sorted(set(p)),
-              "agent": all(m in agent for m in need["modules"] if m == f or m.startswith(f + "#"))}
-             for f, p in parts.items()]
+    files = [{"path": f, "layer": layer.get(f), "parts": sorted(set(p)), "agent": by_agent[f]} for f, p in parts.items()]
     files.sort(key=lambda x: (x["layer"] is None, x["layer"] or 0, x["path"]))
     agent_data = set(need["agentOnly"]["resources"])
     return {"files": files, "data": [{"id": r, "mode": "".join(sorted(data.get(r, {"R"}))),
@@ -168,7 +168,8 @@ def file_view(graph: dict, feature: dict, need: dict, leaving: dict[str, list[di
 
 def _add_map(home: Path, cfg: dict, model: dict) -> None:
     graph = features.graph(home)
-    inventory = {f["id"]: f for f in features.active(features.load(home))}
+    doc = features.load(home)
+    inventory = {f["id"]: f for f in features.active(doc)}
     roots = [inside(home, c["path"]) for c in cfg["components"] if c["side"] == "legacy"]
     modules: dict = {}
     files: dict = {}
@@ -180,12 +181,12 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
         need = features.needs(graph, feature)
         paths = need["modules"]
         row.update(evidence=feature["evidence"], modules=paths, agentOnly=need["agentOnly"], entries=[],
-                   map=file_view(graph, feature, need, leaving))
+                   map=file_view(graph, feature, need, leaving), transitions=features.destinations(graph, doc, need["transitions"]))
         for item in row["map"]["files"]:
             files.setdefault(item["path"], {"users": []})["users"].append(row["id"])
         for key in feature["entries"]:
             entry = graph["entries"][key]
-            row["entries"].append({"name": sources.entry_url(entry) or entry.get("name") or key, "module": entry["module"]})
+            row["entries"].append({"name": features.label(entry) or key, "module": entry["module"]})
         for path in paths:
             modules.setdefault(path, {"users": []})["users"].append(row["id"])
         rules = [{"id": r["id"], "text": r.get("text") or r.get("name"), "path": r["path"], "line": r["line"]}
@@ -209,6 +210,21 @@ def _add_map(home: Path, cfg: dict, model: dict) -> None:
                       for e in graph["edges"] if e["from"] in modules and
                       ((e["kind"] in features.FOLLOW and e["to"] in modules)
                        or (e["kind"] in features.DATA and core.is_resource(e["to"])))]
+
+
+def _add_inventory(home: Path, m: dict) -> None:
+    """While the inventory is made (before G2): the proposed features as a person reviews them, and how well each
+    document matched the entries (``cm features derive``)."""
+    doc = read(inside(home, core.FEATURES))
+    if not isinstance(doc, dict) or not isinstance(doc.get("features"), list):
+        return
+    review = set(m.get("review") or [])
+    m["proposals"] = [{"id": f.get("id"), "name": f.get("name"), "evidence": f.get("evidence"), "status": f.get("status"),
+                       "entries": len(f.get("entries") or []), "review": f.get("id") in review,
+                       **({"reason": str(f["reason"])} if f.get("reason") else {})}
+                      for f in doc["features"] if isinstance(f, dict)]
+    found = read(inside(home, sources.SOURCES / "discrepancies.json")) or {}
+    m["documents"] = {"files": found.get("documents") or {}, "discrepancies": len(found.get("gaps") or [])}
 
 
 def active_packs(home: Path, cfg: dict) -> list[dict]:
@@ -341,6 +357,8 @@ def _build_model(home: Path, facts: dict | None) -> dict:
     if cfg is not None:
         if m["features"]:
             _add_map(home, cfg, m)
+        elif m.get("phase") == "discover":
+            _add_inventory(home, m)
         for c in cfg["components"]:
             if not c.get("url"):
                 continue
@@ -367,7 +385,7 @@ SUMMARY_DETAIL = ("verdict", "accepted", "differenceCount", "scenarioCount")
 
 def summary_row(row: dict, files: dict) -> dict:
     """A feature as the lists show it: its map, modules and comparison details are left out, and counted."""
-    out = {k: v for k, v in row.items() if k not in ("map", "modules", "agentOnly", "detail_ext", "entries")}
+    out = {k: v for k, v in row.items() if k not in ("map", "modules", "agentOnly", "detail_ext", "entries", "transitions")}
     if "entries" in row:
         out["entries"] = [{"name": e["name"]} for e in row["entries"]]
     if "detail_ext" in row:
@@ -404,10 +422,14 @@ class Snapshot:
         self.parts: dict[str, bytes | None] = {}
 
     def file_edges(self, row: dict) -> list[list]:
-        """The feature's module edges joined into file edges; a file edge is the agent's only if every edge behind it is."""
+        """The feature's module edges joined into file edges; a file edge is the agent's only if every edge behind it is.
+        Only edges within the feature: not a transition to another feature's entry, nor into another feature's code."""
         pairs: dict[tuple[str, str], bool] = {}
-        for module in row.get("modules") or []:
+        mine = set(row.get("modules") or [])
+        for module in mine:
             for e in self.edges.get(module, ()):
+                if e["kind"] not in features.DATA and e["to"] not in mine:
+                    continue
                 a = e["from"].partition("#")[0]
                 b = e["to"] if e["kind"] in features.DATA else e["to"].partition("#")[0]
                 if a != b:

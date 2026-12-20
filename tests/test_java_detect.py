@@ -158,9 +158,13 @@ def test_with_the_struts_pack_every_entry_reaches_its_data(home: Home):
     assert result.code == 0, result.err
     data = result.json()
     assert data["rejected"] == 0
-    assert data["map"]["edgesNoEntryReaches"] == 0 and data["map"]["entriesReachingData"] == 5  # all but /missing.do
+    # all but /missing.do, and the users page: its own code reads nothing, it only moves on to /report.do
+    assert data["map"]["edgesNoEntryReaches"] == 0 and data["map"]["entriesReachingData"] == 4
     g = features.graph(home.root)
     names = {e["name"]: i for i, e in g["entries"].items()}
+    users = next(i for n, i in names.items() if n.endswith("/users.do"))
+    assert features.transitions(g, [users]) == [names["/report.do"]]
+    assert features.closure(g, [names["/report.do"]])[1]
     modules, data_used = features.closure(g, [names["/order/list.do?method=list"]])
     assert set(data_used) == {"db:orders", "db:sessions"}  # the login check in the base class, then the operation
     assert "legacy/layered/src/app/BaseDispatchAction.java#execute" in modules

@@ -33,7 +33,7 @@ RUNS = [{"run": "r-00000002", "cmd": "verify", "feature": "F-002", "status": "ru
          "step": "scenario", "note": "シナリオ（旧 2 回目）s1", "i": 1, "n": 4}]
 
 
-def render(tmp_path: Path, model: dict) -> dict:
+def render(tmp_path: Path, model: dict, **flags) -> dict:
     """The page drawn from what the server sends for ``model``: its summary, and each feature and the map when asked."""
     script = re.search(r"<script>(.*)</script>", dashboard.PAGE, re.S).group(1)
     (tmp_path / "page.js").write_text(script, encoding="utf-8")
@@ -41,7 +41,7 @@ def render(tmp_path: Path, model: dict) -> dict:
     parts = {"/api/feature/" + fid: json.loads(snapshot.feature(fid)) for fid in snapshot.rows}
     parts["/api/map"] = json.loads(snapshot.map())
     parts["/api/runs"] = RUNS
-    sent = {"model": json.loads(snapshot.body), "parts": parts, "withMap": "files" in model}
+    sent = {"model": json.loads(snapshot.body), "parts": parts, "withMap": "files" in model, **flags}
     out = subprocess.run(["node", str(Path(__file__).with_name("render_page.mjs")), str(tmp_path / "page.js")], input=json.dumps(sent),
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert out.returncode == 0, out.stderr
@@ -80,6 +80,7 @@ def with_map(agent: bool = False) -> dict:
                  map={"files": [{"path": shared, "layer": 0, "parts": ["find"], "agent": False}],
                       "data": [{"id": "db:ORDERS", "mode": "R", "agent": False}]})
     second.update(entries=[{"name": "/entry", "module": edit + "#execute"}], modules=[edit + "#execute", shared + "#find"],
+                  transitions=[{"entry": "S-1", "name": "/list", "feature": "F-001"}, {"entry": "S-9", "name": "/gone"}],
                   map={"files": [{"path": edit, "layer": 0, "parts": ["execute"], "agent": False},
                                  {"path": shared, "layer": 1, "parts": ["find"], "agent": agent}],
                        "data": [{"id": "db:ORDERS", "mode": "RW", "agent": agent}]})
@@ -95,21 +96,80 @@ def test_a_feature_shows_its_files_by_layer_and_the_pages_share_them(tmp_path: P
     assert "読み込んでいます" in drawn["loading"] and "second" in drawn["loading"]  # the summary's row, until the rest comes
     # each part is asked for once for this model: the detail when shown, the map once for both the files and the data
     assert drawn["fetched"] == ["/api/feature/F-002", "/api/map"]
-    assert "2 ファイル · 共有 1" in drawn["features"] and "データ 1" in drawn["features"]
+    assert "2 ファイル" in drawn["features"] and "共有 1 · データ 1" in drawn["features"]
     detail = drawn["detail"]
     for text in ("Edit.java", "Shared.java", "db:ORDERS", "F-001", "端数処理", "new/price", "order/price", "/entry", "入口", "1 段先"):
         assert text in detail, text
     assert drawn["paths"] == 3                                        # one curve per file pair, not one per method
+    assert "遷移先 2" in detail and "/gone" in detail and "リクエストが移る先" in detail  # where the request moves on
+    assert "この機能だけ1 ファイル" in detail and "一部の機能と共有（2〜2 機能）1 ファイル" in detail
     assert "Shared.java" in drawn["map"] and "Edit.java" not in drawn["map"]      # only what several features use
     assert "Shared.java" not in drawn["filtered"]                     # every feature uses it: hidden on request
     assert "db:ORDERS" in drawn["data"] and "RW" in drawn["data"] and "second" in drawn["data"]
     assert "agent の報告だけ" not in detail + drawn["data"] and drawn["detailAgent"] == drawn["agentNodes"] == drawn["dataAgent"] == 0
 
 
+def test_a_feature_that_reaches_many_files_shows_its_own_part_and_folds_the_common_rest(tmp_path: Path):
+    model = with_map()
+    second = model["features"][1]
+    common = ["F-001", "F-002", "F-003"]  # 3 of the features: the common code here
+    rest = [f"lib/common/a/A{i}.java" for i in range(20)] + [f"lib/common/b/B{i}.java" for i in range(16)]
+    own = ["web/Entry.java", "web/own/A.java", "web/own/B.java"]
+    files = {**{p: {"users": ["F-002"], "lines": 10} for p in own}, **{p: {"users": common, "lines": 5} for p in ["lib/base/Door.java", *rest]}}
+    tables = [f"db:T{i}" for i in range(10)]
+    edges = [("web/Entry.java", "web/own/A.java"), ("web/Entry.java", "web/own/B.java"), ("web/own/A.java", "lib/base/Door.java"),
+             ("web/own/B.java", "lib/base/Door.java"), *[("lib/base/Door.java", p) for p in rest]]
+    model["files"] = files
+    model["modules"] = {p + "#x": {"users": f["users"]} for p, f in files.items()}
+    model["edges"] = [{"from": a + "#x", "to": b + "#x", "kind": "call"} for a, b in edges] + [
+        {"from": "web/own/A.java#x", "to": t, "kind": "read"} for t in tables]
+    layer = {"web/Entry.java": 0, "web/own/A.java": 1, "web/own/B.java": 1, "lib/base/Door.java": 2}
+    second.update(modules=[p + "#x" for p in files], transitions=[],
+                  map={"files": [{"path": p, "layer": layer.get(p, 3), "parts": ["x"], "agent": False} for p in files],
+                       "data": [{"id": t, "mode": "R", "agent": False} for t in tables]})
+    drawn = render(tmp_path, model, clicks=["その先 36", "common/a/", "開いた箱をまとめ直す"])
+    detail = drawn["detail"]
+    for text in ("この機能だけ3 ファイル", "多くの機能が使う（3 機能以上）37 ファイル", "Door.java", "その先 36 ファイル", "データ 10 件"):
+        assert text in detail, text
+    assert "A0.java" not in drawn["diagram"] and drawn["paths"] == 6  # entry > own (2), own > door (2), door > the rest, own > the data
+    opened, folder, again = drawn["clicked"]  # the diagram after each click
+    assert "common/a/20 ファイル" in opened and "common/b/16 ファイル" in opened and "A0.java" not in opened  # by folder
+    assert "A0.java" in folder and "（下の一覧）" in folder  # one folder's files; a column that is still too long is cut
+    assert "その先 36 ファイル" in again and "A0.java" not in again
+
+
 def test_what_only_an_agent_reported_is_drawn_apart_with_a_legend(tmp_path: Path):
     drawn = render(tmp_path, with_map(agent=True))
     assert drawn["detailAgent"] == 1 and drawn["agentNodes"] == 2 and drawn["dataAgent"] == 1
     assert "agent の報告だけによる依存関係" in drawn["detail"] and "agent の報告だけによる依存関係" in drawn["data"]
+
+
+def test_before_g2_the_page_shows_the_proposed_inventory_and_how_the_documents_matched(tmp_path: Path):
+    model = {**MODEL, "features": [], "counts": None, "phase": "discover", "review": ["F-002", "F-003"],
+             "problems": ["どの機能にも属さない入口: E-1"],
+             "inventory": {"features": 3, "proposed": 3, "review": 2, "problems": 1, "gaps": 1,
+                           "unreached": {"openFiles": 2182, "openEdges": 9, "unreachedEdges": 9}},
+             "proposals": [{"id": "F-001", "name": "/order", "evidence": "triple", "status": "proposed", "entries": 2, "review": False},
+                           {"id": "F-002", "name": "<b>bold</b>", "evidence": "code", "status": "proposed", "entries": 1, "review": True},
+                           {"id": "F-003", "name": "/batch", "evidence": "document", "status": "proposed", "entries": 1, "review": True}],
+             "documents": {"files": {"docs/menu.csv": {"rows": 12, "matched": 9, "by": {"code": 9}, "rowsToSeveral": 0,
+                                                       "severalToOne": 0, "withCode": 12, "folders": 2, "rate": 0.9}},
+                           "discrepancies": 3}}
+    drawn = render(tmp_path, model, discover=True)
+    home = drawn["home"]
+    for text in ("機能一覧の作成", "3機能の案", "人の確認が必要な案", "どの入口からも届かないファイル2,182", "docs/menu.csv", "90%", "9 / 10 行",
+                 "食い違い 3 件", "確認が必要な案", "確認待ち 2 件 / 案 3 件", "機能一覧の問題", "どの機能にも属さない入口: E-1"):
+        assert text in home, text
+    assert "機能一覧（案）" in drawn["features"] and "/order" in drawn["features"] and "<b>bold</b>" in drawn["features"]
+    assert "<b>bold</b>" in drawn["chipped"] and "/order" not in drawn["chipped"]  # only the code-only proposals
+    assert drawn["navCount"] == "3"
+
+
+def test_while_the_first_model_is_built_the_page_says_so_without_an_error(tmp_path: Path):
+    drawn = render(tmp_path, MODEL, preparing=True)
+    assert "画面を準備しています" in drawn["preparing"] and "作成しています" in drawn["preparing"]
+    assert drawn["preparingStamp"].startswith("準備中") and drawn["preparingBanner"] is True
+    assert "/ 2 機能が検収済み" in drawn["home"]  # drawn once the model is there
 
 
 def test_every_script_in_the_page_parses(tmp_path: Path):

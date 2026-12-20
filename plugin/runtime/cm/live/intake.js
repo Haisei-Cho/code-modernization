@@ -96,7 +96,7 @@ async function loadIntake() {
     drawIntake();
   } catch {
     IN = null;
-    $('intakeView').replaceChildren('設定を読み込めませんでした。', el('button', { onclick: loadIntake }, '再試行'));
+    put($('intakeView'), '設定を読み込めませんでした。', el('button', { onclick: loadIntake }, '再試行'));
   }
 }
 function touch() {
@@ -121,7 +121,7 @@ function goStep(n) {
 }
 function drawStepper() {
   $('progress').textContent = 'ステップ ' + (STEP + 1) + ' / ' + STEPS.length;
-  $('stepper').replaceChildren(
+  put($('stepper'),
     ...STEPS.map((s, i) => {
       const done = s.ok(FORM, SEEN.has(i) && i !== STEP);
       return el(
@@ -139,7 +139,7 @@ function inp(obj, key, label, ph, area, help) {
   i.oninput = () => {
     obj[key] = i.value;
     touch();
-    if (key === 'path') $('scan').replaceChildren(scanHits(obj.side));
+    if (key === 'path') put($('scan'), scanHits(obj.side));
   };
   return el('label', { class: 'fld' }, el('span', null, label), i, help ? el('small', null, help) : null);
 }
@@ -472,7 +472,7 @@ function stepSave() {
 
 function drawStep() {
   const s = STEPS[STEP];
-  $('stepCard').replaceChildren(
+  put($('stepCard'),
     small('ステップ ' + (STEP + 1) + '　' + s.t),
     heading(s.q),
     el('div', { class: 'stepBody' }, [s.body()].flat(Infinity)),
@@ -526,7 +526,7 @@ function drawIntake() {
         : '作業フォルダの中身から推定した値を入れてあります。違っていれば直してください。',
     ),
   );
-  $('intakeView').replaceChildren(
+  put($('intakeView'),
     div(
       'wizard',
       el(
@@ -579,9 +579,9 @@ function answerOf(q) {
 function drawQuestions() {
   if (STEP !== PACKS) return;
   const box = $('packQs');
-  if (QERR) return box.replaceChildren(div('fail', 'パックを判定できません: ' + QERR), small('前のステップの入力を確認してください。'));
-  if (QUESTIONS === null) return box.replaceChildren(div('mute', '入力内容から、使うパックを判定しています…'));
-  box.replaceChildren(
+  if (QERR) return put(box, div('fail', 'パックを判定できません: ' + QERR), small('前のステップの入力を確認してください。'));
+  if (QUESTIONS === null) return put(box, div('mute', '入力内容から、使うパックを判定しています…'));
+  put(box,
     div('info', '有効なパック　' + (QPACKS.join('、') || 'なし')),
     QUESTIONS.length
       ? small('わからない質問は空欄のままで構いません。後で agent が確認します。')
@@ -593,7 +593,7 @@ function drawQuestions() {
 function drawResult() {
   if (STEP !== LAST) return;
   const out = $('intakeOut');
-  out.replaceChildren();
+  put(out);
   $('save').disabled = saving || RESULT?.busy || false;
   $('recheck').disabled = saving;
   $('pv').textContent = RESULT?.preview || '「再チェック」でプレビューを表示します。';

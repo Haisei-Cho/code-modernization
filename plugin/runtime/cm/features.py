@@ -12,6 +12,7 @@ from .core import EVIDENCE, FEATURES, Problem, digest, identifier, inside, read,
 STATUSES = ("proposed", "confirmed", "excluded")
 LEVELS = ("triple", "document", "code", "runtime")  # which of document / code / running system back the feature
 FOLLOW = ("call", "dispatch", "render", "include", "forward")  # edges that carry a feature into more modules
+MOVE = "forward"  # into another entry: the request moves on to that entry, whose code is its own feature's (ADR 0015)
 DATA = core.DATA_KINDS
 
 
@@ -74,20 +75,26 @@ def graph(home: Path) -> dict:
             "interceptors": interceptors, "explained": explained}
 
 
-def _index(g: dict) -> tuple[dict, dict, dict]:
-    """Outgoing call-like edges, outgoing data edges, and for each file the symbols in it that have edges of their own.
+def _index(g: dict) -> tuple[dict, dict, dict, dict]:
+    """Outgoing call-like edges, outgoing data edges, for each file the symbols in it that have edges of their own, and
+    the transitions: forwards into an entry's module, which the closure records and does not follow (ADR 0015).
     Kept in the graph: one graph is asked for many closures."""
     if "_index" not in g:
+        starts = {e["module"] for e in g["entries"].values()}
         out: dict[str, list[str]] = {}
         data: dict[str, list[str]] = {}
+        moves: dict[str, list[str]] = {}
         for e in g["edges"]:
-            (out if e["kind"] in FOLLOW else data).setdefault(e["from"], []).append(e["to"])
+            if e["kind"] == MOVE and e["to"] in starts:
+                moves.setdefault(e["from"], []).append(e["to"])
+            else:
+                (out if e["kind"] in FOLLOW else data).setdefault(e["from"], []).append(e["to"])
         members: dict[str, list[str]] = {}
-        for node in sorted({*out, *data}):
+        for node in sorted({*out, *data, *moves}):
             file, sep, _ = node.partition("#")
             if sep:
                 members.setdefault(file, []).append(node)
-        g["_index"] = (out, data, members)
+        g["_index"] = (out, data, members, moves)
     return g["_index"]
 
 
@@ -97,8 +104,17 @@ def closure(g: dict, entry_ids: list[str]) -> tuple[list[str], list[str]]:
     A node is ``path`` (a whole file) or ``path#symbol`` (a part of it), and the two are joined so that evidence written
     at either grain meets: a symbol also does what its file does as a whole (the file's own edges), and reaching a whole
     file reaches every symbol in it that has edges. A symbol never reaches the other symbols of its file: one large
-    legacy class must not tie every feature that uses a part of it to all the others."""
-    out, data, members = _index(g)
+    legacy class must not tie every feature that uses a part of it to all the others.
+
+    A forward into an entry's module is a transition: the request moves on to that entry, and the closure stops there
+    (``transitions`` lists where to). Followed, a link back to a menu would put the menu's every action in every
+    feature that has the link."""
+    reached = _reach(g, entry_ids)
+    return sorted(reached), _resources(g, reached)
+
+
+def _reach(g: dict, entry_ids: list[str]) -> set[str]:
+    out, data, members, _ = _index(g)
     seen: set[str] = set()
     whole: set[str] = set()  # files whose own edges were followed from one of their symbols
     stack = [g["entries"][i]["module"] for i in reversed(entry_ids) if i in g["entries"]]
@@ -115,9 +131,25 @@ def closure(g: dict, entry_ids: list[str]) -> tuple[list[str], list[str]]:
             whole.add(file)
             nxt += out.get(file, [])
         stack.extend(reversed(nxt))
-    reached = seen | whole
-    resources = sorted({r for n in reached for r in data.get(n, []) if core.is_resource(r)})
-    return sorted(reached), resources
+    return seen | whole
+
+
+def _resources(g: dict, reached: set[str]) -> list[str]:
+    data = _index(g)[1]
+    return sorted({r for n in reached for r in data.get(n, []) if core.is_resource(r)})
+
+
+def _transitions(g: dict, reached: set[str], entry_ids: list[str]) -> list[str]:
+    """The entries the request moves on to from the reached code, other than the given ones and those reached anyway."""
+    moves = _index(g)[3]
+    to = {m for n in reached for m in moves.get(n, ())} - reached
+    own = set(entry_ids)
+    return sorted(i for i, e in g["entries"].items() if e["module"] in to and i not in own)
+
+
+def transitions(g: dict, entry_ids: list[str]) -> list[str]:
+    """Entry ids the given entries' processing forwards the request to (where ``closure`` stops)."""
+    return _transitions(g, _reach(g, entry_ids), entry_ids)
 
 
 def computed(edge: dict) -> bool:
@@ -133,7 +165,7 @@ def _computed_only(g: dict) -> dict:
 
 def _steps(g: dict, node: str) -> list[str]:
     """Where ``closure`` goes from one node: its edges; for a whole file, its symbols; for a symbol, its file's own edges."""
-    out, data, members = _index(g)
+    out, data, members, _ = _index(g)
     file, sep, _ = node.partition("#")
     if not sep:
         return out.get(node, []) + members.get(node, [])
@@ -143,7 +175,7 @@ def _steps(g: dict, node: str) -> list[str]:
 def reaching_data(g: dict) -> set[str]:
     """Every node whose closure reads or writes a data resource: the same answer as ``closure(g, [node])[1]`` being
     non-empty, for all nodes at once (one walk backwards from the data, instead of one closure per entry)."""
-    out, data, _ = _index(g)
+    out, data, _, _ = _index(g)
 
     def touches(node: str) -> bool:
         file, sep, _ = node.partition("#")
@@ -255,12 +287,12 @@ def roots(g: dict) -> dict:
     A file is ``open`` until it is reached (an entry, an edge or an interceptor in the evidence) or explained; one whose
     code leads to fewer than ``ROOT_WEIGHT`` edges (a setter a framework calls, say) is counted but not asked about.
     ``partly``: other code of the same file is reached (an operation behind a URL a pack did not list, say)."""
-    out, data, _ = _index(g)
+    out, data, _, moves = _index(g)
     reached = set(closure(g, list(g["entries"]))[0])
     degree: dict[str, int] = {}
     for e in g["edges"]:
         degree[e["from"]] = degree.get(e["from"], 0) + 1
-    nodes = {n for n in (*out, *data) if n not in reached}
+    nodes = {n for n in (*out, *data, *moves) if n not in reached}
     steps = lambda n: [s for s in _steps(g, n) if s in nodes]  # noqa: E731
     parts = _components(nodes, steps)
     part_of = {n: i for i, p in enumerate(parts) for n in p}
@@ -304,12 +336,26 @@ def roots(g: dict) -> dict:
 
 
 def needs(g: dict, feature: dict) -> dict:
-    """The modules and data a feature needs, and which of them only agents' reports reach (no detector found a path)."""
+    """The modules and data a feature needs, which of them only agents' reports reach (no detector found a path), and
+    the entries its processing moves the request on to (``transitions``: their code is not counted here)."""
     entries = list(feature.get("entries", []))
-    modules, resources = closure(g, entries)
+    reached = _reach(g, entries)
+    modules, resources = sorted(reached), _resources(g, reached)
     by_scripts = closure(_computed_only(g), entries)
-    return {"modules": modules, "resources": resources,
+    return {"modules": modules, "resources": resources, "transitions": _transitions(g, reached, entries),
             "agentOnly": {"modules": sorted(set(modules) - set(by_scripts[0])), "resources": sorted(set(resources) - set(by_scripts[1]))}}
+
+
+def label(entry: dict) -> str:
+    """How an entry is shown and remembered: its URL (or a name that is one, with the operation), else its name."""
+    return next((v for v in (entry.get("url"), entry.get("name")) if isinstance(v, str) and v.startswith("/")), None) or entry.get("name") or entry.get("id", "")
+
+
+def destinations(g: dict, doc: dict, entry_ids: list[str]) -> list[dict]:
+    """Transitions as a reader needs them: each entry with how it is shown and the feature that holds it."""
+    owner = {i: f["id"] for f in doc.get("features", []) for i in f.get("entries", [])}
+    return [{"entry": i, "name": label(g["entries"][i]), **({"feature": owner[i]} if i in owner else {})}
+            for i in entry_ids if i in g["entries"]]
 
 
 def fingerprint(g: dict, feature: dict) -> str:
