@@ -55,9 +55,12 @@ def model(home: Path, active: list[dict] | None = None) -> dict:
     if problems or proposed:
         reason = (f"機能一覧に問題があります（{len(problems)} 件）: {problems[0]}" if problems
                   else f"確認が必要な機能が {len(review)} 件、未確定の機能が {len(proposed)} 件あります（確認ポイント G2）。")
+        roots = features.roots(g)
         return {**base, "phase": "discover", "gaps": g["gaps"], "review": [f["id"] for f in review], "problems": problems,
                 "inventory": {"features": len(doc["features"]), "proposed": len(proposed), "review": len(review),
-                           "problems": len(problems), "gaps": len(g["gaps"])},
+                           "problems": len(problems), "gaps": len(g["gaps"]),
+                           "unreached": {"openFiles": len(roots["open"]), "openEdges": roots["openEdges"],
+                                         "unreachedEdges": roots["unreachedEdges"]}},
                 "next": {"command": PREFIX + "modernize-discover", "reason": reason}}
     rows = []
     for f in features.active(doc):

@@ -291,20 +291,67 @@ def test_the_crawl_follows_get_links_only_and_skips_destructive_links_outside_a_
     assert all("elsewhere" not in r for r in crawl["reached"])
 
 
+def test_an_application_under_a_context_path_is_crawled_and_matched_without_that_path(struts_home: Home, systems):
+    old, _ = systems
+    html = {"Content-Type": "text/html"}
+    old.routes[("GET", "/app/")] = (200, html, '<html><title>top</title><a href="order.do?method=form">注文</a>'
+                                               '<a href="/app/orphan.do">x</a><a href="/other/page.html">other app</a></html>')
+    old.routes[("GET", "/app/order.do?method=form")] = (200, html, '<html><title>注文</title><a href="/app/">top</a></html>')
+    old.routes[("GET", "/app/orphan.do")] = (302, {"Location": "/app/order.do?method=form"}, "")
+    spec = {"system": "orders", "goal": "g", "components": [
+        {"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 1.3", "url": old.url + "/app"}]}
+    struts_home.cm("init", "--file", "-", stdin=json.dumps(spec))
+    struts_home.cm("detect")
+    struts_home.cm("sources", "crawl")
+    crawl = struts_home.read("analysis/sources/crawl.json")
+    assert {p["path"]: p["status"] for p in crawl["pages"]} == {"/": 200, "/order.do?method=form": 200, "/orphan.do": 200}  # redirect followed
+    assert not any(r.startswith(("/app/", "/other")) for r in crawl["reached"])
+    struts_home.cm("features", "derive")
+    order = next(f for f in struts_home.read("analysis/features.json")["features"] if f["name"] == "/order.do")
+    assert order["evidence"] == "runtime"
+
+
 def test_derive_grades_each_feature_by_how_many_sources_back_it_and_lists_the_discrepancies(discovered: Home):
     discovered.cm("sources", "all")
     out = discovered.cm("features", "derive")
     assert out.code == 0, out.err
     features = {f["name"]: f for f in discovered.read("analysis/features.json")["features"]}
-    form = features["/order.do?method=form"]
-    assert form["evidence"] == "triple" and form["source"] == "document"
-    assert form["sources"]["document"][0].endswith("行5")
+    # the two operations of one screen are one proposal; the document lists the screen, the crawl reached one of them
+    order = features["/order.do"]
+    assert len(order["entries"]) == 2 and order["evidence"] == "triple" and order["source"] == "document"
+    assert order["sources"]["document"][0].endswith("行5")
     assert features["/logon.do"]["evidence"] == "document"  # the csv names it; the crawl never reached it
-    assert features["/order.do?method=cancel"]["evidence"] == "code"
     gaps = discovered.read("analysis/sources/discrepancies.json")["gaps"]
     assert any("資料のみ" in g and "月次集計" in g for g in gaps)
     assert any("実際の動作のみ" in g and "/orphan.do" in g for g in gaps)
     assert "食い違い" in out.out
+
+
+def test_a_master_table_matches_by_the_code_the_entry_checks_and_a_list_by_the_title_of_a_page(struts_home: Home, systems):
+    old, _ = systems
+    html = {"Content-Type": "text/html"}
+    old.routes[("GET", "/")] = (200, html, '<html><title>top</title><a href="/order.do?method=form">o</a></html>')
+    old.routes[("GET", "/order.do?method=form")] = (200, html, "<html><title>受注の登録</title></html>")
+    action = struts_home.root / "legacy/orders/src/app/OrderAction.java"
+    action.write_text(action.read_text(encoding="utf-8").replace("saveToken(request);", "saveToken(request); check(Perms.ORDER_ENTRY);"), encoding="utf-8")
+    struts_home.file("legacy/orders/src/app/Perms.java", 'class Perms {\n    static final String ORDER_ENTRY = "ORD01";\n    static final String UNUSED = "ZZZ99";\n}\n')
+    struts_home.file("docs/menu.csv", "cd_menu,ds_menu,cd_parent\nM0,業務メニュー,\nORD01,受注,M0\nLOG01,ログオン,M0\nZZZ99,廃止された機能,M0\n")
+    struts_home.file("docs/screens.md", "# 画面\n\n- 受注の登録\n- 帳票の出力\n")
+    spec = {"system": "orders", "goal": "g", "documents": ["docs/menu.csv", "docs/screens.md"],
+            "components": [{"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 1.3", "url": old.url}]}
+    struts_home.cm("init", "--file", "-", stdin=json.dumps(spec))
+    struts_home.cm("detect")
+    struts_home.cm("sources", "all")
+    out = struts_home.cm("features", "derive")
+    assert out.code == 0, out.err
+    order = next(f for f in struts_home.read("analysis/features.json")["features"] if f["name"] == "/order.do")
+    assert order["evidence"] == "triple" and set(order["sources"]["document"]) == {"docs/menu.csv 行3", "docs/screens.md 行3"}
+    found = struts_home.read("analysis/sources/discrepancies.json")
+    assert found["documents"]["docs/menu.csv"] == {"rows": 3, "matched": 1, "by": {"code": 1}, "rowsToSeveral": 0, "severalToOne": 0,
+                                                   "withCode": 3, "folders": 1, "rate": 0.33}
+    assert not any("業務メニュー" in g for g in found["gaps"])  # a menu folder is not a missing feature
+    assert found["documents"]["docs/screens.md"]["by"] == {"title": 1}
+    assert "資料 docs/menu.csv: 3 行のうち 1 行が入口と対応（33%、コード 1）" in out.out
 
 
 # --------------------------------------------------------------------- hook
@@ -374,7 +421,7 @@ def test_the_target_pack_is_valid_and_active_for_its_technology(struts_home: Hom
     spec = {"system": "orders", "goal": "g", "components": [
         {"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 1.3"},
         {"id": "new-web", "side": "target", "path": "modernized/orders", "stack": "Spring Boot 3.4"}]}
-    assert set(struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"]) == {"struts1", "java", "spring-boot"}
+    assert set(struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"]) == {"struts1", "java", "javaee", "spring-boot"}
     guide = struts_home.cm("guide", "migrate").out
     assert "リダイレクト" in guide and "Spring" in guide
 

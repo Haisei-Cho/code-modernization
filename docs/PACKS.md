@@ -71,15 +71,22 @@ pack-<id>/
 
 ```json
 {
-  "entries": [{"id": "S-1a2b3c", "name": "/logon.do", "module": "config/struts-config.xml#/logon", "path": "config/struts-config.xml", "line": 12, "details": {}}],
+  "entries": [{"id": "S-1a2b3c", "name": "/logon.do", "module": "config/struts-config.xml#/logon", "path": "config/struts-config.xml", "line": 12,
+               "group": "/logon.do", "details": {}}],
   "edges":   [{"from": "config/struts-config.xml#/logon", "to": "src/.../LogonAction.java", "kind": "dispatch"}],
   "rules":   [],
+  "interceptors": [{"id": "I-9f8e7d", "name": "フィルター auth", "module": "src/.../AuthFilter.java#doFilter", "path": "WEB-INF/web.xml", "line": 8,
+                    "urls": ["/*"]}],
+  "explained": [],
   "gaps":    ["動的マッピングを確認してください: /*"],
   "stats":   {}
 }
 ```
 
 - **根拠のないものは出力しない。** 推測は `gaps` に書く。
+- `group`（入口、任意）: 同じまとまり（1 つの画面、1 つのリソース、1 つのサービス）に属する入口に同じ文字列を付ける。`cm features derive` は、まとまりごとに 1 つの機能の案を作る（名前はまとまりの文字列。資料や巡回は、まとまりのどれかの入口と結び付けば、その案の出典になる）。付けない入口は、入口ごとに 1 つの案になる。URL で始まる文字列にすると、資料の URL とも照合される。
+- `interceptors`（任意）: URL のパターンに合うすべてのリクエストの前後で動く処理（フィルター、リスナーなど）。`urls` は `/*`、`/admin/*`、`*.html`、`/login` の形のパターンの配列。`cm` は、URL がパターンに合うすべての入口から、その `module` へ `call` の依存関係をつなぐ。`scope`（任意。入口にも付けられる）は、その処理や入口が属するアプリケーションのフォルダ（例: WEB-INF のあるフォルダ）。scope のある処理は、同じ scope の入口と、アプリケーションが分からない入口（scope がなく、根拠のファイルもどの scope にも入らない）にだけつなぐ（1 つのコンポーネントに複数のアプリケーションがある場合に、別のアプリケーションの入口へつながないため）。
+- `explained`（任意。主に agent の報告）: どの入口からも届かないコードの説明。`module`（または `folder`）、`kind`（`unused`: 本番で動かない / `indirect`: 動くが地図でたどれない）、`reason`、根拠の `path` と `line`。`cm features roots` の起点から外れる（ADR 0014）。
 - 依存関係の種類: `call` / `dispatch` / `render` / `include` / `forward` / `read` / `write`。データリソースは `db:` `file:` `queue:` `service:` のいずれかで始める。`read` / `write` の先はデータリソース、それ以外はモジュールからモジュールへの依存関係とする。
 - **モジュールの ID** は「コンポーネント内のパス（拡張子まで）」か「パス#シンボル」とする。シンボルの書き方はパックが決める（Struts 1 なら action の path、Java ならメソッド名。Java の書き方は「Java（旧側）」の節）。依存関係はこの文字列が一致したところでつながるため、パックの検出結果と agent の報告で書き方をそろえる。
 - agent の報告の依存関係は、呼び出し元（`from`）のファイルに、呼び出し先の名前が書かれているものだけを受け付ける。名前は、シンボルならその名前（`Line.total` なら `total`）、ファイル全体ならファイル名か拡張子を除いた名前、データリソースならその名前（大文字と小文字は区別しない）。パックの検出スクリプトの依存関係には求めない（スクリプトが計算したものであり、設定で結び付くつながりもあるため）。依存関係には出典（`pack:<ID>` か agent の名前）が残り、`cm features show` は、agent の報告だけでつながるモジュール（`agentOnly`）を機能ごとに示す。
@@ -122,3 +129,12 @@ pack-<id>/
 - 継承したメソッドは、サブクラスのファイルの ID（`Sub.java#method`）も持つ。基底クラスのコードを、そのサブクラスのオブジェクトで実行した場合を表し、`this` への呼び出しはサブクラスで解決し直す。これにより、基底クラスの `execute()` から各サブクラスの `doExecute()` へ、サブクラスごとに別々につながる。
 - インターフェースなどを通した呼び出しは、実装が 5 個までならすべてにつなぎ、それを超えると宣言にだけつないで `gaps` に出す。
 - テーブルは `db:<テーブル名>`（小文字、スキーマなし）。ストアドプロシージャの呼び出しは、その名前への `write` とする。
+
+## Java EE（旧側）
+
+`plugin/skills/pack-javaee/` は、画面のフレームワーク以外の入口を作るパックである。web.xml があれば Struts 1 のパックと同時に有効になる（ActionServlet の入口は Struts 1 のパックに任せる）。
+
+- 入口: プログラムのサーブレット、Web ルートで直接開く JSP（設定・Java・include のどれにも名前が出てこないもの）、メッセージ駆動 Bean、EJB のタイマーと `@Schedule` などの定期実行、JAX-RS（インターフェースに付いた `@Path` は実装クラスの入口）、JAX-WS、Axis 1 の wsdd、Quartz のジョブ、`TimerTask`、シェルなどに完全な名前が書かれた `main`、jboss-service.xml の MBean。
+- interceptors: web.xml のフィルター（`servlet-name` での割り当ては、そのサーブレットの URL に置き換える）とリスナー（`/*`）、`@WebFilter` / `@WebListener`。
+- 依存関係: EJB のリモート・ローカル・ビジネスインターフェースのメソッドから Bean クラスの同名のメソッドへ、ホームの `create*` / `find*` から `ejbCreate*` / `ejbFind*` へ（EJB 2 の Bean はインターフェースを実装しないので、Java パックだけではつながらない）。JNDI の名前の文字列はたどらない。
+- ID は Java パックと同じ書き方にする。サーブレットの入口は `web.xml#<servlet-name>`（そこから `doGet` などへ dispatch）、アノテーションのサーブレットは `File.java#@WebServlet`。

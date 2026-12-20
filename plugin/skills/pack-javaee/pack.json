@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "javaee",
+  "version": "1.0.0",
+  "side": "legacy",
+  "title": "Java EE（サーブレット、EJB、JAX-RS、ジョブ）",
+  "detect": {
+    "stack": ["java ee", "j2ee", "jakarta ee", "ejb", "servlet", "jax-rs", "jax-ws", "quartz"],
+    "files": ["*/WEB-INF/web.xml", "*/META-INF/ejb-jar.xml", "*.wsdd"]
+  },
+  "phases": {
+    "discover": "references/discover.md"
+  },
+  "questions": [
+    "画面以外の入口（定期実行のジョブ、メッセージの受信、Web サービス、ソケットのサーバー、シェルから起動するバッチ）はありますか。あれば、どのように起動されるか（cron、アプリケーションサーバーのスケジューラー、手動）を教えてください。"
+  ],
+  "tools": {"detect": "scripts/detect.py"}
+}

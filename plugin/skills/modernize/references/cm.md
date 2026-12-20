@@ -29,6 +29,7 @@
 | `features derive / check / show / confirm / order` | 機能一覧の作成・チェック・表示・確定・実施順序。`show` は機能ごとのモジュールと、agent の報告だけでつながるもの（`agentOnly`）を示す（`--id <ID>` で 1 件、既定は先頭 20 件、`--all` ですべて）。`order` は機能ごとの新規・再利用のモジュール数（既定は先頭 20 件） | — |
 | `features groups [--by folder\|url] [--key K]` / `features group --file F` | 入口をコード上のフォルダ（または URL の先頭）ごとにまとめた一覧（agent の担当を分ける手がかり。`--key` でそのまとまりの入口）/ 入口を機能にまとめる・除外する（`analysis/features.json` を直接編集しない。evidence は `cm` が計算する。確定済みの機能は変えられない） | — |
 | `gaps [--kind K] [--path P] [--feature ID] [--limit 50]` | 検出スクリプトと agent が決められなかった箇所。条件なしでは種類ごとの件数と例、条件付きではその gaps | — |
+| `features roots [--folder F]` | どの入口からも届かないコードの起点（ほかから呼ばれていないところ）を、フォルダごとにその先の依存関係の多い順に示す（`--folder` でファイルごとの起点）。漏れた入口を探す手がかり。evidence の `entries` / `edges` / `interceptors` / `explained` で減る。機能一覧がなくても使える | — |
 | `sources documents / crawl / all` | 資料からの候補の抽出と、稼働中の旧システムの GET による巡回（結果は `analysis/sources/` に保存され、`features derive` が照合に使う） | — |
 | `baseline <ID> [--restart] [--background]` | 旧システムでシナリオを 2 回実行し、ベースラインを確定する | 旧システムの出力に揺れがある（正規化を追加して `--restart`） |
 | `migrate <ID> --file 実装.json` | 新コードの変更ファイルを登録する | 直前の登録以降に変更されたのに `files` にないファイルがある（`unlisted`） |

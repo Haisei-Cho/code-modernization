@@ -19,6 +19,7 @@ PHASES = ("discover", "baseline", "migrate", "verify", "harden")
 APPLIES = ("url", "location", "body")
 KEYS = {"schema", "id", "version", "side", "title", "detect", "phases", "questions", "normalize", "requires", "tools", "canary"}
 DETECT_SECONDS = 180  # a detector's time limit unless its pack sets tools.detectTimeout
+EXPLAINED = ("unused", "indirect")  # code no entry reaches: not run in production / run, but called in a way the map cannot follow
 CHECK_SECONDS = 60
 
 
@@ -334,26 +335,49 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
     prefix = comp["path"].strip("/")
     memo: dict = {}
     texts: dict[str, str] = {}
-    out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "gaps": [], "rejected": []}
+    out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "interceptors": [], "explained": [],
+           "gaps": [], "rejected": []}
     gaps = data.get("gaps", [])
     require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
     out["gaps"] = gaps
     if isinstance(data.get("stats"), dict):  # what the detector read and how (shown, never judged)
         out["stats"] = data["stats"]
-    for kind in ("entries", "rules"):
+    for kind in ("entries", "rules", "interceptors", "explained"):
         for item in data.get(kind, []):
-            require(isinstance(item, dict) and isinstance(item.get("module"), str) and item["module"]
-                    and isinstance(item.get("path"), str) and (item.get("name") or item.get("text")), f"{kind} の形式が不正です。")
-            identifier(item.get("id"))
+            require(isinstance(item, dict) and isinstance(item.get("path"), str), f"{kind} の形式が不正です。")
+            if kind == "explained":  # code no entry reaches, and why that is so: a file, a symbol, or a whole folder
+                require(item.get("kind") in EXPLAINED and isinstance(item.get("reason"), str) and item["reason"].strip()
+                        and isinstance(item.get("module") or item.get("folder"), str),
+                        f"explained には module（または folder）、kind（{' / '.join(EXPLAINED)}）、reason が必要です。")
+            else:
+                require(isinstance(item.get("module"), str) and item["module"] and (item.get("name") or item.get("text")), f"{kind} の形式が不正です。")
+                identifier(item.get("id"))
+            if kind == "interceptors":
+                require(isinstance(item.get("urls"), list) and item["urls"] and all(isinstance(u, str) and u.startswith(("/", "*."))
+                                                                                    for u in item["urls"]),
+                        f"{item['id']}: urls は URL のパターン（/*、/admin/*、*.html、/login など）の配列にしてください。")
             file = inside(home, f"{prefix}/{item['path']}")
             require(file.is_file(), f"根拠のファイルがありません: {item['path']}")
             length = len(file.read_bytes().splitlines())
             require(type(item.get("line")) is int and 1 <= item["line"] <= max(length, 1), f"{item['path']} の行番号が範囲外です（1〜{length}）。")
-            module, why = resolve_ref(home, prefix, item["module"], memo)
-            require(module is not None and not core.is_resource(module),
-                    f"{item['id']}: module {item['module']!r} を確認できません（{why or 'データリソースは使えません'}）。"
-                    "module は「コンポーネント内のパス（拡張子まで）」か「パス#シンボル」で書いてください。")
-            out[kind].append({**item, "path": f"{prefix}/{item['path']}", "module": module, "component": comp["id"]})
+            fixed: dict = {"path": f"{prefix}/{item['path']}", "component": comp["id"]}
+            if kind in ("entries", "interceptors") and item.get("scope") is not None:  # the folder of the application it belongs to
+                scope = str(item["scope"]).replace("\\", "/").strip("/")
+                require(inside(home, f"{prefix}/{scope}" if scope else prefix).is_dir(), f"{item['id']}: scope {item['scope']!r} のフォルダがありません。")
+                fixed["scope"] = f"{prefix}/{scope}" if scope else prefix
+            if kind == "explained" and not item.get("module"):
+                folder = item["folder"].replace("\\", "/").strip("/")
+                folder = folder[len(prefix) + 1:] if prefix and folder.startswith(prefix + "/") else folder
+                require(folder and inside(home, f"{prefix}/{folder}").is_dir(), f"folder {item['folder']!r} がありません。")
+                fixed["folder"] = f"{prefix}/{folder}"
+            else:
+                module, why = resolve_ref(home, prefix, item["module"], memo)
+                require(module is not None and not core.is_resource(module),
+                        f"{item.get('id') or item['module']}: module {item['module']!r} を確認できません（{why or 'データリソースは使えません'}）。"
+                        "module は「コンポーネント内のパス（拡張子まで）」か「パス#シンボル」で書いてください。"
+                        + ("フォルダ全体なら module の代わりに folder を使います。" if kind == "explained" else ""))
+                fixed["module"] = module
+            out[kind].append({**item, **fixed})
     for edge in data.get("edges", []):
         require(isinstance(edge, dict) and edge.get("kind") in EDGE_KINDS and all(isinstance(edge.get(k), str) and edge[k] for k in ("from", "to")),
                 f"依存関係（edges）の形式が不正です（kind は {sorted(EDGE_KINDS)} のいずれか）。")

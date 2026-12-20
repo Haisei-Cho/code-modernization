@@ -47,13 +47,14 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("phase", choices=list(packs.PHASES))
     g.set_defaults(handler=_guide)
     ft = sub.add_parser("features", help="the feature inventory")
-    ft.add_argument("op", choices=["derive", "check", "show", "confirm", "order", "groups", "group"])
+    ft.add_argument("op", choices=["derive", "check", "show", "confirm", "order", "groups", "group", "roots"])
     ft.add_argument("--auto", action="store_true", help="confirm every proposed feature backed by document, code and running system")
     ft.add_argument("--ids", nargs="*", help="confirm these features")
     ft.add_argument("--id", help="show: this feature only")
     ft.add_argument("--all", action="store_true", help=f"show / order: every feature (default: the first {SHOWN})")
     ft.add_argument("--by", choices=features.BY, default="folder", help="groups: entries by the folder of their code or the first segment of their URL")
     ft.add_argument("--key", help="groups: the entries of this group only")
+    ft.add_argument("--folder", help="roots: the files of this folder (and the folders in it) only")
     ft.add_argument("--file", help="group: how to put entries together (JSON; - for stdin)")
     ft.add_argument("--json", action="store_true")
     ft.set_defaults(handler=_features)
@@ -250,7 +251,8 @@ def _evidence(home, a):
     result = packs.normalise(home, project.component(cfg, a.component, "legacy"), data(a.file), source=a.source)
     save(inside(home, EVIDENCE / f"agent-{uuid.uuid4().hex[:10]}.json"), result)
     refresh(home)
-    out({"entries": len(result["entries"]), "edges": len(result["edges"]), "rules": len(result["rules"]), "gaps": result["gaps"],
+    out({"entries": len(result["entries"]), "edges": len(result["edges"]), "rules": len(result["rules"]),
+         **{k: len(result[k]) for k in ("interceptors", "explained") if result[k]}, "gaps": result["gaps"],
          "rejected": result["rejected"], "map": features.health(features.graph(home))})
 
 
@@ -275,7 +277,15 @@ def _features(home, a):
         features.save_doc(home, doc)
         refresh(home)
         print(f"機能の案を {len(doc['features'])} 件作成しました。利用者の目的ごとにまとめて名前を付け、evidence を設定してください。")
-        gaps = (read(inside(home, "analysis/sources/discrepancies.json")) or {}).get("gaps", [])
+        found = read(inside(home, "analysis/sources/discrepancies.json")) or {}
+        how = {"url": "URL", "name": "名前", "title": "画面のタイトル", "code": "コード"}
+        for file, d in (found.get("documents") or {}).items():
+            print(f"資料 {file}: {d['rows']} 行のうち {d['matched']} 行が入口と対応（{round(d['rate'] * 100)}%"
+                  + "".join(f"、{how[k]} {v}" for k, v in d["by"].items()) + "）"
+                  + (f"。1 行が複数の機能の案に対応: {d['rowsToSeveral']} 行" if d["rowsToSeveral"] else "")
+                  + (f"。1 つの案に同じ資料の複数の行: {d['severalToOne']} 件" if d["severalToOne"] else "")
+                  + (f"。ほかの行をまとめるだけの行（メニューの階層）: {d['folders']} 行" if d.get("folders") else "") + "。")
+        gaps = found.get("gaps", [])
         for g in gaps[:10]:
             print("食い違い: " + g)
         if len(gaps) > 10:
@@ -297,6 +307,9 @@ def _features(home, a):
              **({"more": len(rows) - SHOWN} if len(rows) > SHOWN and not a.all else {}),
              "next": "cm features groups --key <key> で入口の一覧、まとめたら cm features group --file <JSON>"})
         return 0
+    if a.op == "roots":  # also before there is an inventory: missed entries are looked for before the inventory is made
+        _roots(features.graph(home), a)
+        return 0
     doc = features.load(home)
     g = features.graph(home)
     if a.op == "group":
@@ -316,6 +329,10 @@ def _features(home, a):
         if problems:
             return 2
         print(f"機能一覧に問題はありません（機能 {len(doc['features'])} 件）。")
+        r = features.roots(g)
+        if r["open"]:
+            print(f"入口から届かず、説明もないコードがあります: ファイル {len(r['open'])} 件、依存関係 {r['openEdges']} 件"
+                  f"（入口から届かない依存関係 {r['unreachedEdges']} 件のうち）。漏れた入口かもしれません: cm features roots")
         return 0
     if a.op == "confirm":
         problems = features.check(home, doc, g)
@@ -357,6 +374,26 @@ def _features(home, a):
             lines.append(f"ほかに {rest} 件あります（すべて: --all、1 件: --id <ID>）。")
         say("\n".join(lines))
     return 0
+
+
+def _roots(g: dict, a) -> None:
+    r = features.roots(g)
+    summary = {"unreachedEdges": r["unreachedEdges"], "openEdges": r["openEdges"], "openFiles": len(r["open"]),
+               "explainedFiles": sum(1 for x in r["groups"] if "explained" in x),
+               "small": sum(1 for x in r["groups"] if "explained" not in x and x["weight"] < features.ROOT_WEIGHT)}
+    if a.folder:
+        folder = a.folder.replace("\\", "/").strip("/")
+        files = [x for x in r["groups"] if x["file"].startswith(folder + "/") or x["file"] == folder]
+        require(files, f"そのフォルダに、入口から届かないコードはありません: {a.folder}")
+        rows = [{"file": x["file"], "weight": x["weight"], "starts": x["starts"][:5] + ([f"ほか {len(x['starts']) - 5} 件"] if len(x["starts"]) > 5 else []),
+                 **{k: x[k] for k in ("partly", "explained") if k in x}} for x in files]
+        out({**summary, "folder": folder, "files": rows if a.all else rows[:SHOWN],
+             **({"more": len(rows) - SHOWN} if len(rows) > SHOWN and not a.all else {})})
+        return
+    rows = r["folders"]
+    out({**summary, "folders": rows if a.all else rows[:SHOWN], **({"more": len(rows) - SHOWN} if len(rows) > SHOWN and not a.all else {}),
+         "next": "cm features roots --folder <folder> でファイルごとの起点。入口なら entries、呼び出し元があれば edges、"
+                 "動かないコードや地図でたどれない呼び出しなら explained を証拠として登録してください。"})
 
 
 def _background(home, a, args: list[str]):

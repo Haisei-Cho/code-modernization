@@ -316,3 +316,21 @@ def test_doctor_says_how_the_sources_will_be_read_and_which_artifacts_are_missin
     assert checks["pack-java-javac"]["level"] == "ok" and "CM_JAVAC=none" in checks["pack-java-javac"]["text"]
     assert checks["pack-java-tree-sitter"]["level"] == "ok" and "tree-sitter" in checks["pack-java-tree-sitter"]["text"]
     assert checks["old-artifacts"]["level"] == "warn" and "libs/server.jar" in checks["old-artifacts"]["text"]
+
+
+def test_a_command_dispatcher_is_named_because_the_map_joins_every_caller_to_every_branch():
+    detect = load_detect()
+    cases = "\n".join(f"            case K{i}: return op{i}(c);" for i in range(9))
+    bean = ("class Bean {\n    Object invoke(Command command) throws Exception {\n"
+            f"        switch (command.getCommand()) {{\n{cases}\n            default: {{ return null; }}\n        }}\n    }}\n}}\n")
+    small = "class Small {\n    Object run(Command c) {\n        switch (c.getKind()) { case A: return a(); case B: return b(); }\n    }\n}\n"
+    local = ("class Local {\n    Object run(Object x) {\n        Command c = make(x);\n"
+             f"        switch (c.getCommand()) {{\n{cases}\n        }}\n    }}\n}}\n")
+
+    class Files:
+        files = {"Bean.java": {"text": bean}, "Small.java": {"text": small}, "Local.java": {"text": local}}
+
+    edges = [(f"D{i}.java#get", f"{name}.java#{m}", "call") for i in range(3) for name, m in (("Bean", "invoke"), ("Small", "run"), ("Local", "run"))]
+    gaps = detect.command_switches(Files, edges)
+    assert len(gaps) == 1 and gaps[0].startswith("注意: Bean.java:3 invoke は command.getCommand() の値で 9 通り")
+    assert detect.command_switches(Files, edges[:2]) == []  # fewer callers: nothing to say

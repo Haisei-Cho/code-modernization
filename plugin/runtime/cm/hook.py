@@ -57,4 +57,5 @@ def subagent_stop(home: Path, payload: dict) -> str | None:
                 "rejected": len(result["rejected"])})
     left_out = (f" 確認できなかった依存関係 {len(result['rejected'])} 件は除外しました（例: {result['rejected'][0]['from']} → "
                 f"{result['rejected'][0]['to']}: {result['rejected'][0]['reason']}）。" if result["rejected"] else "")
-    return f"調査報告を証拠として保存しました（{agent}）: 入口 {len(result['entries'])} 件、依存関係 {len(result['edges'])} 件。{left_out}"
+    more = "".join(f"、{label} {len(result[k])} 件" for k, label in (("interceptors", "前後で動く処理"), ("explained", "届かない理由の説明")) if result[k])
+    return f"調査報告を証拠として保存しました（{agent}）: 入口 {len(result['entries'])} 件、依存関係 {len(result['edges'])} 件{more}。{left_out}"

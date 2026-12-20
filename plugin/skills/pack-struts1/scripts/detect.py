@@ -22,6 +22,7 @@ from xml.etree import ElementTree as ET
 SKIP = {".git", ".svn", ".hg", "node_modules", "__pycache__"}
 DISPATCH = ("LookupDispatchAction", "MappingDispatchAction", "DispatchAction")
 NOT_OPERATIONS = {"execute", "perform", "unspecified", "cancelled"}
+UNSPECIFIED = re.compile(r"\b(?:public|protected)\s+(?:final\s+)?(?:[\w.]+\.)?ActionForward\s+unspecified\s*\(")
 NOTES = {
     "二重送信対策（トークン）": r"\b(?:saveToken|resetToken|isTokenValid)\b",
     "独自の RequestProcessor / ActionServlet": r"\b(?:extends\s+(?:\w+\.)*(?:RequestProcessor|ActionServlet))\b",
@@ -273,12 +274,18 @@ def main(root: Path) -> dict:
             param = a.get("parameter")
             if param and src and not variant:
                 gaps.append(f"{cfg_path}:{at} {path}: parameter={param} ですが、標準の DispatchAction ではありません。分岐の仕組みをソースで確認してください。")
-            methods = [(m[1], src.count("\n", 0, m.start()) + 1) for m in re.finditer(
+            methods = [(m[1], src.count("\n", 0, m.start()) + 1, handler) for m in re.finditer(
                 r"\bpublic\s+(?:final\s+)?(?:[\w.]+\.)?ActionForward\s+(\w+)\s*\(\s*(?:final\s+)?(?:[\w.]+\.)?ActionMapping\b", src)
                 if m[1] not in NOT_OPERATIONS] if variant == "DispatchAction" or variant == "LookupDispatchAction" else []
             keys = re.findall(r"\.put\(\s*\"([^\"]+)\"\s*,\s*\"(\w+)\"\s*\)", src) if variant == "LookupDispatchAction" else []
             if variant == "MappingDispatchAction" and param:
-                methods = [(param, 0)]
+                methods = [(param, 0, handler)]
+            if variant in ("DispatchAction", "LookupDispatchAction"):  # run when the request names no operation
+                for c in chain:
+                    m = UNSPECIFIED.search(java_src[c])
+                    if m:
+                        methods.append(("unspecified", java_src[c].count("\n", 0, m.start()) + 1, c))
+                        break
             if variant and not methods:
                 gaps.append(f"{cfg_path}:{at} {path}: {variant} の操作メソッドを特定できません。")
             form = forms.get(a.get("name"))
@@ -287,8 +294,8 @@ def main(root: Path) -> dict:
             local = forwards(a)
             used = set(re.findall(r"findForward\s*\(\s*\"([^\"]+)\"", src)) | inherited
             label = url(prefix, patterns, path)
-            for method, mline in methods or [("", 0)]:
-                names = (method_forwards(src, mline) | inherited) if mline else set()
+            for method, mline, owner in methods or [("", 0, handler)]:
+                names = (method_forwards(java_src[owner], mline) | inherited) if mline else set()
                 allowed = (lambda k: k in names) if names else (lambda k: True)  # noqa: E731
                 fwd = {**{k: v for k, v in globals_.items() if k in used and allowed(k)}, **{k: v for k, v in local.items() if allowed(k)}}
                 dests = [(v.get("path", ""), v.get("module")) for v in fwd.values()] + [(a.get(k) or "", None) for k in ("input", "forward", "include")]
@@ -296,14 +303,17 @@ def main(root: Path) -> dict:
                 actions.setdefault((prefix, path), []).append((method, module))
                 if param and variant == "DispatchAction":
                     dispatch_param[(prefix, path)] = param
-                shown = label + (f"?{param}={method}" if method and variant == "DispatchAction" else (f" #{method}" if method else ""))
+                if method == "unspecified":
+                    shown = label if variant == "DispatchAction" else f"{label} #unspecified"  # no parameter: the plain URL
+                else:
+                    shown = label + (f"?{param}={method}" if method and variant == "DispatchAction" else (f" #{method}" if method else ""))
                 details = {k: a.get(k) for k in ("name", "scope", "validate", "input", "parameter", "roles", "type") if a.get(k)}
                 details.update({"scope": a.get("scope", "session"), "validate": a.get("validate", "true"), "dispatch": variant or None,
                                 "forwards": fwd, "urls": [url(prefix, patterns, path)], "buttonKeys": [k for k, m in keys if m == method]})
                 entries.append({"id": "S-" + short(cfg_path, path, method), "name": shown, "module": module, "path": cfg_path,
-                                "line": at, "details": details})
+                                "line": at, "group": label, "scope": base.rstrip("/"), "details": details})
                 if handler:
-                    edges.append({"from": module, "to": rel(handler) + (f"#{method}" if method else "#execute" if runs_execute else ""), "kind": "dispatch"})
+                    edges.append({"from": module, "to": rel(owner) + (f"#{method}" if method else "#execute" if runs_execute else ""), "kind": "dispatch"})
                     if method and runs_execute:
                         edges.append({"from": module, "to": rel(handler) + "#execute", "kind": "dispatch"})
                 if form is not None and java.get(form.get("type") or ""):
@@ -348,7 +358,8 @@ def main(root: Path) -> dict:
             continue
         param = dispatch_param.get(key)
         wanted = urllib.parse.parse_qs(query).get(param, [""])[0] if param else ""
-        chosen = [m for meth, m in actions[key] if wanted and meth == wanted] or [m for _, m in actions[key]]
+        # a URL without the parameter runs unspecified(), when the program has one
+        chosen = [m for meth, m in actions[key] if meth == (wanted or ("unspecified" if param else None))] or [m for _, m in actions[key]]
         edges += [{"from": module, "to": m, "kind": "forward"} for m in chosen if m != module]
 
     for p in files:  # JSP includes: the page is built from these files as well

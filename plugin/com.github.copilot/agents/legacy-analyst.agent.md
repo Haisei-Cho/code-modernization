@@ -40,4 +40,13 @@ include-custom-instructions: false
 - どの関数・メソッドかが分かるときは、`パス#名前` で書きます。ファイル全体で書くと、そのファイルの他の部分の依存関係までまとめて機能に含まれます。
 - **依存関係は、呼び出し元（`from`）のファイルに呼び出し先の名前が書かれているものだけが受け付けられます。** `to` が `パス#名前` なら名前（`Line.total` なら `total`）、ファイル全体ならファイル名、データリソースならテーブル名などが、`from` のファイルにそのまま書かれている必要があります。設定ファイルで結び付く場合（JNDI の名前、Bean の定義など）は、設定ファイルを間に挟んで 2 つに分けます。例: `src/web/Client.ext#find` が `lookup("ejb/Order")` を呼び、`META-INF/ejb-jar.ext` が `ejb/Order` を `OrderBean` に対応付けているなら、`src/web/Client.ext#find` → `META-INF/ejb-jar.ext#ejb/Order` と、`META-INF/ejb-jar.ext#ejb/Order` → `src/ejb/OrderBean.ext` の 2 件にします（どちらも、`from` のファイルに `to` の名前が書かれています）。
 
+**入口から届かないコード**（`cm features roots` の起点）の調査を頼まれたら、起点ごとに、なぜどの入口からも届かないのかを調べ、次のどれか 1 つで報告します。
+
+- 利用者や外部が直接呼ぶ処理（漏れていた入口: バッチ、定期実行、API、メッセージの受信、画面）なら `entries` に書きます。
+- 呼び出し元が見つかったなら `edges` に書きます（呼び出し元のファイルに名前が書かれていること。設定ファイルで結び付くなら、設定ファイルを間に挟みます）。
+- URL のパターンに合うすべてのリクエストの前後で動く処理（認証のフィルターなど）なら `interceptors` に書きます: `{"id": "I-1", "name": "認証チェック", "module": "src/web/AuthCheck.ext#run", "path": "src/web/AuthCheck.ext", "line": 12, "urls": ["/*"]}`。`urls` には、設定ファイルに書かれた URL のパターンを書きます（`/*`、`/admin/*`、`*.html`、`/login`）。
+- 本番で動かないコード（テスト、開発者が手で動かす道具、どこからも使われていないコード）なら `kind: "unused"`、動くけれども地図でたどれない呼び出し（テーブルや外部の設定から読んだクラス名で呼ぶ、など）なら `kind: "indirect"` として、`explained` に理由と根拠の行を書きます: `{"module": "tools/Dump.ext", "kind": "unused", "reason": "開発者が手で実行する調査用の道具（README に手順）", "path": "tools/README.md", "line": 3}`。フォルダ全体なら `module` の代わりに `"folder": "tools"` と書きます。
+
+判断できない起点は推測で分類せず、`gaps` に書きます。
+
 依存関係の種類（`kind`）は `call` `dispatch` `render` `include` `forward` `read` `write` のいずれかです。`read` と `write` の先はデータリソースで、`db:` `file:` `queue:` `service:` のいずれかで始めます。それ以外の種類は、モジュールからモジュールへの依存関係です。**この報告は提案として扱われ、`cm` が実際のファイルと照合してチェックします。** 入口と業務ルールは、1 つでも確認できなければ報告全体が受け付けられません。依存関係は、確認できないもの（存在しないファイルなど）だけが理由付きで除外されます。最終回答には、この JSON のコードブロックを**ちょうど 1 つ**含めてください（`"cm": "evidence"` と `component` が目印です）。`subagentStop` の hook が自動でチェックし、証拠として保存します。hook がない環境では、呼び出し元が `cm evidence add` に渡します。

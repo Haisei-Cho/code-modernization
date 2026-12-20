@@ -267,3 +267,58 @@ def test_a_link_made_in_a_config_file_goes_through_that_file(detected: Home):
     g = features.graph(detected.root)
     g["entries"]["X"] = {"id": "X", "module": "legacy/orders/src/app/Client.java#find"}
     assert features.closure(g, ["X"])[1] == ["db:orders"]
+
+
+def unreached_code(home: Home) -> None:
+    """A job nothing in the map calls, a tool beside it, and a filter: code no entry reaches."""
+    home.file("legacy/orders/src/app/NightlyJob.java", "class NightlyJob {\n    void execute() { new OrderDao().update(); }\n}\n")
+    home.file("legacy/orders/src/app/OrderDao.java", 'class OrderDao {\n    void update() { run("UPDATE orders SET status = 9"); }\n}\n')
+    home.file("legacy/orders/tools/Dump.java", "class Dump {\n    static void main(String[] a) { new OrderDao().update(); }\n}\n")
+    home.file("legacy/orders/src/app/AuthFilter.java", "class AuthFilter {\n    void doFilter() { check(); }\n    void check() {}\n}\n")
+    edges = [{"from": "src/app/NightlyJob.java#execute", "to": "src/app/OrderDao.java#update", "kind": "call"},
+             {"from": "src/app/OrderDao.java#update", "to": "db:orders", "kind": "write"},
+             {"from": "tools/Dump.java#main", "to": "src/app/OrderDao.java#update", "kind": "call"},
+             {"from": "src/app/AuthFilter.java#doFilter", "to": "src/app/AuthFilter.java#check", "kind": "call"}]
+    assert add_evidence(home, {"edges": edges}).json()["edges"] == 4
+
+
+def test_code_no_entry_reaches_is_listed_by_where_it_starts(detected: Home):
+    from cm import features
+
+    unreached_code(detected)
+    r = features.roots(features.graph(detected.root))
+    starts = {x["file"].removeprefix("legacy/orders/"): x["starts"] for x in r["groups"]}
+    # OrderDao is called by both: it is not where anything starts
+    assert starts == {"src/app/NightlyJob.java": ["execute"], "tools/Dump.java": ["main"], "src/app/AuthFilter.java": ["doFilter"]}
+    assert r["unreachedEdges"] == 4 and r["open"] == []  # each leads to fewer edges than are worth asking about
+    out = detected.cm("features", "roots").json()
+    assert out["small"] == 3 and out["openFiles"] == 0
+
+
+def test_a_start_is_explained_reached_by_a_new_entry_or_by_an_interceptor(detected: Home, monkeypatch):
+    from cm import features
+
+    monkeypatch.setattr(features, "ROOT_WEIGHT", 1)
+    unreached_code(detected)
+    assert {x["file"].rpartition("/")[2] for x in features.roots(features.graph(detected.root))["open"]} == {
+        "NightlyJob.java", "Dump.java", "AuthFilter.java"}
+    report = {
+        "entries": [{"id": "B-NIGHTLY", "name": "夜間バッチ", "module": "src/app/NightlyJob.java#execute", "path": "src/app/NightlyJob.java", "line": 2}],
+        "interceptors": [{"id": "I-AUTH", "name": "認証フィルター", "module": "src/app/AuthFilter.java#doFilter",
+                          "path": "src/app/AuthFilter.java", "line": 2, "urls": ["*.do"]}],
+        "explained": [{"folder": "tools", "kind": "unused", "reason": "開発者が手で実行する調査用の道具", "path": "tools/Dump.java", "line": 2}]}
+    assert add_evidence(detected, report).code == 0
+    g = features.graph(detected.root)
+    r = features.roots(g)
+    assert r["open"] == [] and r["unreachedEdges"] == 1  # Dump's call, explained
+    assert [x["explained"]["kind"] for x in r["groups"]] == ["unused"]
+    logon = next(i for i, e in g["entries"].items() if e["name"] == "/logon.do")
+    assert "legacy/orders/src/app/AuthFilter.java#check" in features.closure(g, [logon])[0]  # every *.do goes through the filter
+    assert "legacy/orders/src/app/AuthFilter.java#doFilter" not in features.closure(g, ["B-NIGHTLY"])[0]  # a job has no URL
+
+
+def test_an_explanation_needs_a_kind_and_a_reason(detected: Home):
+    for bad in ({"module": "src/app/OrderAction.java", "kind": "unused", "path": "src/app/OrderAction.java", "line": 1},
+                {"module": "src/app/OrderAction.java", "kind": "boring", "reason": "x", "path": "src/app/OrderAction.java", "line": 1},
+                {"folder": "nowhere", "kind": "unused", "reason": "x", "path": "src/app/OrderAction.java", "line": 1}):
+        assert add_evidence(detected, {"explained": [bad]}).code == 2, bad

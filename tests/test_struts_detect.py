@@ -86,3 +86,24 @@ def test_a_dispatch_action_behind_a_base_class_of_the_program_is_still_split_by_
     assert (f"{CFG}#/order/list.list", "src/app/OrderAction.java#list", "dispatch") in found["pairs"]
     assert (f"{CFG}#/order/list.list", "src/app/OrderAction.java#execute", "dispatch") in found["pairs"]
     assert "標準の DispatchAction ではありません" not in found["gaptext"]
+
+
+def test_unspecified_is_an_entry_for_the_url_without_an_operation(tmp_path: Path):
+    """unspecified() runs when the request names no operation; it may be written in a base class of the program."""
+    shutil.copytree(Path(__file__).parent / "fixtures" / "struts1", tmp_path / "app")
+    action = tmp_path / "app/src/app/OrderAction.java"
+    action.write_text(action.read_text(encoding="utf-8").replace("extends DispatchAction", "extends BaseAction"), encoding="utf-8")
+    (tmp_path / "app/src/app/BaseAction.java").write_text(
+        "package app;\n\nimport org.apache.struts.actions.DispatchAction;\nimport org.apache.struts.action.*;\n\n"
+        "public abstract class BaseAction extends DispatchAction {\n"
+        "    protected ActionForward unspecified(ActionMapping mapping, ActionForm form, javax.servlet.http.HttpServletRequest request,\n"
+        "                                        javax.servlet.http.HttpServletResponse response) throws Exception {\n"
+        "        return mapping.findForward(\"form\");\n    }\n}\n", encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("struts1_detect_u", ROOT / "plugin/skills/pack-struts1/scripts/detect.py")
+    detect = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(detect)
+    data = detect.main(tmp_path / "app")
+    plain = next(e for e in data["entries"] if e["module"] == f"{CFG}#/order.unspecified")
+    assert plain["name"] == "/order.do"
+    assert {"from": plain["module"], "to": "src/app/BaseAction.java#unspecified", "kind": "dispatch"} in data["edges"]
+    assert sorted(e["name"] for e in data["entries"]) == ["/logon.do", "/order.do", "/order.do?method=cancel", "/order.do?method=form"]
