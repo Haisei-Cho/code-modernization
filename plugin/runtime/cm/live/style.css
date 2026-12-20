@@ -8,6 +8,7 @@
   --serious:#f18a59; --serious-ink:#a1430f; --critical:#dc3c3d; --critical-ink:#b42a27;
   --agent:#c77700; --agent-ink:#8a5200;
   --read:#257de0; --write:#f47230;
+  --band-own:#1757ac; --band-few:#84b9f3; --band-common:#c9ced6;
   /* the stages of a feature, an ordinal blue ramp (validated); waiting is neutral, the human decision is a status */
   --s-baseline:#c9ced6; --s-migrate:#84b9f3; --s-verify:#338ced; --s-decide:#f18a59; --s-done:#1757ac;
   --side:#15181d; --side-ink:#eceef1; --side-ink2:#99a1ac; --side-hair:#262a31; --side-hover:#1f232a; --side-active:#2a3039;
@@ -26,6 +27,7 @@
     --good-ink:#53c556; --warn-ink:#fbb315; --serious-ink:#f18a59; --critical-ink:#eb6263;
     --agent:#e0953a; --agent-ink:#f0b46a;
     --read:#338ced; --write:#e76624;
+    --band-own:#519ced; --band-few:#1f5fae; --band-common:#3b4048;
     --s-baseline:#3b4048; --s-migrate:#1757ac; --s-verify:#2370cd; --s-done:#519ced;
     --side:#101215; --side-hair:#22262c; --side-hover:#191c21; --side-active:#232831;
   }
@@ -120,7 +122,6 @@ summary {cursor:pointer}
 .cardHead {display:flex; justify-content:space-between; align-items:baseline; gap:8px 16px; flex-wrap:wrap; margin-bottom:12px}
 .cols {display:grid; gap:20px; align-items:start}
 .cols.home {grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
-.cols.work {grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
 .cols.detail {grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}
 .stack {display:flex; flex-direction:column; gap:20px}
 .more {display:inline-block; margin-top:12px; font-size:13px}
@@ -151,6 +152,7 @@ summary {cursor:pointer}
 .icon.serious {color:var(--serious-ink); background:color-mix(in srgb,var(--serious) 20%,var(--surface)); border-color:transparent}
 .icon.critical {color:var(--critical-ink); background:color-mix(in srgb,var(--critical) 14%,var(--surface)); border-color:transparent}
 .icon.info {color:var(--accent-ink); background:var(--accent-wash); border-color:transparent}
+.nowrap,td.mono,.ids a {white-space:nowrap}
 .count {margin-left:8px; padding:0 7px; border-radius:999px; background:var(--sunken); color:var(--ink2); font:600 11.5px var(--mono)}
 .copy {min-height:30px; font-size:12.5px}
 
@@ -178,11 +180,23 @@ summary {cursor:pointer}
 .legend b {color:var(--ink); font-variant-numeric:tabular-nums}
 .sw {flex:none; width:10px; height:10px; border-radius:3px}
 .sw.entry {background:var(--accent-wash); border:1px solid var(--accent)}
-.sw.shared {background:var(--surface); border:1px solid var(--hair2); box-shadow:inset 3px 0 0 var(--ink3)}
+.sw.own {background:var(--band-own)}
+.sw.few {background:var(--band-few)}
+.sw.common {background:var(--band-common)}
+.sw.group {border:1px dashed var(--ink3)}
 .sw.data {border:1px dashed var(--ink3)}
-.kpis {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-top:16px; padding-top:14px; border-top:1px solid var(--hair)}
+.kpis {display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:16px; margin-top:16px; padding-top:14px; border-top:1px solid var(--hair)}
 .kpi>* {display:block}
 .kpi b {font-size:20px; line-height:1.3}
+/* the evidence of a proposed feature, strongest (darkest) first; the weakest is the neutral one */
+.e-triple {background:var(--s-done)} .e-document {background:var(--s-verify)} .e-runtime {background:var(--s-migrate)} .e-code {background:var(--s-baseline)}
+.legend>small {font-weight:600}
+.fits {margin-top:16px; padding-top:12px; border-top:1px solid var(--hair)}
+.fitsHead {display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:13px}
+.fit {display:grid; grid-template-columns:minmax(0,1fr) 120px auto; gap:4px 12px; align-items:center; padding:8px 0 0; font-size:13px}
+.fit>small {grid-column:1/-1; margin-top:-2px}
+.meter {height:8px; border-radius:4px; background:var(--hair); overflow:hidden}
+.meter i {display:block; height:100%; background:var(--s-verify)}
 .gate {display:grid; grid-template-columns:28px minmax(0,1fr); gap:10px; padding:11px 0; border-top:1px solid var(--hair)}
 .cardHead+.gate {border-top:0; padding-top:0}
 .gate a {color:var(--ink)}
@@ -192,6 +206,8 @@ summary {cursor:pointer}
 .qrow {display:grid; grid-template-columns:132px minmax(0,1fr) auto; gap:12px; align-items:center; padding:11px 0; border-top:1px solid var(--hair)}
 .qrow:first-child {border-top:0; padding-top:0}
 .qrow .badge {justify-self:start}
+.qtitle {display:flex; align-items:baseline; gap:4px 10px; flex-wrap:wrap}
+.qtitle .mono {flex:none; white-space:nowrap}
 .qrow.attention .badge {box-shadow:0 0 0 2px color-mix(in srgb,var(--serious) 30%,transparent)}
 .group {border-top:1px solid var(--hair); padding:10px 0 2px}
 .cardHead+.group {border-top:0; padding-top:0}
@@ -220,6 +236,13 @@ tbody tr:hover>* {background:var(--sunken)}
 tr.attention>td:first-child {box-shadow:inset 3px 0 0 var(--serious)}
 .num {text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap}
 .features {min-width:1080px}
+.proposals td:first-child {width:96px}
+tr.excluded b {color:var(--ink2); text-decoration:line-through}
+.pager {display:flex; align-items:center; justify-content:center; gap:10px; padding:4px 0}
+.pager small {margin-right:6px}
+.mini {white-space:nowrap}
+.waiting h2 {display:flex; align-items:center; gap:10px}
+.waiting p {margin-top:6px; font-size:13px; max-width:720px}
 .features td:nth-child(3) {min-width:180px}
 .features td:nth-child(4) {min-width:220px}
 .stage {display:flex; align-items:center; gap:10px; font-weight:600}
@@ -274,6 +297,7 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
 .diagram path.active {stroke:var(--accent); stroke-width:2.5}
 .diagram path.faded {opacity:.3}
 .diagram path.agent {stroke:var(--agent); stroke-dasharray:6 4}
+.diagram path.fan {stroke-dasharray:2 4}
 .node {
   display:flex; flex-direction:column; justify-content:center; align-items:stretch; gap:0; height:48px; padding:4px 10px;
   text-align:left; background:var(--surface); border:1px solid var(--hair2); border-radius:8px; font-size:12.5px; line-height:1.35;
@@ -281,12 +305,29 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
 .node>* {display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .node small {font-size:11px}
 .node.entry {background:var(--accent-wash); border-color:var(--accent)}
-.node.shared {box-shadow:inset 3px 0 0 var(--ink3)}
+button.node {cursor:pointer}
+button.node:hover {border-color:var(--accent)}
+.node.own {box-shadow:inset 4px 0 0 var(--band-own)}
+.node.few {box-shadow:inset 4px 0 0 var(--band-few)}
+.node.common {background:var(--sunken); box-shadow:inset 4px 0 0 var(--band-common)}
+.node.group {border-style:dashed}
+.node.rest {background:repeating-linear-gradient(135deg,var(--sunken) 0 6px,var(--surface) 6px 12px); border-color:var(--ink3)}
 .node.focus {border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 25%,transparent)}
 .node.data {border-style:dashed; font-family:var(--mono)}
 .node.more {border-style:dotted; background:var(--sunken)}
 .node.agent {border-color:var(--agent); border-style:dashed}
 .agentNote {font-size:12px; color:var(--agent-ink); margin:6px 0}
+.bands {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin:2px 0 12px}
+.band {padding:8px 12px; border-radius:8px; background:var(--sunken); border-left:4px solid var(--hair2)}
+.band.own {border-left-color:var(--band-own)} .band.few {border-left-color:var(--band-few)} .band.common {border-left-color:var(--band-common)}
+.band>* {display:block}
+.band small {font-size:11.5px; color:var(--ink2)}
+.band b {font-size:17px; line-height:1.4; font-variant-numeric:tabular-nums}
+.moves {display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 0; margin:0 0 10px; padding:8px 12px; border:1px dashed var(--hair2); border-radius:8px; font-size:12.5px}
+.moves .eyebrow {margin-right:12px}
+.moves>small {flex-basis:100%; color:var(--ink2); margin-top:2px}
+.depNote {font-size:12px; color:var(--ink2); margin:6px 0 0}
+.legend .reset {font:inherit; font-size:12px; color:var(--accent-ink); background:none; border:0; padding:0; cursor:pointer; text-decoration:underline}
 .legend .agentNote {margin:0}
 
 /* ---- CRUD ------------------------------------------------------------------------------------------------------ */
@@ -353,7 +394,7 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
 
 /* ---- narrower screens ------------------------------------------------------------------------------------------ */
 @media (max-width:1180px) {
-  .cols.home,.cols.work,.cols.detail {grid-template-columns:minmax(0,1fr)}
+  .cols.home,.cols.detail {grid-template-columns:minmax(0,1fr)}
   .stepper {grid-template-columns:repeat(3,minmax(0,1fr))}
   .step:nth-child(4) {border-left:0}
   .step:nth-child(n+4) {border-top:1px solid var(--hair)}
@@ -371,14 +412,15 @@ pre {margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; lin
   #view,#intakeView {padding:20px 16px 48px}
   #banner,#stopStatus,#runs {padding:12px 16px}
   .wizard,.two {grid-template-columns:minmax(0,1fr)}
-  .kpis {grid-template-columns:minmax(0,1fr)}
-  .qrow {grid-template-columns:minmax(0,1fr)}
+  .qrow {grid-template-columns:minmax(0,1fr) auto}
+  .qrow>.badge {grid-column:1/-1}
 }
 @media (max-width:560px) {
   .stepper {grid-template-columns:repeat(2,minmax(0,1fr))}
   .step:nth-child(odd) {border-left:0}
   .step:nth-child(n+3) {border-top:1px solid var(--hair)}
   .line,.stackRow {grid-template-columns:1fr; gap:4px}
+  .bands {grid-template-columns:1fr}
 }
 @media print {
   #side,#banner,#stopStatus,.copy {display:none}

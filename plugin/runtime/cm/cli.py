@@ -358,7 +358,8 @@ def _features(home, a):
     rows = []
     for f in chosen:
         need = features.needs(g, f)
-        rows.append({**f, **need, "shared": [m for m in need["modules"] if m in shared]})
+        rows.append({**f, **need, "shared": [m for m in need["modules"] if m in shared],
+                     "transitions": features.destinations(g, doc, need["transitions"])})
     mine = {m for r in rows for m in r["shared"]}
     rest = len(doc["features"]) - len(chosen)
     if a.json:
@@ -369,7 +370,8 @@ def _features(home, a):
         for r in rows:
             only = len(r["agentOnly"]["modules"])
             lines.append(f"{r['id']} [{r['status']}/{r['evidence']}] {r['name']} — モジュール {len(r['modules'])}"
-                         + (f"（agent の報告だけによるもの {only}）" if only else "") + f"、共有 {len(r['shared'])}")
+                         + (f"（agent の報告だけによるもの {only}）" if only else "") + f"、共有 {len(r['shared'])}"
+                         + (f"、遷移先 {len(r['transitions'])}" if r["transitions"] else ""))
         if rest:
             lines.append(f"ほかに {rest} 件あります（すべて: --all、1 件: --id <ID>）。")
         say("\n".join(lines))

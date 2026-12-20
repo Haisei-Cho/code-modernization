@@ -2,7 +2,7 @@
 // model (/api/model) and the parts a view asks for (/api/feature/<ID>, /api/map), as the server makes them.
 import fs from 'node:fs';
 const [, , jsPath] = process.argv;
-const { model, parts, withMap } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const { model, parts, withMap, discover, preparing, clicks } = JSON.parse(fs.readFileSync(0, 'utf8'));
 class Node { constructor(t){this.nodeType=1;this.tag=t;this.children=[];this.attrs={};this.text='';this.style={};this.className='';this.value='';}
   append(...k){for(const x of k)this.children.push(typeof x==='string'?Object.assign(new Node('#text'),{text:x}):x)}
   replaceChildren(...k){this.children=[];this.append(...k)}
@@ -13,7 +13,12 @@ globalThis.document = doc;
 globalThis.location = {hash:''};
 const asked = (globalThis.asked = []);  // the If-None-Match of each model request; after the first, the server says 304 (nothing changed)
 const fetched = (globalThis.fetched = []);  // the parts asked for
+let prepared = !preparing;  // with preparing, the first model request finds it still being built (503)
 globalThis.fetch = async (url, opt) => {
+  if (url === '/api/model' && !prepared) {
+    prepared = true;
+    return { status: 503, ok: false, text: async () => JSON.stringify({ error: 'ライブ画面のモデルを作成しています。しばらくお待ちください。' }) };
+  }
   if (url !== '/api/model') {
     if (url !== '/api/runs') fetched.push(url);
     return url in parts ? { status: 200, ok: true, text: async () => JSON.stringify(parts[url]) }
@@ -30,9 +35,20 @@ const driver = `
   const settle = () => new Promise((r) => setTimeout(r, 0));  // the parts a view asked for have come
   const go = async (hash) => { location.hash = hash; route(); await settle(); return $('view').textContent; };
   const input = (type) => find($('view'), n => n.tag === 'input' && n.attrs.type === type);
+  const out = {};
+  if (preparing) {
+    await tick();
+    Object.assign(out, {preparing: $('view').textContent, preparingStamp: $('stamp').textContent, preparingBanner: $('banner').hidden});
+  }
   await tick();
-  const out = {home: $('view').textContent, nav: $('nav-home').className};
+  Object.assign(out, {home: $('view').textContent, nav: $('nav-home').className});
   out.features = await go('#features');
+  if (discover) {
+    find($('view'), n => n.tag === 'button' && n.textContent.startsWith('コードのみ')).onclick();
+    out.chipped = $('view').textContent;
+    out.navCount = $('navCount').textContent;
+    return out;
+  }
   const search = input('search');
   search.value = 'second'; search.oninput();
   out.searched = $('view').textContent;
@@ -47,6 +63,13 @@ const driver = `
     out.detailAgent = count($('view'), n => n.tag === 'path' && classes(n).includes('agent'));
     out.agentNodes = count($('view'), n => classes(n).includes('node') && classes(n).includes('agent'));
     out.paths = count($('view'), n => n.tag === 'path');
+    const diagram = () => find($('view'), n => classes(n).includes('diagram'))?.textContent ?? '';
+    out.diagram = diagram();
+    out.clicked = [];
+    for (const text of clicks || []) {  // press each button whose text starts so, and keep what the page shows then
+      find($('view'), n => n.tag === 'button' && n.textContent.startsWith(text)).onclick();
+      out.clicked.push(diagram());
+    }
     out.map = await go('#map');
     const common = input('checkbox');
     common.checked = true; common.onchange();
@@ -62,7 +85,7 @@ const driver = `
   out.fetched = fetched;
   return out;
 `;
-const views = await new Function('find', 'count', 'classes', 'withMap', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes, withMap);
+const views = await new Function('find', 'count', 'classes', 'withMap', 'discover', 'preparing', 'clicks', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes, withMap, discover, preparing, clicks);
 const out = {};
 for (const id of ['sys','goal','systems','seal','stamp','navCount','banner','runs']) out[id] = (ids[id]?.textContent) ?? null;
 console.log(JSON.stringify({...out,...views}, null, 1));
