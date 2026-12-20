@@ -457,7 +457,50 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
         gaps.append(f"注意: 呼び出し先が実行時に決まる箇所（リフレクション、JNDI の lookup）が {sum(map(len, program.runtime.values()))} 件あります"
                     f"（例: {', '.join(sites[:3])}）。その先は地図にありません。")
     stats["classes"] = len(classes)
+    gaps += command_switches(sources, edges)
     return {"entries": [], "edges": [{"from": f, "to": t, "kind": k} for f, t, k in edges], "rules": [], "gaps": gaps, "stats": stats}
+
+
+SWITCH = re.compile(r"\bswitch\s*\(\s*(\w+)\s*\.\s*(get\w*)\s*\(\s*\)\s*\)\s*\{")
+SIGNATURE = re.compile(r"(\w+)\s*\(([^;{)]*)\)\s*(?:throws\s+[\w.,\s]+)?\{")
+NOT_METHODS = {"if", "for", "while", "switch", "catch", "synchronized", "try", "do", "else"}
+CASES = 8      # branches a switch needs to be a dispatch table
+CALLERS = 3    # callers that are then joined to every branch
+
+
+def command_switches(sources: "Sources", edges) -> list[str]:
+    """A method that branches on a field of what it was given (``switch (command.getType())``) with many cases is a
+    command dispatcher: each caller passes one kind of command, but a call map joins every caller to every branch. The
+    map is then wider than the program, so say where. Only switches on a getter of the method's own parameter count."""
+    callers: dict[str, set[str]] = {}
+    for f, t, _ in edges:
+        callers.setdefault(t, set()).add(f)
+    out = []
+    for rel, info in sorted(sources.files.items()):
+        text = info["text"]
+        if "switch" not in text:
+            continue
+        for m in SWITCH.finditer(text):
+            depth, i, cases = 1, m.end(), 0
+            while i < len(text) and depth:
+                c = text[i]
+                if c in "{}":
+                    depth += 1 if c == "{" else -1
+                elif depth == 1 and text.startswith("case", i) and not (text[i - 1].isalnum() or text[i - 1] == "_"):
+                    cases += 1
+                i += 1
+            if cases < CASES:
+                continue
+            sig = [x for x in SIGNATURE.finditer(text, 0, m.start()) if x.group(1) not in NOT_METHODS]
+            if not sig or not re.search(r"\b" + re.escape(m.group(1)) + r"\b", sig[-1].group(2)):
+                continue
+            node = f"{rel}#{sig[-1].group(1)}"
+            n = len(callers.get(node, ()))
+            if n >= CALLERS:
+                out.append(f"注意: {rel}:{text.count(chr(10), 0, m.start()) + 1} {sig[-1].group(1)} は {m.group(1)}.{m.group(2)}() の値で "
+                           f"{cases} 通りに分かれます（コマンドの振り分け）。呼び出し元 {n} 件は、地図上ではすべての分岐に届きます"
+                           "（実際より広い）。機能ごとに使う分岐は、呼び出し元が渡す値で決まります。")
+    return out
 
 
 if __name__ == "__main__":

@@ -16,13 +16,29 @@ DATA = core.DATA_KINDS
 
 
 def graph(home: Path) -> dict:
-    """Merge every evidence file (detector output and validated agent reports) into one graph."""
+    """Merge every evidence file (detector output and validated agent reports) into one graph.
+
+    An interceptor (code the container runs around every request whose URL matches a pattern: a filter, a session
+    listener) becomes a ``call`` edge from each entry it applies to, so its code belongs to those features.
+    ``explained`` is code no entry reaches, with why: not run in production (a test, a tool, dead code), or run but
+    called in a way the map cannot follow (a class name read from a table). Keyed by module or folder."""
     entries: dict[str, dict] = {}
     rules: dict[str, dict] = {}
+    interceptors: dict[str, dict] = {}
+    explained: dict[str, dict] = {}
     edges: list[dict] = []
     gaps: list[str] = []
     seen: dict[tuple, dict] = {}
     rejected = 0
+
+    def add(src: str, dst: str, kind: str, source: str, **mark) -> None:  # one edge, with every report that gave it
+        key = (src, dst, kind)
+        if key not in seen:
+            seen[key] = {"from": src, "to": dst, "kind": kind, "sources": [], **mark}
+            edges.append(seen[key])
+        if source not in seen[key]["sources"]:
+            seen[key]["sources"].append(source)
+
     folder = inside(home, EVIDENCE)
     for file in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         data = read(file)
@@ -31,16 +47,31 @@ def graph(home: Path) -> dict:
             entries.setdefault(e["id"], e)
         for r in data.get("rules", []):
             rules.setdefault(r["id"], r)
-        for e in data.get("edges", []):  # one edge, with every report that gave it
-            key = (e["from"], e["to"], e["kind"])
-            if key not in seen:
-                seen[key] = {"from": e["from"], "to": e["to"], "kind": e["kind"], "sources": []}
-                edges.append(seen[key])
-            if source not in seen[key]["sources"]:
-                seen[key]["sources"].append(source)
+        for i in data.get("interceptors", []):
+            interceptors.setdefault(i["id"], {**i, "source": source})
+        for x in data.get("explained", []):
+            explained.setdefault(x.get("module") or x["folder"] + "/", {**x, "source": source})
+        for e in data.get("edges", []):
+            add(e["from"], e["to"], e["kind"], source)
         gaps += data.get("gaps", [])
         rejected += len(data.get("rejected", []))
-    return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps)), "rejected": rejected}
+    apps = {x["scope"] for x in (*interceptors.values(), *entries.values()) if x.get("scope")}
+
+    def app_of(e: dict) -> str | None:  # the application an entry belongs to: its scope, or the one its evidence is in
+        return e.get("scope") or next((a for a in sorted(apps, key=len, reverse=True) if e["path"].startswith(a + "/")), None)
+
+    for i in interceptors.values():
+        for e in entries.values():
+            url = sources.entry_url(e)
+            if not url or e["module"] == i["module"] or not any(sources.url_pattern_match(p, url) for p in i["urls"]):
+                continue
+            # an interceptor of one application runs for that application's entries, and for entries whose application
+            # is not known; not for another application's
+            app = app_of(e)
+            if not i.get("scope") or app is None or app == i["scope"]:
+                add(e["module"], i["module"], "call", i["source"], interceptor=i["id"])
+    return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps)), "rejected": rejected,
+            "interceptors": interceptors, "explained": explained}
 
 
 def _index(g: dict) -> tuple[dict, dict, dict]:
@@ -100,6 +131,41 @@ def _computed_only(g: dict) -> dict:
     return g["_computed"]
 
 
+def _steps(g: dict, node: str) -> list[str]:
+    """Where ``closure`` goes from one node: its edges; for a whole file, its symbols; for a symbol, its file's own edges."""
+    out, data, members = _index(g)
+    file, sep, _ = node.partition("#")
+    if not sep:
+        return out.get(node, []) + members.get(node, [])
+    return out.get(node, []) + (out.get(file, []) if file in out or file in data else [])
+
+
+def reaching_data(g: dict) -> set[str]:
+    """Every node whose closure reads or writes a data resource: the same answer as ``closure(g, [node])[1]`` being
+    non-empty, for all nodes at once (one walk backwards from the data, instead of one closure per entry)."""
+    out, data, _ = _index(g)
+
+    def touches(node: str) -> bool:
+        file, sep, _ = node.partition("#")
+        own = any(core.is_resource(r) for r in data.get(node, []))
+        return own or bool(sep and (file in out or file in data) and any(core.is_resource(r) for r in data.get(file, [])))
+
+    nodes = {e["from"] for e in g["edges"]} | {e["to"] for e in g["edges"] if not core.is_resource(e["to"])}
+    nodes |= {e["module"] for e in g["entries"].values()}
+    back: dict[str, list[str]] = {}
+    for node in nodes:
+        for nxt in _steps(g, node):
+            back.setdefault(nxt, []).append(node)
+    found = {n for n in nodes if touches(n)}
+    todo = list(found)
+    while todo:
+        for prev in back.get(todo.pop(), ()):
+            if prev not in found:
+                found.add(prev)
+                todo.append(prev)
+    return found
+
+
 def health(g: dict) -> dict:
     """How well the evidence holds together, as numbers to compare before and after each change to the map. An edge no
     entry reaches usually means a misspelt id (or code nothing uses); an entry that reaches no data usually means the
@@ -109,12 +175,132 @@ def health(g: dict) -> dict:
     for e in g["edges"]:
         if e["from"] not in reached:
             loose[e["from"]] = loose.get(e["from"], 0) + 1
-    with_data = sum(1 for i in g["entries"] if closure(g, [i])[1])
+    # whether an entry's own path reaches data: an interceptor that reads a table would make every entry reach it
+    data = reaching_data({"entries": g["entries"], "edges": [e for e in g["edges"] if not e.get("interceptor")]})
+    with_data = sum(1 for e in g["entries"].values() if e["module"] in data)
     return {"entries": len(g["entries"]), "entriesReachingData": with_data, "edges": len(g["edges"]),
             "edgesFromAgentsOnly": sum(1 for e in g["edges"] if not computed(e)),
             "edgesNoEntryReaches": sum(loose.values()),
             "unreachedFrom": [n for n, _ in sorted(loose.items(), key=lambda kv: (-kv[1], kv[0]))[:10]],
             "rejectedEdges": g.get("rejected", 0)}
+
+
+ROOT_WEIGHT = 10  # a root group that reaches fewer unreached edges than this is listed, but need not be explained
+
+
+def _components(nodes: set[str], steps) -> list[list[str]]:
+    """Strongly connected components (iterative Tarjan), so that code calling itself in a ring has a root too."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on: set[str] = set()
+    stack: list[str] = []
+    found: list[list[str]] = []
+    counter = 0
+    for start in sorted(nodes):
+        if start in index:
+            continue
+        work = [(start, iter(steps(start)))]
+        index[start] = low[start] = counter
+        counter += 1
+        stack.append(start)
+        on.add(start)
+        while work:
+            node, it = work[-1]
+            for nxt in it:
+                if nxt not in nodes:
+                    continue
+                if nxt not in index:
+                    index[nxt] = low[nxt] = counter
+                    counter += 1
+                    stack.append(nxt)
+                    on.add(nxt)
+                    work.append((nxt, iter(steps(nxt))))
+                    break
+                if nxt in on:
+                    low[node] = min(low[node], index[nxt])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
+                    part = []
+                    while True:
+                        n = stack.pop()
+                        on.discard(n)
+                        part.append(n)
+                        if n == node:
+                            break
+                    found.append(part)
+    return found
+
+
+def explanation(g: dict, node: str) -> dict | None:
+    """Why no entry reaching ``node`` is fine, if the evidence says so: for the node, its file, or a folder it is in."""
+    explained = g.get("explained") or {}
+    if not explained:
+        return None
+    file = node.partition("#")[0]
+    found = explained.get(node) or explained.get(file)
+    parts = file.split("/")
+    for n in range(len(parts) - 1, 0, -1):
+        found = found or explained.get("/".join(parts[:n]) + "/")
+    return found
+
+
+def roots(g: dict) -> dict:
+    """Code no entry reaches, by where it starts: the nodes nothing else calls (a ring of code calling itself counts as
+    one), by file, each with how many edges it leads to that no entry reaches. A missed entry shows up here (a job, an
+    API, a servlet no pack knew); so does code called in a way the map does not follow, and code nothing runs.
+
+    A file is ``open`` until it is reached (an entry, an edge or an interceptor in the evidence) or explained; one whose
+    code leads to fewer than ``ROOT_WEIGHT`` edges (a setter a framework calls, say) is counted but not asked about.
+    ``partly``: other code of the same file is reached (an operation behind a URL a pack did not list, say)."""
+    out, data, _ = _index(g)
+    reached = set(closure(g, list(g["entries"]))[0])
+    degree: dict[str, int] = {}
+    for e in g["edges"]:
+        degree[e["from"]] = degree.get(e["from"], 0) + 1
+    nodes = {n for n in (*out, *data) if n not in reached}
+    steps = lambda n: [s for s in _steps(g, n) if s in nodes]  # noqa: E731
+    parts = _components(nodes, steps)
+    part_of = {n: i for i, p in enumerate(parts) for n in p}
+    fed = {part_of[s] for n in nodes for s in steps(n) if part_of[s] != part_of[n]}
+    starts: dict[str, list[str]] = {}
+    for i, p in enumerate(parts):
+        if i not in fed:
+            for n in p:
+                starts.setdefault(n.partition("#")[0], []).append(n)
+    touched = {n.partition("#")[0] for n in reached}
+
+    def spread(first) -> set[str]:
+        seen, todo = set(), list(first)
+        while todo:
+            n = todo.pop()
+            if n not in seen:
+                seen.add(n)
+                todo.extend(steps(n))
+        return seen
+
+    groups = []
+    for file, first in starts.items():
+        weight = sum(degree.get(n, 0) for n in spread(first))
+        why = explanation(g, file) or (explanation(g, first[0]) if all(explanation(g, n) for n in first) else None)
+        groups.append({"file": file, "weight": weight, "starts": sorted(n.partition("#")[2] or "(ファイル全体)" for n in first),
+                       **({"partly": True} if file in touched else {}),
+                       **({"explained": {"kind": why["kind"], "reason": why["reason"]}} if why else {})})
+    groups.sort(key=lambda r: (-r["weight"], r["file"]))
+    open_ = [r for r in groups if "explained" not in r and r["weight"] >= ROOT_WEIGHT]
+    folders: dict[str, dict] = {}
+    for r in open_:
+        f = folders.setdefault(r["file"].rpartition("/")[0], {"files": 0, "weight": 0, "examples": []})
+        f["files"] += 1
+        f["weight"] += r["weight"]
+        if len(f["examples"]) < 3:
+            f["examples"].append(r["file"].rpartition("/")[2])
+    leads = spread(n for r in open_ for n in starts[r["file"]])
+    return {"groups": groups, "open": open_,
+            "folders": sorted(({"folder": k, **v} for k, v in folders.items()), key=lambda f: (-f["weight"], f["folder"])),
+            "unreachedEdges": sum(degree.get(n, 0) for n in nodes), "openEdges": sum(degree.get(n, 0) for n in leads)}
 
 
 def needs(g: dict, feature: dict) -> dict:
@@ -131,7 +317,11 @@ def fingerprint(g: dict, feature: dict) -> str:
     feature's, and not the map behind them (modules, data): a better map says more about the same running system, and
     must not throw away what was observed on it (ADR 0008)."""
     entries = [g["entries"].get(i, {"id": i}) for i in feature.get("entries", [])]
-    return digest({"entries": sorted((e["id"], sources.entry_url(e) or e.get("name")) for e in entries)})
+
+    def where(e: dict):  # the entry's url or name as it is written: a baseline taken before stays valid
+        return next((v for v in (e.get("url"), e.get("name")) if isinstance(v, str) and v.startswith("/")), None) or e.get("name")
+
+    return digest({"entries": sorted((e["id"], where(e)) for e in entries)})
 
 
 def load(home: Path) -> dict:
@@ -141,34 +331,104 @@ def load(home: Path) -> dict:
 
 
 def derive(home: Path, system: str) -> dict:
-    """A first inventory: one proposed feature per entry. If the documents and the crawl of the running system were read
-    (``cm sources``), each entry is checked against them: found in all three is ``triple``. What is in only one source
-    goes to the person as a discrepancy (``analysis/sources/discrepancies``), not into the inventory."""
+    """A first inventory: one proposed feature per group of entries a pack put together (``group``: one screen, one
+    resource, one service), and per entry where there is none. If the documents and the crawl of the running system
+    were read (``cm sources``), each entry is checked against them; a source backs a feature when it backs one of its
+    entries (a document lists screens, not each button of one). Found in all three is ``triple``. What is in only one
+    source goes to the person as a discrepancy (``analysis/sources/discrepancies``), not into the inventory.
+
+    A row of a document backs an entry by its URL, by its name (also the title of a page the crawl reached), or by its
+    code: a master table's code that the entry's own code uses (its module's file, or the file it dispatches to). How
+    well each document matched is kept with the discrepancies (``documents``)."""
+    from . import project
+
     g = graph(home)
     require(g["entries"], "入口の証拠がありません。先に `cm detect` か `cm evidence add` を実行してください。")
     docs = read(inside(home, sources.SOURCES / "documents.json")) or {}
     crawl = read(inside(home, sources.SOURCES / "crawl.json")) or {}
     cands, reached = docs.get("candidates", []), crawl.get("reached", [])
+    titled: dict[str, list[str]] = {}
+    for page in crawl.get("pages", []):
+        if page.get("status") == 200 and (page.get("title") or "").strip():
+            titled.setdefault(page["title"].strip().casefold(), []).append(page["path"])
+    mentions = sources.code_mentions(home, project.load(home), [c["code"] for c in cands if c.get("code")])
+    dispatched: dict[str, set[str]] = {}
+    for edge in g["edges"]:
+        if edge["kind"] == "dispatch":
+            dispatched.setdefault(edge["from"], set()).add(edge["to"].partition("#")[0])
+    together: dict[tuple, list[tuple[str, dict]]] = {}
+    for i, e in sorted(g["entries"].items()):
+        group = e.get("group")
+        together.setdefault(("group", e.get("component"), group) if isinstance(group, str) and group.strip() else ("entry", i), []).append((i, e))
     rows, doc_used, run_used = [], set(), set()
-    for n, (i, e) in enumerate(sorted(g["entries"].items()), start=1):
-        url = sources.entry_url(e)
-        hit_docs = [c for c in cands if (url and any(sources.url_match(url, u) for u in c["urls"])) or c["name"].casefold() == str(e["name"]).casefold()]
-        hit_run = [r for r in reached if url and sources.url_match(url, r)]
+    matched: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for n, (key, members) in enumerate(together.items(), start=1):
+        hit_docs, hit_run = [], []
+        urls = [u for u in (sources.entry_url(e) for _, e in members) if u]
+        names = {str(e["name"]).casefold() for _, e in members}
+        if key[0] == "group":
+            names.add(key[2].casefold())
+            urls += [key[2]] if key[2].startswith("/") else []
+        files = {e["module"].partition("#")[0] for _, e in members} | {f for _, e in members for f in dispatched.get(e["module"], ())}
+        for c in cands:
+            how = ("url" if any(sources.url_match(u, d) for u in urls for d in c["urls"]) else
+                   "name" if c["name"].casefold() in names else
+                   "title" if any(sources.url_match(u, d) for u in urls for d in titled.get(c["name"].strip().casefold(), ())) else
+                   "code" if c.get("code") and mentions.get(c["code"], set()) & files else None)
+            if how:
+                hit_docs.append(c)
+                matched.setdefault((c["file"], c["pos"]), []).append((f"F-{n:03d}", how))
+        hit_run = [r for r in reached if any(sources.url_match(u, r) for u in urls)]
         doc_used |= {(c["file"], c["pos"]) for c in hit_docs}
         run_used |= set(hit_run)
         level = ("triple" if hit_docs and hit_run else "document" if hit_docs else "runtime" if hit_run else "code")
-        row = {"id": f"F-{n:03d}", "name": e["name"], "entries": [i], "source": "document" if hit_docs else "derived",
+        name = members[0][1]["name"] if len(members) == 1 else key[2]
+        row = {"id": f"F-{n:03d}", "name": name, "entries": [i for i, _ in members], "source": "document" if hit_docs else "derived",
                "evidence": level, "status": "proposed"}
         if hit_docs or hit_run:
             row["sources"] = {"document": [f"{c['file']} {c['pos']}" for c in hit_docs[:3]], "runtime": hit_run[:3]}
         rows.append(row)
-    gaps = [f"資料のみ（コードに対応する入口がない）: {c['name']}（{c['file']} {c['pos']}）" for c in cands if (c["file"], c["pos"]) not in doc_used]
+    folders = {(c["file"], c["parent"]) for c in cands if c.get("parent")}  # rows other rows are in: a menu, not a feature
+    for c in cands:
+        c["folder"] = bool(c.get("code")) and (c["file"], c["code"]) in folders
+    gaps = [f"資料のみ（コードに対応する入口がない）: {c['name']}（{c['file']} {c['pos']}）" for c in cands
+            if (c["file"], c["pos"]) not in doc_used and not c["folder"]]
     urls = [sources.entry_url(e) for e in g["entries"].values() if sources.entry_url(e)]
     gaps += [f"実際の動作のみ（コードの入口と対応しない）: {p['path']}" for p in crawl.get("pages", [])
              if p["status"] == 200 and not any(sources.url_match(u, p["path"]) for u in urls)]
     gaps += docs.get("gaps", []) + crawl.get("gaps", [])
-    save(inside(home, sources.SOURCES / "discrepancies.json"), {"gaps": gaps})
+    save(inside(home, sources.SOURCES / "discrepancies.json"), {"gaps": gaps, "documents": document_fit(cands, matched)})
     return {"system": system, "features": rows}
+
+
+def document_fit(cands: list[dict], matched: dict[tuple[str, str], list[tuple[str, str]]]) -> dict[str, dict]:
+    """How each document lines up with the code's entries: the share of its rows that match, how (URL, name, page
+    title, code), and where the grain differs: a row that matches several proposals (the document is coarser, or one
+    permission guards several screens), and a proposal several rows of one document match (the document is finer).
+    A row other rows name as their parent is a menu folder: counted apart, unless it matches an entry itself."""
+    out: dict[str, dict] = {}
+    per_feature: dict[tuple[str, str], int] = {}
+    for (file, _), hits in matched.items():
+        for fid in {f for f, _ in hits}:
+            per_feature[(file, fid)] = per_feature.get((file, fid), 0) + 1
+    for c in cands:
+        d = out.setdefault(c["file"], {"rows": 0, "matched": 0, "by": {}, "rowsToSeveral": 0, "severalToOne": 0, "withCode": 0, "folders": 0})
+        if c.get("folder") and not matched.get((c["file"], c["pos"])):
+            d["folders"] += 1  # a menu that holds other rows: not counted as a row to match
+            continue
+        d["rows"] += 1
+        d["withCode"] += 1 if c.get("code") else 0
+        hits = matched.get((c["file"], c["pos"]), [])
+        if hits:
+            d["matched"] += 1
+            how = sorted({h for _, h in hits}, key=("url", "name", "title", "code").index)[0]
+            d["by"][how] = d["by"].get(how, 0) + 1
+            d["rowsToSeveral"] += 1 if len({f for f, _ in hits}) > 1 else 0
+    for (file, _), count in per_feature.items():
+        out[file]["severalToOne"] += 1 if count > 1 else 0
+    for d in out.values():
+        d["rate"] = round(d["matched"] / d["rows"], 2) if d["rows"] else 0.0
+    return out
 
 
 def check(home: Path, doc: dict, g: dict | None = None) -> list[str]:

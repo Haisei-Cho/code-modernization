@@ -21,18 +21,18 @@ def test_the_bundled_packs_are_valid(home: Home):
 
 def test_a_pack_is_active_for_its_technology_name_with_version_boundaries(struts_home: Home):
     out = struts_home.cm("init", "--file", "-", stdin=json.dumps(answers())).json()
-    assert out["activePacks"] == ["java", "struts1"]  # the Java pack maps the calls behind the Struts entries
+    assert out["activePacks"] == ["java", "javaee", "struts1"]  # Java maps the calls behind the entries; Java EE reads web.xml
 
     other = answers(components=[{"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 10"}])
     struts_home.root.joinpath(".modernize/config.json").unlink()
     names = struts_home.cm("init", "--file", "-", stdin=json.dumps({**other, "components": [{**other["components"][0], "path": "legacy"}]})).json()
     # "Struts 10" is not "Struts 1", but the struts-config.xml under legacy/ still activates the pack by its files
-    assert names["activePacks"] == ["java", "struts1"]
+    assert names["activePacks"] == ["java", "javaee", "struts1"]
 
 
 def test_a_pack_is_active_when_only_the_files_show_it(struts_home: Home):
     spec = answers(components=[{"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": ""}])
-    assert struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"] == ["java", "struts1"]
+    assert struts_home.cm("init", "--file", "-", stdin=json.dumps(spec)).json()["activePacks"] == ["java", "javaee", "struts1"]
 
 
 def test_the_files_are_listed_only_as_far_as_a_pattern_needs(struts_home: Home, monkeypatch):
@@ -52,7 +52,7 @@ def test_the_files_are_listed_only_as_far_as_a_pattern_needs(struts_home: Home, 
 
     monkeypatch.setattr(packs, "walk", counting)
     active = packs.resolve(struts_home.root, project.load(struts_home.root))
-    assert [p["id"] for p in active] == ["java", "struts1"]
+    assert [p["id"] for p in active] == ["java", "javaee", "struts1"]
     assert len(walked) < 50  # the first .java file was enough; struts1 matched by its name and listed nothing
 
 

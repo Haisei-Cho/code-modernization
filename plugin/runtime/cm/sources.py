@@ -1,6 +1,8 @@
 """Two of the three sources of the feature inventory, read by script: the documents, and the running legacy system.
 
 What each finds is stored under ``analysis/sources/`` and compared with the code's entries by ``features.derive``.
+A document may be a master table exported from the system's database (menus, permissions, screens): its code column
+joins a row to the code that checks that code, which a name or a URL could not.
 """
 
 from __future__ import annotations
@@ -20,7 +22,14 @@ from . import observe, packs, project
 from .core import Problem, inside, linked, require, save, write_text
 
 SOURCES = Path("analysis/sources")
-NAME_HEADER = re.compile(r"機能名|画面名|処理名|機能|画面|処理|功能|feature|screen|function|name", re.I)
+NAME_HEADER = re.compile(r"機能名|画面名|処理名|機能|画面|処理|功能|名称|名前|メニュー|feature|screen|function|name|menu|label|title|descr", re.I)
+# a column of codes: what the program checks (a permission, an activity, a screen ID), not what people read
+CODE_HEADER = re.compile(r"コード|ｺｰﾄﾞ|code|権限|^\s*(?:cd|id)(?:_|\s*$)|(?:_|^)(?:cd|id)\s*$|機能ID|画面ID|ＩＤ", re.I)
+PARENT_HEADER = re.compile(r"親|上位|parent", re.I)  # in a tree of menus: the folder a row is in
+CODE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{1,39}")
+NOT_TEXT = {".class", ".jar", ".war", ".ear", ".zip", ".gz", ".tar", ".7z", ".png", ".gif", ".jpg", ".jpeg", ".ico", ".bmp",
+            ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".so", ".dll", ".exe", ".bin", ".dat", ".db", ".mdb"}
+MAX_TEXT = 2_000_000  # bytes: larger files are data, not code
 URL_IN_TEXT = re.compile(r"/[A-Za-z0-9_.\-/]+(?:\?[A-Za-z0-9_.\-=&%]+)?")
 DESTRUCTIVE = re.compile(r"delete|remove|destroy|cancel|logout|logoff|signout|reset|drop|truncate|削除|取消|ログアウト", re.I)
 LISTED = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.+)$")
@@ -106,17 +115,24 @@ def read_documents(home: Path, cfg: dict) -> dict:
             gaps.append(f"資料を読み込めません: {rel}（{exc}）")
             continue
         header: list[str] | None = None
-        name_col = None
+        name_col = code_col = parent_col = None
         for pos, cells, text in rows:
             if cells is not None:
                 if header is None and len(cells) >= 2 and any(NAME_HEADER.search(c) for c in cells):
                     header = cells
-                    name_col = next((i for i, c in enumerate(cells) if NAME_HEADER.search(c)), 0)
+                    named = [i for i, c in enumerate(cells) if NAME_HEADER.search(c)]
+                    name_col = next((i for i in named if not CODE_HEADER.search(cells[i])), named[0])
+                    parent_col = next((i for i, c in enumerate(cells) if i != name_col and PARENT_HEADER.search(c)), None)
+                    code_col = next((i for i, c in enumerate(cells) if i not in (name_col, parent_col) and CODE_HEADER.search(c)), None)
                     continue
                 if header is not None and any(c.strip() for c in cells):
                     name = cells[name_col].strip() if name_col is not None and name_col < len(cells) else ""
+                    code = cells[code_col].strip() if code_col is not None and code_col < len(cells) else ""
+                    parent = cells[parent_col].strip() if parent_col is not None and parent_col < len(cells) else ""
                     if name:
-                        candidates.append({"file": rel, "pos": pos, "name": name, "urls": URL_IN_TEXT.findall(text), "text": text.strip()[:200]})
+                        candidates.append({"file": rel, "pos": pos, "name": name, "urls": URL_IN_TEXT.findall(text), "text": text.strip()[:200],
+                                           **({"code": code} if CODE_VALUE.fullmatch(code) else {}),
+                                           **({"parent": parent} if CODE_VALUE.fullmatch(parent) else {})})
                 continue
             m = LISTED.match(text)
             if m:
@@ -156,14 +172,22 @@ class Links(HTMLParser):
 
 
 def _local(base: str, current: str, href: str, rules: list[dict]) -> str | None:
-    """Path+query of a same-origin link, or None. Volatile parts (session ids and the like) go through the pack's url rules."""
+    """Path+query of a link within the application, relative to the application's own path, or None. A URL with a path
+    (``http://host:7001/app``) is an application under a context path: its links are kept without that path, the way
+    the entries name them, and links to another application on the same server are not followed. Volatile parts
+    (session ids and the like) go through the pack's url rules."""
     if href.startswith(("#", "mailto:", "javascript:", "tel:")):
         return None
     target = urllib.parse.urlsplit(urllib.parse.urljoin(current, href))
     origin = urllib.parse.urlsplit(base)
     if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
         return None
-    shown = target.path + (("?" + target.query) if target.query else "")
+    root, path = origin.path.rstrip("/"), target.path
+    if root:
+        if path != root and not path.startswith(root + "/"):
+            return None
+        path = path[len(root):] or "/"
+    shown = path + (("?" + target.query) if target.query else "")
     return observe.apply_rules(shown, rules, "url") or "/"
 
 
@@ -231,6 +255,49 @@ def crawl(home: Path, cfg: dict, comp_id: str | None = None, limit: int = 200) -
     return result
 
 
+def _code_texts(home: Path, cfg: dict):
+    """(Home-relative path, text) of every text file of the legacy components."""
+    from .core import walk
+
+    for comp in cfg.get("components", []):
+        if comp.get("side") != "legacy":
+            continue
+        base = inside(home, comp["path"])
+        for path in walk(base) if base.is_dir() else []:
+            if path.suffix.lower() in NOT_TEXT or path.stat().st_size > MAX_TEXT:
+                continue
+            raw = path.read_bytes()
+            if b"\0" in raw[:4096]:
+                continue
+            yield path.relative_to(home).as_posix(), packs.text_of(path)
+
+
+def code_mentions(home: Path, cfg: dict, codes: list[str]) -> dict[str, set[str]]:
+    """For each code of a master table, the files of the legacy code that use it: as a quoted literal, or through a
+    name it is assigned to (``ORDER_ENTRY = "A1200"`` in one file, ``ORDER_ENTRY`` in another)."""
+    codes = sorted({c for c in codes if CODE_VALUE.fullmatch(c)}, key=len, reverse=True)
+    if not codes:
+        return {}
+    alt = "|".join(map(re.escape, codes))
+    literal = re.compile(rf"[\"'`]({alt})[\"'`]")
+    assigned = re.compile(rf"\b([A-Za-z_]\w*)\s*[:=]\s*[\"'`]({alt})[\"'`]")
+    found: dict[str, set[str]] = {}
+    names: dict[str, set[str]] = {}
+    for rel, text in _code_texts(home, cfg):
+        for m in literal.finditer(text):
+            found.setdefault(m.group(1), set()).add(rel)
+        for m in assigned.finditer(text):
+            names.setdefault(m.group(1), set()).add(m.group(2))
+    names = {n: c for n, c in names.items() if len(n) > 2}  # a one- or two-letter variable says nothing
+    if names:
+        named = re.compile(r"\b(" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")\b")
+        for rel, text in _code_texts(home, cfg):
+            for name in set(named.findall(text)):
+                for code in names[name]:
+                    found.setdefault(code, set()).add(rel)
+    return found
+
+
 def save_documents(home: Path, cfg: dict) -> dict:
     result = read_documents(home, cfg)
     save(inside(home, SOURCES / "documents.json"), result)
@@ -240,11 +307,25 @@ def save_documents(home: Path, cfg: dict) -> dict:
 # -------------------------------------------------------------- matching
 
 def entry_url(entry: dict) -> str | None:
-    """The URL of an entry: its ``url`` field, or its name when the name is a path."""
+    """The URL of an entry: its ``url`` field, or its name when the name is a path. A name may say more after the URL
+    (``/order #cancel``: which operation behind one URL); that part is not the URL."""
     for value in (entry.get("url"), entry.get("name")):
         if isinstance(value, str) and value.startswith("/"):
-            return value
+            return value.split()[0]
     return None
+
+
+def url_pattern_match(pattern: str, url: str) -> bool:
+    """Does a URL pattern apply to a URL (its path)? ``/*`` is every URL, ``/admin/*`` a prefix, ``*.html`` an extension,
+    anything else the exact path. These are the patterns web containers use to map URLs to code."""
+    path = urllib.parse.urlsplit(url).path or "/"
+    if pattern == "/*":
+        return True
+    if pattern.endswith("/*"):
+        return path == pattern[:-2] or path.startswith(pattern[:-1])
+    if pattern.startswith("*."):
+        return path.endswith(pattern[1:])
+    return path == pattern
 
 
 def url_match(wanted: str, seen: str) -> bool:

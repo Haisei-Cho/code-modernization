@@ -64,6 +64,16 @@
     {"query": "Struts 1 の画面を移行したい", "should_trigger": false},
     {"query": "新しい Copilot の skill を作りたい（移行とは関係ない）", "should_trigger": false}
   ],
+  "pack-javaee": [
+    {"query": "機能一覧に画面しか出てこない。バッチや Web サービスも旧システムにあるはず", "should_trigger": true},
+    {"query": "web.xml のサーブレットとフィルターを機能の入口として洗い出したい", "should_trigger": true},
+    {"query": "ejb-jar.xml のメッセージ駆動 Bean や EJB のタイマーが機能一覧から漏れている", "should_trigger": true},
+    {"query": "EJB のリモートインターフェースから Bean クラスへの呼び出しが地図でつながらない", "should_trigger": true},
+    {"query": "Quartz のジョブと JAX-RS の API を移行対象として数えたい", "should_trigger": true},
+    {"query": "struts-config.xml の DispatchAction のメソッドを機能一覧にしたい", "should_trigger": false},
+    {"query": "Java のメソッド呼び出しが DAO やテーブルまでつながらない", "should_trigger": false},
+    {"query": "新システムの REST API を Spring Boot で実装して", "should_trigger": false}
+  ],
   "pack-java": [
     {"query": "機能の地図が Action で止まっていて、サービスや DAO、テーブルまでつながらない", "should_trigger": true},
     {"query": "旧システムの Java のどのメソッドがどのテーブルを更新しているか洗い出したい", "should_trigger": true},
