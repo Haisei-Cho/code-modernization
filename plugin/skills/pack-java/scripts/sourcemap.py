@@ -7,7 +7,10 @@
 Without a compiler the types are worked out here: names through the imports, the package and nested classes; the
 receiver of a call through locals, parameters, fields, casts, ``new`` and the return types of the program's methods.
 A call whose receiver type is unknown is not guessed: it is listed in ``unresolved`` when the program has a method of
-that name. Parameter types are not resolved: a method's descriptor is its number of parameters (``#2``, ``#2+`` for
+that name. A name that is not the program's, in a file that imports a library package whole (``import java.util.*``),
+is a class of that library: calls on it are the library's, not unknown, and so are calls on what a library method gives
+back, except what a collection gives back: the type argument it is declared with (``List<Order>`` ``get``,
+``Iterator<Order>`` ``next``, ``Map<String, Order>`` ``get``), or unknown when the declaration is not at hand. Parameter types are not resolved: a method's descriptor is its number of parameters (``#2``, ``#2+`` for
 varargs) and a call's is its number of arguments, so overloads are told apart by count only.
 
 As in a class file, string concatenations are one text (``?`` for the parts that are not constants), string constants
@@ -43,6 +46,9 @@ JAVA_LANG = {"Object", "String", "Class", "Integer", "Long", "Short", "Byte", "C
              "RuntimeException", "Throwable", "Iterable", "Comparable", "Enum", "Void", "Record", "CharSequence",
              "IllegalArgumentException", "IllegalStateException", "NullPointerException", "ClassLoader", "Process",
              "Runtime", "ThreadLocal", "AutoCloseable", "Cloneable"}
+LIBRARY = "?"  # the package of a library class known only by its simple name
+ELEMENTS = {"get", "next", "previous", "elementAt", "firstElement", "lastElement", "nextElement", "remove", "poll", "peek",
+            "pop", "getFirst", "getLast", "getValue", "getKey", "orElse"}  # what a collection gives back: a type argument
 VALUE_PARENTS = {"argument_list", "assignment_expression", "variable_declarator", "return_statement",
                  "parenthesized_expression", "ternary_expression", "element_value_pair", "array_initializer"}
 
@@ -116,6 +122,28 @@ def base_type(raw: str) -> tuple[str, int]:
     return "".join(raw.split()), dims
 
 
+def type_arguments(raw: str) -> list[str]:
+    """``Map<String, List<Order>>`` -> ["String", "List<Order>"]: the type arguments of the outermost type."""
+    start = raw.find("<")
+    if start < 0:
+        return []
+    depth, parts, current = 0, [], ""
+    for ch in raw[start + 1:]:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(current)
+            current = ""
+            continue
+        current += ch
+    parts.append(current)
+    return [re.sub(r"^\?\s*(?:extends\b|super\b)?", "", p.strip()).strip() for p in parts]
+
+
 def from_descriptor(desc: str) -> str | None:
     return desc[1:-1] if desc.startswith("L") and desc.endswith(";") else None
 
@@ -183,6 +211,8 @@ class Reader:
         for d in self.decls:
             self.types[d.binary] = {"super": None, "interfaces": [], "interface": d.kind == "interface", "methods": {}, "fields": {}}
         self.dotted = {b.replace("/", ".").replace("$", "."): b for b in self.types}
+        self.program_packages = {b.rpartition("/")[0] for b in self.types}
+        self.program_prefixes = {p[:i] for p in self.program_packages for i in range(len(p) + 1) if i == len(p) or p[i] == "/"}
         for d in self.decls:
             self._supertypes(d)
         for d in self.decls:
@@ -241,6 +271,8 @@ class Reader:
                 return self.dotted[f"{wild}.{name}"]
         if name in JAVA_LANG:
             return f"java/lang/{name}"
+        if name[:1].isupper() and any(w.replace(".", "/") not in self.program_packages and w not in self.dotted for w in unit.wildcards):
+            return f"{LIBRARY}/{name}"  # from a library package the file imports whole
         return None
 
     def _supertypes(self, d: Decl) -> None:
@@ -454,16 +486,30 @@ class Reader:
                 owner, is_type = type_of(obj, scopes, depth + 1)
                 if owner is None and not is_type:
                     found = self.resolve(text(node), d)  # a qualified type name: java.util.List, Outer.Inner
-                    return (found, True) if found and found in self.types else (None, False)
+                    if found and found in self.types:
+                        return found, True
+                    qualified = "".join(text(node).split())
+                    first = qualified.split(".")[0]
+                    if (first[:1].islower() and first not in local and bare_field(first, scopes) is None
+                            and qualified.replace(".", "/") not in self.program_prefixes):
+                        return f"{LIBRARY}/{LIBRARY}", True  # a library's package or class by its full name: java.net.URLEncoder
+                    return None, False  # or the start of one of the program's: the next name says which class
                 found = self.field(owner, text(fname), None)
                 if found is not None:
                     return (None if found["array"] else found["type"]), False
                 nested = f"{owner}${text(fname)}"
-                return (nested, True) if is_type and nested in self.types else (None, False)
+                if is_type and nested in self.types:
+                    return nested, True
+                return (f"{LIBRARY}/{LIBRARY}", False) if owner not in self.types else (None, False)  # a library's field
             if t == "method_invocation":
                 target = call_target(node, scopes, quiet=True, depth=depth + 1)
-                found = self.method(target[1], text(node.child_by_field_name("name"))) if target else None
-                return (found[1]["returns"] if found else None), False
+                name = text(node.child_by_field_name("name"))
+                found = self.method(target[1], name) if target else None
+                if found:
+                    return found[1]["returns"], False
+                if target and target[1] not in self.types and name not in ELEMENTS:  # a library's method: what it gives
+                    return f"{LIBRARY}/{LIBRARY}", False                           # back is the library's too
+                return element(node.child_by_field_name("object"), name), False
             if t in ("object_creation_expression", "cast_expression"):
                 return self.resolve(text(node.child_by_field_name("type")), d), False
             if t == "parenthesized_expression" and node.named_children:
@@ -480,6 +526,14 @@ class Reader:
                     found = bare_field(text(arr), scopes)
                     return (found["type"] if found else None), False
             return None, False
+
+        def element(obj, name: str) -> str | None:
+            """What a library collection held in a local gives back: its type argument (the last one; a map's key first)."""
+            if obj is None or obj.type != "identifier" or name not in ELEMENTS or local.get(text(obj), ("",))[0] != "type":
+                return None
+            args = type_arguments(local[text(obj)][1])
+            arg = (args[0] if name == "getKey" else args[-1]) if args else ""
+            return self.resolve(arg, d) if arg and not base_type(arg)[1] else None
 
         def on_scope(scope: tuple, name: str) -> tuple[str, str] | None | bool:
             """A bare call ``name()`` in one scope: (kind, owner), None to look further out, False for no edge."""

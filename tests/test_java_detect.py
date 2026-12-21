@@ -213,20 +213,34 @@ def test_class_files_inside_a_war_are_read(tmp_path: Path):
     assert ("src/app/OrderServiceImpl.java#cancel", "src/app/OrderDao.java#update", "call") in data["pairs"]
 
 
-@needs_javac
-def test_a_library_inside_a_war_is_unpacked_for_javac_once(tmp_path: Path):
+def war_with_the_libraries(tmp_path: Path, war: Path) -> Path:
+    """The layered Struts project without its class files, and a war whose WEB-INF/lib has the (stand-in) libraries."""
     import subprocess
     stubs = tmp_path / "stubs"
     subprocess.run(["javac", "-J-Duser.language=en", "-nowarn", "-d", str(stubs), *map(str, (FIXTURES / "java-stubs").rglob("*.java"))],
                    check=True, capture_output=True)
     jar = war_of(tmp_path / "stubs.jar", {p.relative_to(stubs).as_posix(): p.read_bytes() for p in stubs.rglob("*.class")})
-    war = war_of(tmp_path / "orders.war", {"WEB-INF/lib/stubs.jar": jar.read_bytes()})
+    war.parent.mkdir(parents=True, exist_ok=True)
+    war_of(war, {"WEB-INF/lib/stubs.jar": jar.read_bytes()})
     root = tmp_path / "legacy"
     shutil.copytree(FIXTURES / "struts1-layered", root, ignore=shutil.ignore_patterns("classes"))
+    return root
+
+
+@needs_javac
+def test_a_library_inside_a_war_is_unpacked_for_javac_once(tmp_path: Path):
+    war = tmp_path / "orders.war"
+    root = war_with_the_libraries(tmp_path, war)
     first = run(root, tmp_path / "cache", [war])
     assert first["stats"]["compiled"] == 14 and not first["stats"]["reused"]
     second = run(root, tmp_path / "cache", [war])
     assert second["stats"]["reused"] and second["pairs"] == first["pairs"]
+
+
+@needs_javac
+def test_a_war_in_an_artifacts_folder_is_unpacked_for_javac_too(tmp_path: Path):
+    root = war_with_the_libraries(tmp_path, tmp_path / "artifacts" / "orders.war")
+    assert run(root, tmp_path / "cache", [tmp_path / "artifacts"])["stats"]["compiled"] == 14
 
 
 # --- read from the source text (tree-sitter) ---
@@ -313,6 +327,35 @@ def test_source_text_follows_outer_this_constants_and_static_imports(tmp_path: P
     assert "受け手の型が分からずつないでいない呼び出しが 1 件" in data["gaptext"] and "src/demo/Cart.java:9 w.clear" in data["gaptext"]
 
 
+def test_source_text_knows_library_classes_and_what_collections_give_back(tmp_path: Path):
+    root = tmp_path / "demo"
+    (root / "src/demo").mkdir(parents=True)
+    (root / "src/demo/Order.java").write_text("package demo;\npublic class Order {\n    public String getName() { return null; }\n"
+                                              "    public String getProperty(String key) { return key; }\n    public boolean isEmpty() { return true; }\n}\n",
+                                              encoding="utf-8")
+    (root / "src/demo/sub").mkdir()
+    (root / "src/demo/sub/Util.java").write_text("package demo.sub;\npublic class Util { public static void go() { } }\n", encoding="utf-8")
+    (root / "src/demo/Report.java").write_text("""package demo;
+import java.util.*;
+public class Report {
+    void list(List<Order> orders) { orders.get(0).getName(); }
+    void each(List<Order> orders) { Iterator<Order> it = orders.iterator(); it.next().getName(); }
+    void map(Map<String, ? extends Order> byId) { byId.get("a").getProperty("b"); }
+    void entries(Map<String, Order> byId) { for (Map.Entry<String, Order> e : byId.entrySet()) { e.getValue().getName(); } }
+    void named() { demo.sub.Util.go(); }   // the program's class by its full name
+    void library() { Properties props = new Properties(); props.getProperty("x"); props.stringPropertyNames().isEmpty();
+                     java.text.DateFormat.getDateInstance().getCalendar().isEmpty(); Locale.ROOT.getName(); helper.getName(); }
+}
+""", encoding="utf-8")
+    data = run(root)
+    for method, target in (("list", "getName"), ("each", "getName"), ("map", "getProperty"), ("entries", "getName")):
+        assert (f"src/demo/Report.java#{method}", f"src/demo/Order.java#{target}", "call") in data["pairs"], method
+    assert ("src/demo/Report.java#named", "src/demo/sub/Util.java#go", "call") in data["pairs"]
+    assert not any(f == "src/demo/Report.java#library" and t.startswith("src/demo/Order") for f, t, _ in data["pairs"])
+    # java.util.Properties and what its methods give back are the library's; only the call on a name nothing declares is unknown
+    assert "受け手の型が分からずつないでいない呼び出しが 1 件あります（例: src/demo/Report.java:10 helper.getName）" in data["gaptext"]
+
+
 def test_without_tree_sitter_the_pack_runs_the_reader_through_uv(tmp_path: Path, monkeypatch):
     if shutil.which("uv") is None:
         pytest.skip("uv がありません")
@@ -330,6 +373,116 @@ def test_without_tree_sitter_or_uv_the_files_are_a_gap(tmp_path: Path, monkeypat
     data = detect.main(write_sources(tmp_path / "demo"))
     assert data["stats"]["none"] == 4 and data["edges"] == []
     assert any("pip install tree-sitter tree-sitter-java" in g for g in data["gaps"])
+
+
+# --- JSP pages: read as the class a container makes of them ---
+
+WEBAPP = {
+    "src/shop/OrderDao.java": """package shop;
+import java.util.List;
+public class OrderDao {
+    public List<Order> findAll() { return query("SELECT * FROM orders"); }
+    public void cancel(int id) { query("UPDATE orders SET status = 'C' WHERE id = " + id); }
+    private List<Order> query(String sql) { return null; }
+}
+""",
+    "src/shop/Order.java": """package shop;
+public class Order {
+    public String getName() { return null; }
+    public String getOwner() { return null; }
+}
+""",
+    "src/shop/Audit.java": """package shop;
+public class Audit {
+    public static void log(String what) { }
+    public static String label(String key) { return key; }
+}
+""",
+    "src/shop/Labels.java": "package shop;\npublic class Labels { public static String title() { return null; } }\n",
+    "src/shop/Session.java": "package shop;\npublic class Session { public boolean check() { return true; } }\n",
+    "src/shop/tags/LoginTag.java": """package shop.tags;
+import javax.servlet.jsp.tagext.TagSupport;
+public class LoginTag extends TagSupport {
+    public int doStartTag() { new shop.Session().check(); return SKIP_BODY; }
+}
+""",
+    "src/shop/tags/UserTag.java": "package shop.tags;\npublic class UserTag { }\n",
+    "web/WEB-INF/web.xml": """<web-app><jsp-config><taglib>
+  <taglib-uri>/shop-tags</taglib-uri><taglib-location>/WEB-INF/shop.tld</taglib-location>
+</taglib></jsp-config></web-app>
+""",
+    "web/WEB-INF/shop.tld": """<taglib><short-name>s</short-name>
+  <!-- <tag><name>login</name><tag-class>shop.Wrong</tag-class></tag> -->
+  <tag><name>login</name><tag-class>shop.tags.LoginTag</tag-class>
+    <attribute><name>role</name></attribute></tag>
+  <tag><name>user</name><tag-class>shop.tags.UserTag</tag-class>
+    <variable><name-given>current</name-given><variable-class>shop.Order</variable-class><scope>AT_BEGIN</scope></variable></tag>
+</taglib>
+""",
+    "web/orders/list.jsp": """<%@ page import="shop.*, java.util.List" %>
+<%@ taglib uri="/shop-tags" prefix="s" %>
+<%@ taglib uri="http://struts.apache.org/tags-logic" prefix="logic" %>
+<%@ taglib uri="http://struts.apache.org/tags-html" prefix="html" %>
+<%@ include file="/common/header.jspf" %>
+<s:login role="clerk"/>
+<%! private String title() { return Labels.title(); } %>
+<%
+  OrderDao dao = new OrderDao();
+  List<Order> orders = dao.findAll(); // all of them %><h1><%= title() %></h1>
+<logic:iterate id="order" name="orders" type="shop.Order">
+  <input value="<%= order.getName() %>">
+</logic:iterate>
+<s:user/><%= current.getOwner() %>
+<% if (request.getParameter("cancel") != null) { dao.cancel(Integer.parseInt(request.getParameter("id"))); } %>
+<html:text property="note" value="<%= Audit.label(\\"note\\") %>"/>
+<%@ include file="missing.jspf" %>
+""",
+    "web/common/header.jspf": """<%@ page import="shop.Audit" %>
+<% Audit.log("header"); helper.findAll(); %>
+""",
+    "web/WEB-INF/tags/box.tag": "<%@ tag body-content=\"scriptless\" %><jsp:doBody/>\n",
+    "target/shop/orders/list.jsp": "<% new shop.OrderDao().findAll(); %>\n",  # the build's copy
+}
+
+
+def write_webapp(root: Path) -> Path:
+    for rel, text in WEBAPP.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def test_a_page_calls_the_program_from_its_scripts_its_includes_and_its_tags(tmp_path: Path):
+    data = run(write_webapp(tmp_path / "shop"))
+    page, pairs = "web/orders/list.jsp", data["pairs"]
+    assert data["stats"]["pages"] == 2 and data["stats"]["pagesCalling"] == 2  # not the build's copy
+    for target in ("src/shop/OrderDao.java#OrderDao", "src/shop/OrderDao.java#findAll", "src/shop/OrderDao.java#cancel",
+                   "src/shop/Audit.java#log",            # from the fragment it includes
+                   "src/shop/Order.java#getName",        # on the variable a Struts tag declares (id, type)
+                   "src/shop/Order.java#getOwner",       # on the variable the TLD gives a tag of the component
+                   "src/shop/Audit.java#label",          # an expression in a tag's attribute, its quotes escaped
+                   "src/shop/tags/LoginTag.java#doStartTag", page + "#title"):  # after a scriptlet ending in a comment
+        assert (page, target, "call") in pairs, target
+    assert (page + "#title", "src/shop/Labels.java#title", "call") in pairs
+    assert ("src/shop/tags/LoginTag.java#doStartTag", "src/shop/Session.java#check", "call") in pairs
+    assert ("src/shop/OrderDao.java#findAll", "db:orders", "read") in pairs
+    assert ("web/common/header.jspf", "src/shop/Audit.java#log", "call") in pairs
+    assert not any(t.startswith("src/shop/Wrong") for _, t, _ in pairs)
+    gaps = data["gaptext"]
+    assert "受け手の型が分からずつないでいない呼び出しが 1 件あります（例: web/common/header.jspf:2 helper.findAll）" in gaps
+    assert "静的な include 先が見つからない箇所が 1 件" in gaps and "web/orders/list.jsp:17 missing.jspf" in gaps
+    assert "タグファイル 1 件は読んでいません（例: web/WEB-INF/tags/box.tag）" in gaps
+
+
+def test_a_page_entry_reaches_the_data_its_scripts_use(home: Home):
+    write_webapp(home.root / "legacy" / "shop")
+    spec = {"system": "shop", "goal": "g", "components": [{"id": "old", "side": "legacy", "path": "legacy/shop", "stack": "Java EE / JSP"}]}
+    assert home.cm("init", "--file", "-", stdin=json.dumps(spec)).code == 0
+    assert home.cm("detect").code == 0
+    g = features.graph(home.root)
+    page = next(i for i, e in g["entries"].items() if e["module"] == "legacy/shop/web/orders/list.jsp")
+    modules, data_used = features.closure(g, [page])
+    assert data_used == ["db:orders"] and "legacy/shop/src/shop/tags/LoginTag.java#doStartTag" in modules
 
 
 def test_doctor_says_how_the_sources_will_be_read_and_which_artifacts_are_missing(home: Home):

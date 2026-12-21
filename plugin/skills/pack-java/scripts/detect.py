@@ -11,6 +11,11 @@ Each source file is read, best first, from:
    known is not linked, and the count is in ``gaps``. tree-sitter is imported when the Python running cm has it;
    otherwise ``uv`` runs the reader with the dependencies it declares.
 
+JSP pages (``.jsp``, ``.jspf``) are Java too: each is written as the class a JSP container would make of it
+(``jsp.py``) and read with the sources in step 3, so that a page calls the program's classes, and the tag handlers of
+the libraries the component defines, from the page's own node (its path). The pages are not compiled: that needs the
+container's servlet and JSP API, and a page is read whole even when part of it does not parse.
+
 A source file none of these reads is listed in ``gaps``. The pack writes nothing outside ``CM_CACHE``; only uv,
 the first time, downloads the tree-sitter packages.
 """
@@ -32,12 +37,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import callgraph  # noqa: E402
 import classfile  # noqa: E402
+import jsp  # noqa: E402
 import sourcemap  # noqa: E402
 
 SKIP_DIRS = {".git", ".svn", ".hg", "node_modules", "__pycache__", ".modernize", ".venv", "target-new"}
 ARCHIVES = (".jar", ".war", ".ear", ".zip", ".rar")
 RELEASE = "8"  # legacy code: compile against the Java 8 API, which still has JAXB, CORBA and friends
 ROUNDS = 8
+PAGES = (".jsp", ".jspf")  # JSP pages and fragments: read as Java
+TAG_FILES = re.compile(r"(?:^|/)(?:WEB-INF|META-INF)/tags/.*\.tagx?$|\.jspx$")  # JSP documents (XML) and tag files: not read
+BUILD_OUTPUT = "target"                    # Maven copies the web pages here
 
 
 def walk(root: Path):
@@ -69,8 +78,25 @@ class Sources:
         self.files: dict[str, dict] = {}   # component-relative path -> {"key", "text", "encoding", "package"}
         self.by_key: dict[str, list[str]] = {}
         self.packages: set[str] = set()
+        self.pages: list[str] = []           # JSP pages, by component-relative path
+        self.unread_pages: list[str] = []
+        self.web_roots: set[str] = set()     # folders holding a WEB-INF ("" for the component's root)
+        self.tag_files: dict[str, str] = {}  # .tld and web.xml: which classes handle the component's tags
         for path in walk(root):
             if path.suffix != ".java":
+                rel = path.relative_to(root).as_posix()
+                if BUILD_OUTPUT in rel.split("/")[:-1]:
+                    continue
+                suffix = path.suffix.lower()
+                at = ("/" + rel).find("/WEB-INF/")
+                if at >= 0:
+                    self.web_roots.add(rel[:at])
+                if suffix in PAGES:
+                    self.pages.append(rel)
+                elif TAG_FILES.search(rel):
+                    self.unread_pages.append(rel)
+                elif suffix == ".tld" or rel.endswith("WEB-INF/web.xml"):
+                    self.tag_files[rel] = decode(path.read_bytes())[0]
                 continue
             text, enc = decode(path.read_bytes())
             pkg = re.search(r"^\s*package\s+([\w.]+)\s*;", text, re.M)
@@ -150,6 +176,48 @@ def class_blobs(base: Path, sources: Sources, origin: str):
             return
 
 
+def translate_pages(sources: Sources) -> dict[str, jsp.Translation]:
+    """The component's JSP pages as Java classes (``jsp.py``), by their path."""
+    root, texts = sources.root, {}
+
+    def read(rel: str) -> str | None:  # a file a page includes: only inside the component
+        if rel not in texts:
+            path = root / rel
+            inside = not rel.startswith(("../", "/")) and path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(root)
+            texts[rel] = decode(path.read_bytes())[0] if inside else None
+        return texts[rel]
+
+    taglibs = jsp.Taglibs(sources.tag_files)
+    roots = sorted(sources.web_roots, key=len, reverse=True)
+    taken: set[str] = set()
+    return {rel: jsp.Translation(rel, read, next((r for r in roots if rel.startswith(r)), None), taken, taglibs) for rel in sources.pages}
+
+
+def page_nodes(edges, classes: dict[str, dict], pages: dict) -> set[tuple[str, str, str]]:
+    """The edges with a page's nodes named after the page: its code (``_jspService``) is the page's path itself, and
+    what its declarations write is ``page.jsp#member``."""
+    prefixes = {c["file"]: c["prefix"] for c in classes.values() if c["file"] in pages and c.get("outer") is None}
+
+    def name(node: str) -> str:
+        rel, sep, member = node.partition("#")
+        if not sep or rel not in prefixes:
+            return node
+        member = member.removeprefix(prefixes[rel])
+        return rel if member == "_jspService" else f"{rel}#{member}"
+
+    renamed = {(name(f), name(t), k) for f, t, k in edges}
+    return {(f, t, k) for f, t, k in renamed if f != t}
+
+
+def page_place(pages: dict, rel: str, line: int) -> str:
+    """``rel:line`` in the page or the fragment that wrote that line of a page's class."""
+    t = pages.get(rel)
+    if t is None or not 0 < line <= len(t.origin):
+        return f"{rel}:{line}"
+    file, at = t.origin[line - 1]
+    return f"{file}:{at}"
+
+
 # --- compiling with the JDK ---
 
 def find_javac() -> str | None:
@@ -181,6 +249,8 @@ def class_path(root: Path, artifacts: list[Path], cache: Path) -> list[str]:
             entries.append(art.as_posix())
             entries += [p.as_posix() for p in walk(art) if p.suffix.lower() == ".jar"]
             entries += [d.as_posix() for d in art.rglob("classes") if d.is_dir() and d.parent.name in ("WEB-INF", "APP-INF")]
+            for k, p in enumerate(p for p in walk(art) if p.suffix.lower() in (".war", ".ear")):  # a build put in the folder
+                entries += unpack(p, cache / "artifacts" / f"{n}-{k}-{p.stem}")
         elif art.suffix.lower() == ".jar":
             entries.append(art.as_posix())
         elif art.suffix.lower() in ARCHIVES:
@@ -430,30 +500,59 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
         for c in group:
             classes.setdefault(c["name"], {**c, "file": rel})
     rest = sorted(rel for rel in sources.files if rel not in chosen)
-    if rest:  # no class file: read the source text
-        found, unresolved, why = read_sources({rel: sources.files[rel]["text"] for rel in rest}, sourcemap.index_of(classes))
+    pages = translate_pages(sources)
+    stats["pages"] = len(pages)
+    if rest or pages:  # no class file, and the pages: read the source text
+        texts = {rel: sources.files[rel]["text"] for rel in rest} | {rel: t.text for rel, t in pages.items()}
+        found, unresolved, why = read_sources(texts, sourcemap.index_of(classes))
         if found is None:
             stats["none"] = len(rest)
-            gaps.append(f"注意: 依存関係を解析できなかった Java のソースが {len(rest)} 件あります（例: {', '.join(rest[:3])}）。"
-                        f"クラスファイルがなく、ソースを読むための tree-sitter も使えません（{why}）。cm を動かしている Python に "
-                        "`python -m pip install tree-sitter tree-sitter-java` で入れるか、uv を入れると読めます。")
+            if rest:
+                gaps.append(f"注意: 依存関係を解析できなかった Java のソースが {len(rest)} 件あります（例: {', '.join(rest[:3])}）。"
+                            f"クラスファイルがなく、ソースを読むための tree-sitter も使えません（{why}）。cm を動かしている Python に "
+                            "`python -m pip install tree-sitter tree-sitter-java` で入れるか、uv を入れると読めます。")
+            if pages:
+                gaps.append(f"注意: JSP {len(pages)} 件から呼ぶ Java を解析できませんでした（例: {', '.join(sorted(pages)[:3])}）。"
+                            f"ページのスクリプトを読むための tree-sitter が使えません（{why}）。")
         else:
             stats["parsed"] = len(rest)
             for c in found:
                 classes.setdefault(c["name"], c)
-            gaps.append(f"注意: クラスファイルがない Java のソース {len(rest)} 件は、ソースの構文から読みました（例: {', '.join(rest[:3])}）。"
-                        "型は推定のため、javac でコンパイルできたファイルより精度が落ちます。"
-                        + (f"受け手の型が分からずつないでいない呼び出しが {len(unresolved)} 件あります（例: {'、'.join(unresolved[:3])}）。"
-                           if unresolved else ""))
+            in_pages = []  # by the place in the page or fragment: a fragment is read in every page that includes it
+            for i, u in enumerate(unresolved):
+                m = re.match(r"(.*?):(\d+) (.*)", u, re.S)
+                if m and m.group(1) in pages:
+                    in_pages.append(f"{page_place(pages, m.group(1), int(m.group(2)))} {m.group(3)}")
+                    unresolved[i] = ""
+            unresolved = [u for u in unresolved if u]
+            in_pages = list(dict.fromkeys(in_pages))
+            if rest:
+                gaps.append(f"注意: クラスファイルがない Java のソース {len(rest)} 件は、ソースの構文から読みました（例: {', '.join(rest[:3])}）。"
+                            "型は推定のため、javac でコンパイルできたファイルより精度が落ちます。"
+                            + (f"受け手の型が分からずつないでいない呼び出しが {len(unresolved)} 件あります（例: {'、'.join(unresolved[:3])}）。"
+                               if unresolved else ""))
+            if in_pages:
+                gaps.append(f"注意: JSP のスクリプトで、受け手の型が分からずつないでいない呼び出しが {len(in_pages)} 件あります"
+                            f"（例: {'、'.join(in_pages[:3])}）。")
+    missing = [m for t in pages.values() for m in t.missing]
+    if missing:
+        gaps.append(f"注意: 静的な include 先が見つからない箇所が {len(missing)} 件あります（例: {'、'.join(missing[:3])}）。"
+                    "そのファイルのスクリプトは、ページの一部として読んでいません。")
+    if sources.unread_pages:
+        gaps.append(f"注意: JSP ドキュメント（XML 形式）とタグファイル {len(sources.unread_pages)} 件は読んでいません"
+                    f"（例: {', '.join(sources.unread_pages[:3])}）。そこから呼ぶ Java は地図にありません。")
     program = callgraph.Program(classes)
     edges = sorted(program.edges())
+    if pages:
+        edges = sorted(page_nodes(edges, classes, pages))
+        stats["pagesCalling"] = len({f.partition("#")[0] for f, _, _ in edges if f.partition("#")[0] in pages})
     if program.ambiguous:
         top = sorted(program.ambiguous.items(), key=lambda kv: -kv[1][0])[:3]
         gaps.append(f"注意: 実装が {callgraph.LIMIT} 個を超えるため、どれが動くかコードからは決まらない呼び出しが "
                     f"{sum(n for _, n in program.ambiguous.values())} 件あります（例: {'、'.join(f'{d}（実装 {k} 個）' for d, (k, _) in top)}）。"
                     "宣言にだけつないでいます。")
     if program.runtime:
-        sites = [f"{f}:{min(lines)}" for f, lines in sorted(program.runtime.items())]
+        sites = [page_place(pages, f, min(lines)) for f, lines in sorted(program.runtime.items())]
         gaps.append(f"注意: 呼び出し先が実行時に決まる箇所（リフレクション、JNDI の lookup）が {sum(map(len, program.runtime.values()))} 件あります"
                     f"（例: {', '.join(sites[:3])}）。その先は地図にありません。")
     stats["classes"] = len(classes)

@@ -26,11 +26,11 @@ def rows() -> list[dict]:
         out.append({"level": "warn", "id": "javac", "text": "JDK（javac）が見つかりません。クラスファイルがあればそれを、なければソースの構文を読みます"
                     "（型が推定になり、精度が落ちます）。JDK を入れるか、環境変数 CM_JAVAC で javac のパスを指定してください。"})
     if sourcemap.available():
-        out.append({"level": "ok", "id": "tree-sitter", "text": "クラスファイルがないソースは、tree-sitter で構文から読みます。"})
+        out.append({"level": "ok", "id": "tree-sitter", "text": "クラスファイルがないソースと JSP は、tree-sitter で構文から読みます。"})
     elif shutil.which("uv"):
-        out.append({"level": "ok", "id": "tree-sitter", "text": "クラスファイルがないソースは、uv で tree-sitter を用意して構文から読みます（初回はパッケージをダウンロードします）。"})
+        out.append({"level": "ok", "id": "tree-sitter", "text": "クラスファイルがないソースと JSP は、uv で tree-sitter を用意して構文から読みます（初回はパッケージをダウンロードします）。"})
     else:
-        out.append({"level": "warn", "id": "tree-sitter", "text": "tree-sitter も uv も見つかりません。クラスファイルがないソースは解析できません。"
+        out.append({"level": "warn", "id": "tree-sitter", "text": "tree-sitter も uv も見つかりません。クラスファイルがないソースと JSP は解析できません。"
                     "`python -m pip install tree-sitter tree-sitter-java` で cm を動かしている Python に入れるか、uv を入れてください。"})
     out.append(jdtls_row())
     return out
