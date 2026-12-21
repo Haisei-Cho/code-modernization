@@ -110,6 +110,16 @@ def brief(m: dict) -> dict:
             "counts": m.get("counts") or m.get("inventory"), "current": current, "running": m.get("running", [])}
 
 
+def refresh(home: Path) -> bool:
+    """After a change to what the work stands on: REPORT.html and the next step, worked out again. False before setup."""
+    if not inside(home, CONFIG).exists():
+        return False
+    data = model(home)
+    report(home, data)
+    remember(home, data)
+    return True
+
+
 def remember(home: Path, data: dict) -> None:
     """Keep the next step where a hook reads it without working anything out (core.NEXT)."""
     try:

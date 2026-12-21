@@ -558,6 +558,31 @@ def confirm(doc: dict, ids: list[str] | None, auto: bool) -> list[str]:
     return done
 
 
+def confirm_saved(home: Path, ids: list[str] | None, auto: bool = False) -> dict:
+    """``cm features confirm`` and the live page's 確定: only an inventory without problems is confirmed (every entry
+    claimed or excluded with a reason). An ID that is not in the inventory is refused; one already decided is left as
+    it is. Saved; returns what was confirmed and what still needs a person."""
+    doc, g = load(home), graph(home)
+    known = {f["id"] for f in doc["features"]}
+    unknown = [i for i in ids or [] if i not in known]
+    require(not unknown, f"機能が見つかりません: {'、'.join(unknown[:5])}")
+    problems = check(home, doc, g)
+    require(not problems, "機能一覧に問題があるため確定できません: " + (problems[0] if problems else ""))
+    done = confirm(doc, ids, auto)
+    save_doc(home, doc)
+    return {"confirmed": done, "needsReview": [f["id"] for f in pending_review(doc)]}
+
+
+def group_saved(home: Path, spec: dict) -> dict:
+    """``cm features group`` and the live page's changes to a proposal (its name, its entries, its exclusion): the
+    entries are put together as ``spec`` says (``regroup``), and the inventory is saved with what is still wrong."""
+    doc, g = load(home), graph(home)
+    changed = regroup(g, doc, spec)
+    problems = check(home, doc, g)
+    save_doc(home, doc)
+    return {**changed, "problems": len(problems), **({"firstProblems": problems[:5]} if problems else {})}
+
+
 def active(doc: dict) -> list[dict]:
     return [f for f in doc["features"] if f["status"] == "confirmed"]
 

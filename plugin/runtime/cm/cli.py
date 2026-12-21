@@ -181,10 +181,7 @@ _REMEMBERED: dict = {}
 
 
 def refresh(home: Path) -> None:
-    if inside(home, CONFIG).exists():
-        model = status.model(home)
-        status.report(home, model)
-        status.remember(home, model)
+    if status.refresh(home):
         _REMEMBERED[home] = True
 
 
@@ -312,16 +309,19 @@ def _features(home, a):
     if a.op == "roots":  # also before there is an inventory: missed entries are looked for before the inventory is made
         _roots(features.graph(home), a)
         return 0
-    doc = features.load(home)
-    g = features.graph(home)
     if a.op == "group":
         require(a.file, "--file（まとめ方の JSON）を指定してください。")
-        changed = features.regroup(g, doc, data(a.file))
-        problems = features.check(home, doc, g)
-        features.save_doc(home, doc)
+        changed = features.group_saved(home, data(a.file))
         refresh(home)
-        out({**changed, "problems": len(problems), **({"firstProblems": problems[:5]} if problems else {})})
+        out(changed)
         return 0
+    if a.op == "confirm":
+        done = features.confirm_saved(home, a.ids, a.auto)
+        refresh(home)
+        out(done)
+        return 0
+    doc = features.load(home)
+    g = features.graph(home)
     if a.op == "check":
         problems = features.check(home, doc, g)
         for p in problems[:20]:
@@ -337,14 +337,6 @@ def _features(home, a):
                   f"（入口から届かない依存関係 {r['unreachedEdges']} 件のうち）"
                   + (f"。そのうち直接開けるページ {len(r['views'])} 件" if r["views"] else "")
                   + "。漏れた入口かもしれません: cm features roots")
-        return 0
-    if a.op == "confirm":
-        problems = features.check(home, doc, g)
-        require(not problems, "機能一覧に問題があるため確定できません: " + (problems[0] if problems else ""))
-        done = features.confirm(doc, a.ids, a.auto)
-        features.save_doc(home, doc)
-        refresh(home)
-        out({"confirmed": done, "needsReview": [f["id"] for f in features.pending_review(doc)]})
         return 0
     if a.op == "order":
         steps = features.order(g, doc)

@@ -385,6 +385,19 @@ button.node:hover {border-color:var(--accent)}
 .wizard .chips,.wizard .actions,#packs {margin-top:12px}
 .wizard .actions {display:flex; flex-wrap:wrap; gap:8px; text-align:left}
 .wizard .chips button {color:var(--accent-ink)}
+select {font:inherit; font-size:13.5px; color:var(--ink); background:var(--surface); border:1px solid var(--hair2); border-radius:8px; padding:6px 10px; min-height:36px; width:100%; font-weight:400}
+/* G2 on the page: the answers to a proposal */
+.decideBar {display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:10px}
+.decide {margin:4px 0 6px}
+.decideRow {display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; margin-top:4px}
+.decideRow .fld {flex:1 1 260px}
+.answer {margin:10px 0; padding:8px 12px; border-radius:8px; font-size:13px; background:color-mix(in srgb,var(--good-ink) 10%,var(--surface)); color:var(--good-ink)}
+.answer.failed {background:color-mix(in srgb,var(--critical-ink) 10%,var(--surface)); color:var(--critical-ink)}
+th.pick,td.pick {width:28px}
+.sources {margin-top:8px}
+.sources:first-of-type {margin-top:0}
+.layerGroup {margin-top:8px}
+.layerGroup:first-of-type {margin-top:0}
 .primary {background:var(--accent); color:#fff; border-color:var(--accent)}
 .primary:hover {background:var(--accent-ink); border-color:var(--accent-ink); color:#fff}
 #intakeOut {font-size:13px}

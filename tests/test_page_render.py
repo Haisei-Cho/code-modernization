@@ -41,6 +41,7 @@ def render(tmp_path: Path, model: dict, **flags) -> dict:
     parts = {"/api/feature/" + fid: json.loads(snapshot.feature(fid)) for fid in snapshot.rows}
     parts["/api/map"] = json.loads(snapshot.map())
     parts["/api/runs"] = RUNS
+    parts.update(flags.pop("parts", {}))  # what the server works out when a view asks for it (a proposal's details)
     sent = {"model": json.loads(snapshot.body), "parts": parts, "withMap": "files" in model, **flags}
     out = subprocess.run(["node", str(Path(__file__).with_name("render_page.mjs")), str(tmp_path / "page.js")], input=json.dumps(sent),
                          capture_output=True, text=True, encoding="utf-8", timeout=60)
@@ -144,8 +145,8 @@ def test_what_only_an_agent_reported_is_drawn_apart_with_a_legend(tmp_path: Path
     assert "agent の報告だけによる依存関係" in drawn["detail"] and "agent の報告だけによる依存関係" in drawn["data"]
 
 
-def test_before_g2_the_page_shows_the_proposed_inventory_and_how_the_documents_matched(tmp_path: Path):
-    model = {**MODEL, "features": [], "counts": None, "phase": "discover", "review": ["F-002", "F-003"],
+def proposed_model() -> dict:
+    return {**MODEL, "features": [], "counts": None, "phase": "discover", "review": ["F-002", "F-003"],
              "problems": ["どの機能にも属さない入口: E-1"],
              "inventory": {"features": 3, "proposed": 3, "review": 2, "problems": 1, "gaps": 1,
                            "unreached": {"openFiles": 2182, "openEdges": 9, "unreachedEdges": 9}},
@@ -155,7 +156,10 @@ def test_before_g2_the_page_shows_the_proposed_inventory_and_how_the_documents_m
              "documents": {"files": {"docs/menu.csv": {"rows": 12, "matched": 9, "by": {"code": 9}, "rowsToSeveral": 0,
                                                        "severalToOne": 0, "withCode": 12, "folders": 2, "rate": 0.9}},
                            "discrepancies": 3}}
-    drawn = render(tmp_path, model, discover=True)
+
+
+def test_before_g2_the_page_shows_the_proposed_inventory_and_how_the_documents_matched(tmp_path: Path):
+    drawn = render(tmp_path, proposed_model(), discover=True)
     home = drawn["home"]
     for text in ("機能一覧の作成", "3機能の案", "人の確認が必要な案", "どの入口からも届かないファイル2,182", "docs/menu.csv", "90%", "9 / 10 行",
                  "食い違い 3 件", "確認が必要な案", "確認待ち 2 件 / 案 3 件", "機能一覧の問題", "どの機能にも属さない入口: E-1"):
@@ -204,3 +208,42 @@ def test_the_setup_asks_one_question_at_a_time_with_the_suggested_answers_and_po
     assert urls == ["/api/intake/preview", "/api/intake/check", "/api/intake/preview", "/api/intake/apply"] and {s["token"] for s in got["sent"]} == {"T0K"}
     saved = got["sent"][-1]["body"]
     assert saved["system"] == "受注管理" and saved["packAnswers"] == [{"pack": "p1", "question": "質問 1", "answer": "lib/ にあります"}]
+
+
+def test_before_g2_a_proposal_shows_what_it_reaches_and_the_page_sends_the_answers_with_its_token(tmp_path: Path):
+    def entry(i: str, name: str) -> dict:
+        return {"id": i, "name": name, "module": "legacy/web/struts.xml#" + name, "path": "legacy/web/struts.xml", "line": 3, "kind": "action"}
+
+    logon = {"id": "F-002", "name": "<b>bold</b>", "status": "proposed", "evidence": "code", "sources": {},
+             "entries": [entry("E-2", "/logon.do"), entry("E-4", "/logoff.do")],
+             "files": [{"path": "legacy/web/struts.xml", "layer": 0, "parts": ["/logon"], "agent": False},
+                       {"path": "legacy/web/LogonAction.java", "layer": 1, "parts": ["execute"], "agent": False}],
+             "fileCount": 2, "data": [{"id": "db:USERS", "mode": "R", "agent": False}], "agentOnly": {"modules": 0, "resources": 0},
+             "transitions": [{"entry": "E-1", "name": "/order", "feature": "F-001"}],
+             "rules": [{"id": "R1", "text": "パスワードの誤りは 3 回まで", "path": "legacy/web/LogonAction.java", "line": 9}],
+             "gaps": ["legacy/web/LogonAction.java: 受け手の型が分からない呼び出し"], "gapCount": 1, "version": "v1"}
+    batch = {**logon, "id": "F-003", "name": "/batch", "evidence": "document", "entries": [entry("E-3", "/batch")],
+             "sources": {"document": ["docs/menu.csv 3 行目"], "runtime": []}, "rules": [], "gaps": [], "gapCount": 0}
+    grouped = {"removed": [], "features": 3, "problems": 0}
+    drawn = render(tmp_path, proposed_model(), discover=True, review=True,
+                   parts={"/api/proposal/F-002": logon, "/api/proposal/F-003": batch},
+                   replies={"/api/inventory/confirm": [{"confirmed": ["F-002"], "needsReview": ["F-003"]}],
+                            "/api/inventory/group": [{**grouped, "made": ["F-002"]}, {**grouped, "made": ["F-004"]},
+                                                     {**grouped, "made": ["F-002"], "removed": ["F-003"]}]})
+    assert drawn["pickedButton"] == "選んだ案を確定（1 件）"
+    assert "確定しました: F-002。確認が必要な案は残り 1 件です。" in drawn["listSaid"]
+    for text in ("<b>bold</b>", "コードだけから推定した案", "/logon.do", "/logoff.do", "action", "legacy/web/struts.xml:3", "db:USERS",
+                 "入口", "1 段先", "LogonAction.java", "execute", "/order", "F-001", "パスワードの誤りは 3 回まで", "受け手の型",
+                 "対応する行はありません", "この案を確定する", "名前を変更", "除外する"):
+        assert text in drawn["proposal"], text
+    assert "除外の理由を入力してください。" in drawn["warned"]                    # nothing is sent without a reason
+    assert "docs/menu.csv 3 行目" in drawn["other"] and "巡回で到達していません" in drawn["other"]
+    sent = [(p["url"].rsplit("/", 1)[1], p["body"]) for p in drawn["posts"]]
+    assert sent == [("confirm", {"ids": ["F-002"]}),
+                    ("group", {"features": [{"name": "ログイン", "entries": ["E-2", "E-4"]}]}),
+                    ("group", {"features": [{"name": "ログオフ", "entries": ["E-4"]}]}),
+                    # into another proposal: its entries are asked for, and this one's are added to them
+                    ("group", {"features": [{"name": "<b>bold</b>", "entries": ["E-2", "E-4", "E-3"]}]})]
+    assert {p["token"] for p in drawn["posts"]} == {"T0K"}
+    assert drawn["fetched"] == ["/api/proposal/F-002", "/api/proposal/F-003", "/api/proposal/F-002"]
+    assert drawn["followed"] == "#feature/F-002"  # this proposal is gone: the page follows its entries
