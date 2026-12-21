@@ -45,7 +45,16 @@ def assess(home: Path, cfg: dict) -> dict:
     for c in cfg["components"]:
         root = inside(home, c["path"])
         comps.append({"id": c["id"], "side": c["side"], "path": c["path"], **(size(root) if root.is_dir() else {"files": 0, "lines": 0, "languages": []})})
-    fan_in = Counter(e["to"] for e in g["edges"] if e["kind"] in features.FOLLOW)
+    alias = {e["from"]: e["to"] for e in g["edges"] if e["kind"] == features.INHERIT}  # a class's ID for code it inherits
+
+    def code(node: str) -> str:  # where the code is written
+        seen = set()
+        while node in alias and node not in seen:
+            seen.add(node)
+            node = alias[node]
+        return node
+
+    fan_in = Counter(code(e["to"]) for e in g["edges"] if e["kind"] in features.FOLLOW and e["kind"] != features.INHERIT)
     hotspots = [{"module": m, "dependents": n} for m, n in fan_in.most_common(10) if n > 1]
     shared: dict = {}
     try:

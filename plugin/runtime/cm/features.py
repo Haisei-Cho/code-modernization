@@ -11,7 +11,8 @@ from .core import EVIDENCE, FEATURES, Problem, digest, identifier, inside, read,
 
 STATUSES = ("proposed", "confirmed", "excluded")
 LEVELS = ("triple", "document", "code", "runtime")  # which of document / code / running system back the feature
-FOLLOW = ("call", "dispatch", "render", "include", "forward")  # edges that carry a feature into more modules
+FOLLOW = ("call", "dispatch", "render", "include", "forward", "inherit")  # edges that carry a feature into more modules
+INHERIT = "inherit"  # from a class's ID for code it inherits to that code: the ID has no code of its own
 MOVE = "forward"  # into another entry: the request moves on to that entry, whose code is its own feature's (ADR 0015)
 DATA = core.DATA_KINDS
 
@@ -293,24 +294,22 @@ def roots(g: dict) -> dict:
     code leads to fewer than ``ROOT_WEIGHT`` edges (a setter a framework calls, say) is counted but not asked about,
     unless it leads to a view (``views``: it can be opened directly, so nothing reaching it is a missed entry or a dead
     page, however little code it has). ``partly``: other code of the same file is reached (an operation behind a URL a
-    pack did not list, say)."""
+    pack did not list, say).
+
+    An ID for code a class inherits (it has an ``inherit`` edge) is not code of its own: when nothing unreached leads
+    to it, it is left out, and the code it inherits is counted where it is written. Otherwise every class would show
+    every method it inherits and no one calls on it."""
     out, data, _, moves = _index(g)
     reached = set(closure(g, list(g["entries"]))[0])
     degree: dict[str, int] = {}
+    inherited: set[str] = set()
     for e in g["edges"]:
         degree[e["from"]] = degree.get(e["from"], 0) + 1
+        if e["kind"] == INHERIT:
+            inherited.add(e["from"])
     views = {v for v in g.get("views") or {} if v not in reached and not explanation(g, v)}
     nodes = {n for n in (*out, *data, *moves, *views) if n not in reached}
     steps = lambda n: [s for s in _steps(g, n) if s in nodes]  # noqa: E731
-    parts = _components(nodes, steps)
-    part_of = {n: i for i, p in enumerate(parts) for n in p}
-    fed = {part_of[s] for n in nodes for s in steps(n) if part_of[s] != part_of[n]}
-    starts: dict[str, list[str]] = {}
-    for i, p in enumerate(parts):
-        if i not in fed or views.intersection(p):  # a view is where a request can start, whatever else leads to it
-            for n in p:
-                starts.setdefault(n.partition("#")[0], []).append(n)
-    touched = {n.partition("#")[0] for n in reached}
 
     def spread(first) -> set[str]:
         seen, todo = set(), list(first)
@@ -321,6 +320,17 @@ def roots(g: dict) -> dict:
                 todo.extend(steps(n))
         return seen
 
+    if inherited & nodes:
+        nodes -= inherited - spread(nodes - inherited)
+    parts = _components(nodes, steps)
+    part_of = {n: i for i, p in enumerate(parts) for n in p}
+    fed = {part_of[s] for n in nodes for s in steps(n) if part_of[s] != part_of[n]}
+    starts: dict[str, list[str]] = {}
+    for i, p in enumerate(parts):
+        if i not in fed or views.intersection(p):  # a view is where a request can start, whatever else leads to it
+            for n in p:
+                starts.setdefault(n.partition("#")[0], []).append(n)
+    touched = {n.partition("#")[0] for n in reached}
     groups = []
     for file, first in starts.items():
         ahead = spread(first)
