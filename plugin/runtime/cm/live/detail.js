@@ -164,6 +164,8 @@ function warningsCard(f) {
 }
 function drawDetail(m) {
   const row = m.features.find((r) => r.id === featureId);
+  const proposal = !row && m.proposals?.find((p) => p.id === featureId);  // before G2: a proposed feature
+  if (proposal) return drawProposal(m, proposal);
   if (!row) {
     put($('view'),
       div('crumbs', el('a', { href: '#features' }, '機能'), ' › ', featureId || ''),

@@ -4,11 +4,13 @@ The model is built in a background thread whenever the files it is built from ch
 the last one built. ``/api/model`` is the summary every view reads; one feature's details and map
 (``/api/feature/<ID>``) and the files and data shared between features (``/api/map``) are sent when a view shows them.
 ``/api/events`` streams what a long command is doing (server-sent events), so the page shows each step without the model
-being built again; ``/api/runs`` is the same for a page that polls.
+being built again; ``/api/runs`` is the same for a page that polls. Before G2, one proposed feature with what a person
+needs to judge it (``/api/proposal/<ID>``) is worked out when the page shows it.
 
 On 127.0.0.1 only, and it answers only to a Host that is the machine itself (a page on another site cannot read it through DNS
-rebinding). Everything the page draws from the model goes in as text, never as markup. Intake and shutdown POST routes
-need the per-run token, a local Origin and a JSON body. Only intake/apply writes project files.
+rebinding). Everything the page draws from the model goes in as text, never as markup. The POST routes need the per-run
+token, a local Origin and a JSON body. Two of them write: intake/apply (the setup, G1: ADR 0005) and inventory/confirm and
+inventory/group (the answers at G2, as ``cm features confirm`` and ``cm features group`` take them: ADR 0020).
 """
 
 from __future__ import annotations
@@ -227,6 +229,58 @@ def _add_inventory(home: Path, m: dict) -> None:
     m["documents"] = {"files": found.get("documents") or {}, "discrepancies": len(found.get("gaps") or [])}
 
 
+PROPOSAL_FILES = 200  # the files of a proposal listed one by one; more are counted
+
+
+def proposal_detail(g: dict, doc: dict, fid: str) -> dict | None:
+    """One proposed feature as a person judges it at G2: its entries, what backs it (document rows, pages of the
+    running system), the data and files its entries reach, where its requests move on to, the business rules in its
+    code and the gaps that name its files. None if the inventory has no such feature."""
+    f = next((x for x in doc["features"] if isinstance(x, dict) and x.get("id") == fid), None)
+    if f is None:
+        return None
+    need = features.needs(g, f)
+    view = file_view(g, f, need)
+    entries = []
+    for i in f.get("entries") or []:
+        e = g["entries"].get(i)
+        if e is None:
+            entries.append({"id": i, "name": i, "missing": True})
+            continue
+        details = e.get("details") if isinstance(e.get("details"), dict) else {}
+        entries.append({"id": i, "name": features.label(e) or i, "module": e["module"], "path": e.get("path"), "line": e.get("line"),
+                        **({"kind": str(details["kind"])} if details.get("kind") else {})})
+    mine = set(need["modules"])
+    rules = [{"id": r["id"], "text": r.get("text") or r.get("name"), "path": r["path"], "line": r["line"]}
+             for r in g["rules"].values() if r["module"] in mine]
+    gaps = features.gaps_of(g, feature=f)
+    return {"id": f["id"], "name": f.get("name"), "status": f.get("status"), "evidence": f.get("evidence"),
+            **({"reason": str(f["reason"])} if f.get("reason") else {}), "sources": f.get("sources") or {},
+            "entries": entries, "files": view["files"][:PROPOSAL_FILES], "fileCount": len(view["files"]), "data": view["data"],
+            "agentOnly": {"modules": len(need["agentOnly"]["modules"]), "resources": len(need["agentOnly"]["resources"])},
+            "transitions": features.destinations(g, doc, need["transitions"]), "rules": rules,
+            "gaps": gaps[:10], "gapCount": len(gaps)}
+
+
+def change_inventory(home: Path, op: str, form) -> dict:
+    """An answer given on the page at G2, taken as the command line takes it (ADR 0020): ``confirm`` is
+    ``cm features confirm --ids``, ``group`` is ``cm features group`` (a name, entries put together or moved, an
+    exclusion with its reason). The same checks refuse the same answers; the event log says it came from the page."""
+    core.require(isinstance(form, dict), "JSON のオブジェクトを送ってください。")
+    if op == "confirm":
+        ids = form.get("ids")
+        core.require(isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids), "確定する機能の ID を指定してください。")
+        result = features.confirm_saved(home, ids)
+        done = result["confirmed"]
+        note = ("ライブ画面で確定: " + "、".join(done[:5]) + (f" ほか {len(done) - 5} 件" if len(done) > 5 else "")) if done else "ライブ画面で確定（変更なし）"
+    else:
+        result = features.group_saved(home, form)
+        note = "ライブ画面でまとめ方を変更: " + "、".join(result["made"][:5]) + (f"（問題 {result['problems']} 件）" if result["problems"] else "")
+    status.refresh(home)
+    core.event(home, cmd="features " + op, code=0, note=note)
+    return result
+
+
 def active_packs(home: Path, cfg: dict) -> list[dict]:
     return [{"id": p["id"], "title": p["title"], "reason": p["reason"]} for p in packs.resolve(home, cfg)]
 
@@ -405,8 +459,12 @@ class Snapshot:
     with its details and map (``/api/feature/<ID>``), and the files and data shared between features (``/api/map``).
     A piece is put together when first asked for and kept with the model it came from."""
 
-    def __init__(self, model: dict) -> None:
+    def __init__(self, model: dict, home: Path | None = None) -> None:
+        self.home = home
         self.version = model.get("version")
+        self.proposed = bool(model.get("proposals"))
+        self.inventory: tuple[dict, dict] | None = None  # the graph and the inventory, read when a proposal is first asked for
+        self.lock = threading.Lock()
         rows = model.get("features") or []
         self.rows = {r["id"]: r for r in rows}
         self.files = model.get("files") or {}
@@ -444,6 +502,18 @@ class Snapshot:
                 **row, "version": self.version, "fileEdges": self.file_edges(row),
                 "fileInfo": {x["path"]: self.files[x["path"]] for x in (row.get("map") or {"files": []})["files"]
                              if x["path"] in self.files}})
+        return self.parts[key]
+
+    def proposal(self, fid: str) -> bytes | None:
+        key = "proposal:" + fid
+        if key not in self.parts:
+            if self.home is None or not self.proposed:
+                return None
+            with self.lock:
+                if self.inventory is None:
+                    self.inventory = (features.graph(self.home), features.load(self.home))
+            detail = proposal_detail(*self.inventory, fid)
+            self.parts[key] = None if detail is None else _bytes({**detail, "version": self.version})
         return self.parts[key]
 
     def map(self) -> bytes:
@@ -514,7 +584,7 @@ class Builder:
             try:
                 inputs = model_inputs(self.home, facts, self.known)
                 if inputs != self.inputs:
-                    snapshot = Snapshot(build_model(self.home, facts, self.seen))
+                    snapshot = Snapshot(build_model(self.home, facts, self.seen), self.home)
                     with self.cond:
                         self.snapshot, self.inputs = snapshot, inputs
             except Exception as exc:  # noqa: BLE001 - the thread must not die: the page shows why, and the next look tries again
@@ -566,6 +636,7 @@ def stop(home: Path, port: int | None = None) -> None:
 
 
 EVENT_POLL, RUNS_SECONDS, PING_SECONDS = 0.5, 2.0, 15.0
+POSTS = ("/api/intake/check", "/api/intake/apply", "/api/intake/preview", "/api/inventory/confirm", "/api/inventory/group", "/api/stop")
 
 
 def _event(name: str, data, event_id: str | None = None) -> str:
@@ -661,7 +732,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             path = urllib.parse.urlsplit(self.path).path
             origin = self.headers.get("Origin")
             same = origin is None or origin in {f"http://{host}:{self.server.server_port}" for host in LOCAL_HOSTS}
-            ok = (self._local() and same and path in ("/api/intake/check", "/api/intake/apply", "/api/intake/preview", "/api/stop")
+            ok = (self._local() and same and path in POSTS
                   and (self.headers.get("Content-Type") or "").split(";")[0].strip() == "application/json"
                   and hmac.compare_digest(self.headers.get("X-CM-Token") or "", token))
             if not ok:
@@ -681,6 +752,10 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                         finally:
                             self.server.shutdown()  # request handler runs outside serve_forever
                         return
+                    if path.startswith("/api/inventory/"):
+                        result = change_inventory(home, path.rsplit("/", 1)[1], form)
+                        builder.changed()
+                        return self._json(200, result)
                     if path.endswith("/check"):
                         return self._json(200, intake.check(home, form))
                     if path.endswith("/preview"):
@@ -714,7 +789,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 return self._events()
             if path == "/api/runs":
                 return self._json(200, progress.view(home))
-            if path in ("/api/model", "/api/map") or path.startswith("/api/feature/"):
+            if path in ("/api/model", "/api/map") or path.startswith(("/api/feature/", "/api/proposal/")):
                 watch.ask()  # a page is open: keep the slow facts fresh
                 snapshot = builder.ask()
                 if snapshot is None:
@@ -722,9 +797,13 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 kind = "application/json; charset=utf-8"
                 if path == "/api/map":
                     return self._send(200, snapshot.map(), kind)
-                if path.startswith("/api/feature/"):
-                    fid = urllib.parse.unquote(path.removeprefix("/api/feature/"))
-                    body = snapshot.feature(fid)
+                if path.startswith(("/api/feature/", "/api/proposal/")):
+                    which, _, fid = path.removeprefix("/api/").partition("/")
+                    fid = urllib.parse.unquote(fid)
+                    try:
+                        body = snapshot.feature(fid) if which == "feature" else snapshot.proposal(fid)
+                    except core.Problem as exc:
+                        return self._json(409, {"error": str(exc)})
                     return self._send(200, body, kind) if body is not None else self._json(404, {"error": f"機能が見つかりません: {fid}"})
                 if snapshot.version and self.headers.get("If-None-Match") == f'"{snapshot.version}"':
                     return self._send(304, b"", kind, snapshot.version)  # the page has it already
@@ -764,7 +843,7 @@ def _page() -> str:
     """Keep the response self-contained so the local-only CSP needs no asset routes."""
     html = (LIVE / "index.html").read_text(encoding="utf-8")
     styles = (LIVE / "style.css").read_text(encoding="utf-8")
-    scripts = ("dashboard.js", "maps.js", "detail.js", "intake.js")
+    scripts = ("dashboard.js", "maps.js", "detail.js", "inventory.js", "intake.js")
     js = "\n".join((LIVE / name).read_text(encoding="utf-8") for name in scripts)
     return html.replace("/* styles */", styles).replace("/* scripts */", js)
 

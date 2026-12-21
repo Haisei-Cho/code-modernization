@@ -244,6 +244,9 @@ function nextCard(m) {
     nx.command
       ? div('command', el('code', null, nx.command), copyBtn(nx.command))
       : small('Copilot CLI でプラグインを使い始めてください。'),
+    gate === 'G2' && m.proposals?.length
+      ? small('この画面でも答えられます: ', el('a', { href: '#features' }, '機能一覧（案）'), ' で案ごとに内容を見て、確定・名前の変更・入口の移動・除外ができます。')
+      : null,
   );
 }
 function progressCard(m) {
@@ -348,7 +351,7 @@ function proposalsCard(m) {
   const shown = waiting.slice(0, 8);
   return card(
     '確認が必要な案',
-    waiting.length ? num(waiting.length) + ' 件 · 名前とまとまりを確かめて確定します' : null,
+    waiting.length ? num(waiting.length) + ' 件 · 案を押すと、内容を見て確定・名前の変更・除外ができます' : null,
     shown.length
       ? div(
           'queue',
@@ -356,7 +359,7 @@ function proposalsCard(m) {
             div(
               'qrow',
               evidenceBadge(p.evidence),
-              div('', div('qtitle', span('mono', p.id), bold(breakable(p.name))), div('mute', '入口 ' + p.entries)),
+              div('', div('qtitle', span('mono', link(p)), link(p, bold(breakable(p.name)))), div('mute', '入口 ' + p.entries)),
               span(),
             ),
           ),
@@ -490,7 +493,7 @@ function drawFeatures(m) {
       proposed
         ? pageHead(
             '機能一覧（案）',
-            '入口から作った機能の案です。名前とまとまりを確かめて確定すると（確認ポイント G2）、機能ごとの移行が始まります。証拠が「3 つが一致」の案は、確認なしで確定できます。',
+            '入口から作った機能の案です。名前とまとまりを確かめて確定すると（確認ポイント G2）、機能ごとの移行が始まります。証拠が「3 つが一致」の案は、確認なしで確定できます。会話で答えても、この画面で答えても同じです。',
           )
         : pageHead('機能', '入口を 1 つの機能にまとめた単位で、ベースライン → 実装 → 比較 → 差異の判断 → 検収の順に進めます。'),
       div('toolbar', featureChips, search),
@@ -498,66 +501,6 @@ function drawFeatures(m) {
     );
   }
   (proposed ? fillProposals : fillFeatures)(m);
-}
-function fillProposals(m) {
-  const ps = m.proposals;
-  const q = ui.query.trim().toLowerCase();
-  const chips = [
-    ['all', 'すべて', (p) => true],
-    ['review', '確認が必要', (p) => p.review],
-    ...EVIDENCE.map((k) => [k, PROPOSED[k], (p) => p.evidence === k && p.status !== 'excluded']),
-    ['excluded', '除外', (p) => p.status === 'excluded'],
-  ];
-  if (!chips.some(([k]) => k === ui.proposal)) ui.proposal = 'all';
-  put(featureChips,
-    ...chips
-      .filter(([k, , test]) => k === 'all' || ps.some(test))
-      .map(([key, text, test]) =>
-        el(
-          'button',
-          {
-            'aria-pressed': String(ui.proposal === key),
-            onclick: () => {
-              ui.proposal = key;
-              limit.features = PAGE_ROWS;
-              fillProposals(model);
-            },
-          },
-          text,
-          span('count', num(ps.filter(test).length)),
-        ),
-      ),
-  );
-  const test = chips.find(([k]) => k === ui.proposal)[2];
-  const rows = ps.filter((p) => test(p) && (!q || [p.id, p.name].some((t) => String(t).toLowerCase().includes(q))));
-  put(featureRows,
-    div(
-      'tableWrap',
-      el(
-        'table',
-        { class: 'proposals' },
-        el('thead', null, el('tr', null, ['ID', '機能の案', '証拠', '入口', '状態'].map((t) => el('th', null, t)))),
-        el(
-          'tbody',
-          null,
-          rows.length
-            ? rows.slice(0, limit.features).map((p) =>
-                el(
-                  'tr',
-                  { class: p.status === 'excluded' ? 'excluded' : '' },
-                  el('td', { class: 'mono' }, p.id),
-                  el('td', null, bold(breakable(p.name)), p.reason ? div('mute', '除外の理由: ' + p.reason) : null),
-                  el('td', null, evidenceBadge(p.evidence)),
-                  el('td', { class: 'num' }, num(p.entries)),
-                  el('td', null, p.review ? badge('serious', '!', '確認が必要') : span(p.status === 'confirmed' ? 'ok' : 'mute', STATUS[p.status] || p.status)),
-                ),
-              )
-            : el('tr', null, el('td', { colspan: 5, class: 'mute' }, '条件に合う案はありません。')),
-        ),
-      ),
-    ),
-    pager('features', rows.length, fillProposals),
-  );
 }
 function fillFeatures(m) {
   const fs = m.features;

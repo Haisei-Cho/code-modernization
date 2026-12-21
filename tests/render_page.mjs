@@ -2,7 +2,7 @@
 // model (/api/model) and the parts a view asks for (/api/feature/<ID>, /api/map), as the server makes them.
 import fs from 'node:fs';
 const [, , jsPath] = process.argv;
-const { model, parts, withMap, discover, preparing, clicks } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const { model, parts, withMap, discover, preparing, clicks, review, replies = {} } = JSON.parse(fs.readFileSync(0, 'utf8'));
 class Node { constructor(t){this.nodeType=1;this.tag=t;this.children=[];this.attrs={};this.text='';this.style={};this.className='';this.value='';}
   append(...k){for(const x of k)this.children.push(typeof x==='string'?Object.assign(new Node('#text'),{text:x}):x)}
   replaceChildren(...k){this.children=[];this.append(...k)}
@@ -10,11 +10,17 @@ class Node { constructor(t){this.nodeType=1;this.tag=t;this.children=[];this.att
 const ids = {}; const doc = {getElementById:id=>ids[id]??=new Node(id),createElement:t=>new Node(t),createTextNode:t=>Object.assign(new Node('#text'),{text:t})};
 doc.createElementNS = (_,t)=>new Node(t);
 globalThis.document = doc;
+ids.stopServer = Object.assign(new Node('stopServer'), { dataset: { token: 'T0K' } });  // the page's token, as the server writes it
 globalThis.location = {hash:''};
 const asked = (globalThis.asked = []);  // the If-None-Match of each model request; after the first, the server says 304 (nothing changed)
 const fetched = (globalThis.fetched = []);  // the parts asked for
 let prepared = !preparing;  // with preparing, the first model request finds it still being built (503)
+const posts = (globalThis.posts = []);  // what the page sent: each answer with its token
 globalThis.fetch = async (url, opt) => {
+  if (opt?.method === 'POST') {
+    posts.push({ url, token: opt.headers['X-CM-Token'], body: JSON.parse(opt.body) });
+    return { status: 200, ok: true, text: async () => JSON.stringify((replies[url] || []).shift() || {}) };
+  }
   if (url === '/api/model' && !prepared) {
     prepared = true;
     return { status: 503, ok: false, text: async () => JSON.stringify({ error: 'ライブ画面のモデルを作成しています。しばらくお待ちください。' }) };
@@ -47,6 +53,31 @@ const driver = `
     find($('view'), n => n.tag === 'button' && n.textContent.startsWith('コードのみ')).onclick();
     out.chipped = $('view').textContent;
     out.navCount = $('navCount').textContent;
+    if (review) {
+      const later = async () => { for (let i = 0; i < 20; i++) await settle(); };  // the answer is sent and the model asked again
+      const labelled = (label) => find($('view'), (n) => n.attrs['aria-label'] === label);
+      const press = async (text) => { await find($('view'), (n) => n.tag === 'button' && n.textContent.startsWith(text)).onclick(); await later(); };
+      const fill = (label, value) => { const x = labelled(label); x.value = value; (x.oninput || x.onchange)(); };
+      const box = labelled('F-002 を選ぶ'); box.checked = true; box.onchange();
+      out.pickedButton = find($('view'), (n) => n.tag === 'button' && n.textContent.startsWith('選んだ案を確定')).textContent;
+      await press('選んだ案を確定');
+      out.listSaid = $('view').textContent;
+      out.proposal = await go('#feature/F-002');
+      fill('機能名', 'ログイン');
+      await press('名前を変更');
+      await press('除外する');  // without a reason
+      out.warned = $('view').textContent;
+      const entry = labelled('/logoff.do を選ぶ'); entry.checked = true; entry.onchange();
+      fill('入口の移し先', 'new');
+      fill('新しい機能の名前', 'ログオフ');
+      await press('選んだ入口を移す');
+      out.other = await go('#feature/F-003');
+      fill('まとめる先の案', 'F-002');
+      await press('この案をまとめる');
+      out.followed = location.hash;
+      out.posts = posts;
+      out.fetched = fetched;
+    }
     return out;
   }
   const search = input('search');
@@ -85,7 +116,7 @@ const driver = `
   out.fetched = fetched;
   return out;
 `;
-const views = await new Function('find', 'count', 'classes', 'withMap', 'discover', 'preparing', 'clicks', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes, withMap, discover, preparing, clicks);
+const views = await new Function('find', 'count', 'classes', 'withMap', 'discover', 'preparing', 'clicks', 'review', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes, withMap, discover, preparing, clicks, review);
 const out = {};
 for (const id of ['sys','goal','systems','seal','stamp','navCount','banner','runs']) out[id] = (ids[id]?.textContent) ?? null;
 console.log(JSON.stringify({...out,...views}, null, 1));
