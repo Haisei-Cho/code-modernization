@@ -14,7 +14,9 @@ Overridable calls (the hard part):
   how a base class's ``execute()`` reaches each subclass's ``doExecute()`` without tying all subclasses together.
 - ``x.m()`` on another object may run the declaration or any implementation below the static type of ``x``. All
   of them are linked when there are at most LIMIT; with more, only the declaration is, and the call is counted in
-  ``ambiguous`` (a dispatch table, not one call path).
+  ``ambiguous`` (a dispatch table, not one call path). When the static type is a class of the program that inherits
+  ``m`` from a superclass of the program, the declaration is that class's own ID for it (``OrderDao.java#find``, which
+  leads to ``AbstractDao.java#find``): the object is an ``OrderDao``, so its file (its constructor) is reached too.
 - The code of lambdas, accessors and local and anonymous classes is part of the method that holds or creates it.
 
 A class's static initializer and constructors run before its methods do, so the file links to them (``File.java`` ->
@@ -185,6 +187,14 @@ class Program:
             return self.symbol(d, name)
         return self.symbol(s, name)  # inherited code that calls methods of this object: resolved for the subclass
 
+    @staticmethod
+    def inherited(c: dict, found: tuple[dict, dict]) -> bool:
+        """Whether a ``c`` runs ``found``, a method of one of its superclasses, as code it inherits: then ``c`` has its
+        own ID for it (``edges``), which leads to that code."""
+        d, m = found
+        return (d is not c and not (c["flags"] | d["flags"]) & ACC_INTERFACE and not c["folded"]
+                and not m["flags"] & (ACC_STATIC | ACC_SYNTHETIC | ACC_ABSTRACT) and not m["name"].startswith("<"))
+
     def targets(self, s: dict, d: dict, call: tuple) -> list[str]:
         """What one call can run. ``d`` holds the code; ``s`` is the class of the object it runs for."""
         kind, owner, name, desc, line = call
@@ -202,9 +212,12 @@ class Program:
         out = [self.symbol(found[0], name)] if found else []
         if kind in ("static", "special"):  # static, super.m() and private: no overriding
             return out
+        inherited = found is not None and self.inherited(oc, found)
+        if inherited:  # the object is an oc: oc's own ID for the code it inherits, which leads to that code
+            out = [self.symbol(oc, name)]
         impls = sorted({r for t in self.subtypes(owner) for k in [self.classes[t]]
                         if not k["flags"] & (ACC_INTERFACE | ACC_ABSTRACT) and not k["folded"]
-                        for r in [self.run(k, name, desc)] if r})
+                        for r in [self.run(k, name, desc)] if r and not (inherited and r == self.symbol(found[0], name))})
         if len(impls) <= LIMIT:
             out += impls
         else:

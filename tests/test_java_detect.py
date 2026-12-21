@@ -356,6 +356,44 @@ public class Report {
     assert "受け手の型が分からずつないでいない呼び出しが 1 件あります（例: src/demo/Report.java:10 helper.getName）" in data["gaptext"]
 
 
+def test_a_call_on_a_subclass_reaches_the_subclass_then_the_code_it_inherits(tmp_path: Path):
+    """``orderDao.find()`` runs AbstractDao's code for an OrderDao: the map goes through OrderDao's own ID for it, so
+    OrderDao's file (and its constructor, which says which table) is reached. A call on the base type does not."""
+    root = tmp_path / "demo"
+    files = {
+        "AbstractDao.java": """package demo;
+public abstract class AbstractDao<T> {
+    private final String table;
+    protected AbstractDao(String table) { this.table = table; }
+    public T find(int id) { return null; }
+    public static void flush() { }
+}
+""",
+        "OrderDao.java": """package demo;
+public class OrderDao extends AbstractDao<Object> {
+    public OrderDao() { super(Tables.name("orders")); }
+}
+""",
+        "Tables.java": "package demo;\npublic class Tables { public static String name(String t) { return t; } }\n",
+        "Report.java": """package demo;
+public class Report {
+    void one(OrderDao orders) { orders.find(1); OrderDao.flush(); }
+    void any(AbstractDao<?> dao) { dao.find(1); }
+}
+""",
+    }
+    for name, text in files.items():
+        (root / "src/demo").mkdir(parents=True, exist_ok=True)
+        (root / "src/demo" / name).write_text(text, encoding="utf-8")
+    pairs = run(root)["pairs"]
+    report, order, base = "src/demo/Report.java", "src/demo/OrderDao.java", "src/demo/AbstractDao.java"
+    assert (report + "#one", order + "#find", "call") in pairs and (order + "#find", base + "#find", "call") in pairs
+    assert (report + "#one", base + "#find", "call") not in pairs
+    assert (report + "#one", base + "#flush", "call") in pairs  # a static method is not the object's
+    assert (order, order + "#OrderDao", "call") in pairs and (order + "#OrderDao", "src/demo/Tables.java#name", "call") in pairs
+    assert (report + "#any", base + "#find", "call") in pairs and (report + "#any", order + "#find", "call") not in pairs
+
+
 def test_without_tree_sitter_the_pack_runs_the_reader_through_uv(tmp_path: Path, monkeypatch):
     if shutil.which("uv") is None:
         pytest.skip("uv がありません")

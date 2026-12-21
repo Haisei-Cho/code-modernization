@@ -48,4 +48,4 @@ Java のパックは、Java のソースとクラスファイルから呼び出�
 
 - EL（`${order.name}`）が呼ぶ getter はつながない。式の型が分からないためである。
 - ページのスクリプトに書かれた遷移先（`pageContext.forward("x.jsp")`、`response.sendRedirect(...)`）は、依存関係にしない。
-- 自システムのクラスのオブジェクトで、基底クラスから継承したメソッドを呼ぶと（`providerPreferenceDao.find(...)` が `AbstractDao.find` を呼ぶなど）、基底クラスにだけつながり、そのクラス自身のファイルには届かない。JSP に限らない、呼び出しの地図の性質である。
+- 自システムのクラスのオブジェクトで、基底クラスから継承したメソッドを呼ぶと（`providerPreferenceDao.find(...)` が `AbstractDao.find` を呼ぶなど）、基底クラスにだけつながり、そのクラス自身のファイルには届かない。JSP に限らない、呼び出しの地図の性質である（ADR 0018 で直した）。
