@@ -289,6 +289,19 @@ def test_the_crawl_follows_get_links_only_and_skips_destructive_links_outside_a_
     assert "/delete.do?id=1" in crawl["skipped"] and out["skipped"] == 1
     assert {"action": "/order.do", "method": "POST"} in next(p for p in crawl["pages"] if p["title"] == "注文")["forms"]
     assert all("elsewhere" not in r for r in crawl["reached"])
+    assert not any("ログイン" in g for g in crawl["gaps"])
+
+
+def test_a_login_form_served_with_200_is_a_gap_of_the_crawl(struts_home: Home, systems):
+    old, _ = systems
+    old.routes[("GET", "/")] = (200, {"Content-Type": "text/html"}, '<html><title>top</title><form action="/login.do" method="post">'
+                                                                    '<input name="user"><input type="PASSWORD" name="pw"></form></html>')
+    spec = {"system": "s", "goal": "g", "components": [{"id": "old-web", "side": "legacy", "path": "legacy/orders", "stack": "Struts 1.3", "url": old.url}]}
+    struts_home.cm("init", "--file", "-", stdin=json.dumps(spec))
+    struts_home.cm("sources", "crawl")
+    crawl = struts_home.read("analysis/sources/crawl.json")
+    assert crawl["pages"][0]["login"] is True
+    assert any("ログインが必要な画面があります（ログインのフォーム: /）" in g for g in crawl["gaps"])
 
 
 def test_an_application_under_a_context_path_is_crawled_and_matched_without_that_path(struts_home: Home, systems):

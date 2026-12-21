@@ -288,11 +288,13 @@ def test_code_no_entry_reaches_is_listed_by_where_it_starts(detected: Home):
     unreached_code(detected)
     r = features.roots(features.graph(detected.root))
     starts = {x["file"].removeprefix("legacy/orders/"): x["starts"] for x in r["groups"]}
-    # OrderDao is called by both: it is not where anything starts
-    assert starts == {"src/app/NightlyJob.java": ["execute"], "tools/Dump.java": ["main"], "src/app/AuthFilter.java": ["doFilter"]}
-    assert r["unreachedEdges"] == 4 and r["open"] == []  # each leads to fewer edges than are worth asking about
+    # OrderDao is called by both: it is not where anything starts. The error page is a view no action forwards to.
+    assert starts == {"src/app/NightlyJob.java": ["execute"], "tools/Dump.java": ["main"], "src/app/AuthFilter.java": ["doFilter"],
+                      "pages/error.jsp": ["(ファイル全体)"]}
+    # each leads to fewer edges than are worth asking about; the page is asked about all the same
+    assert r["unreachedEdges"] == 4 and [x["file"] for x in r["open"]] == ["legacy/orders/pages/error.jsp"]
     out = detected.cm("features", "roots").json()
-    assert out["small"] == 3 and out["openFiles"] == 0
+    assert out["small"] == 3 and out["openFiles"] == 1 and out["openViews"] == 1
 
 
 def test_a_start_is_explained_reached_by_a_new_entry_or_by_an_interceptor(detected: Home, monkeypatch):
@@ -301,7 +303,7 @@ def test_a_start_is_explained_reached_by_a_new_entry_or_by_an_interceptor(detect
     monkeypatch.setattr(features, "ROOT_WEIGHT", 1)
     unreached_code(detected)
     assert {x["file"].rpartition("/")[2] for x in features.roots(features.graph(detected.root))["open"]} == {
-        "NightlyJob.java", "Dump.java", "AuthFilter.java"}
+        "NightlyJob.java", "Dump.java", "AuthFilter.java", "error.jsp"}
     report = {
         "entries": [{"id": "B-NIGHTLY", "name": "夜間バッチ", "module": "src/app/NightlyJob.java#execute", "path": "src/app/NightlyJob.java", "line": 2}],
         "interceptors": [{"id": "I-AUTH", "name": "認証フィルター", "module": "src/app/AuthFilter.java#doFilter",
@@ -310,11 +312,40 @@ def test_a_start_is_explained_reached_by_a_new_entry_or_by_an_interceptor(detect
     assert add_evidence(detected, report).code == 0
     g = features.graph(detected.root)
     r = features.roots(g)
-    assert r["open"] == [] and r["unreachedEdges"] == 1  # Dump's call, explained
-    assert [x["explained"]["kind"] for x in r["groups"]] == ["unused"]
+    assert r["views"] == [x["file"] for x in r["open"]] == ["legacy/orders/pages/error.jsp"]  # still asked about
+    assert r["unreachedEdges"] == 1  # Dump's call, explained
+    assert [x["explained"]["kind"] for x in r["groups"] if "explained" in x] == ["unused"]
     logon = next(i for i, e in g["entries"].items() if e["name"] == "/logon.do")
     assert "legacy/orders/src/app/AuthFilter.java#check" in features.closure(g, [logon])[0]  # every *.do goes through the filter
     assert "legacy/orders/src/app/AuthFilter.java#doFilter" not in features.closure(g, ["B-NIGHTLY"])[0]  # a job has no URL
+
+
+def test_a_view_no_entry_reaches_is_asked_about_whatever_its_weight(detected: Home):
+    """A page that can be opened directly, but that the pack did not make an entry because something names it: if no
+    entry reaches it, it is a missed screen or a dead page, though it has no code of its own to weigh."""
+    from cm import features
+
+    g = features.graph(detected.root)
+    # both pages are named by struts-config: the order page is the actions' view, the error page a global forward no action uses
+    assert {"legacy/orders/pages/order.jsp", "legacy/orders/pages/error.jsp"} <= set(g["views"])
+    detected.file("legacy/orders/admin/unlock.jsp", "<html>unlock</html>\n")
+    detected.file("legacy/orders/tools/report.xml", "<v>admin/unlock.jsp</v>\n")
+    view = {"module": "admin/unlock.jsp", "path": "admin/unlock.jsp", "line": 1, "name": "/admin/unlock.jsp", "namedIn": "tools/report.xml"}
+    assert add_evidence(detected, {"views": [view]}).json()["views"] == 1
+    r = features.roots(features.graph(detected.root))
+    assert r["views"] == ["legacy/orders/admin/unlock.jsp", "legacy/orders/pages/error.jsp"]
+    assert {(x["file"], x["weight"], x["views"]) for x in r["open"]} == {("legacy/orders/admin/unlock.jsp", 0, 1),
+                                                                         ("legacy/orders/pages/error.jsp", 0, 1)}
+    assert r["viewFolders"][0] == {"folder": "legacy/orders/admin", "files": 1, "examples": ["unlock.jsp"]}
+    out = detected.cm("features", "roots", "--folder", "legacy/orders/admin").json()
+    assert out["openViews"] == 2 and out["small"] == 0
+    assert out["files"] == [{"file": "legacy/orders/admin/unlock.jsp", "weight": 0, "starts": ["(ファイル全体)"], "views": 1,
+                             "namedIn": "legacy/orders/tools/report.xml"}]
+    assert detected.cm("features", "derive").code == 0
+    assert "直接開けるページ 2 件" in detected.cm("features", "check").out
+    dead = {"module": "admin/unlock.jsp", "kind": "unused", "reason": "どの画面からもリンクされていない", "path": "admin/unlock.jsp", "line": 1}
+    assert add_evidence(detected, {"explained": [dead]}).code == 0
+    assert features.roots(features.graph(detected.root))["views"] == ["legacy/orders/pages/error.jsp"]
 
 
 def test_an_explanation_needs_a_kind_and_a_reason(detected: Home):

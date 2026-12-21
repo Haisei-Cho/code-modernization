@@ -204,7 +204,7 @@ def main(root: Path) -> dict:
     by_fqn: dict[str, Source] = {}
     sources: list[Source] = []
     xmls: list[tuple[str, str]] = []
-    jsp_names: set[str] = set()  # file names of pages that code, configuration or an include names: views, not entries
+    named: list[tuple[str, bool, str]] = []  # (file, is a page, the page it names): views and parts, not entries
     scripts: list[tuple[str, str]] = []
     gaps: list[str] = []
     for p in files:
@@ -213,15 +213,15 @@ def main(root: Path) -> dict:
             s = Source(rel(p), text(p))
             sources.append(s)
             by_fqn.setdefault(s.fqn, s)
-            jsp_names |= {posixpath.basename(x) for x in re.findall(r'"([^"\s]*\.jspx?)\b', s.src)}
+            named += [(s.rel, False, x) for x in re.findall(r'"([^"\s]*\.jspx?)\b', s.src)]
         elif ext in (".xml", ".wsdd"):
             raw = text(p)
             xmls.append((rel(p), raw))
-            jsp_names |= {posixpath.basename(x) for x in re.findall(r"[\w\-./]+\.jspx?\b", raw)}
+            named += [(rel(p), False, x) for x in re.findall(r"[\w\-./]+\.jspx?\b", raw)]
         elif ext in (".jsp", ".jspf", ".jspx", ".inc", ".tag"):
-            jsp_names |= {posixpath.basename(ref) for pair in re.findall(
+            named += [(rel(p), True, ref) for pair in re.findall(
                 r"""<%@\s*include\s+file\s*=\s*["']([^"']+)|<jsp:(?:include|forward)\s[^>]*?page\s*=\s*["']([^"'?]+)""", text(p))
-                for ref in pair if ref}
+                for ref in pair if ref]
         elif ext in SCRIPTS or p.name.lower() in ("crontab",):
             scripts.append((rel(p), text(p)))
 
@@ -534,30 +534,59 @@ def main(root: Path) -> dict:
     roots = sorted({name.rsplit("WEB-INF/", 1)[0] for name, _, _ in webs if "WEB-INF/" in name}, key=len, reverse=True)
     for _, _, tree in webs:
         welcome |= {(w.text or "").strip() for w in tree.iter("welcome-file")}
-    pages = 0
+    openable = {}  # the pages a browser can request: component path -> (web root, path inside it)
     for path in sorted(known):
-        if not path.lower().endswith((".jsp", ".jspx")):
+        web = next((r for r in roots if path.startswith(r)), None) if path.lower().endswith((".jsp", ".jspx")) else None
+        if web is not None and not path[len(web):].upper().startswith(("WEB-INF/", "META-INF/")):
+            openable[path] = (web, path[len(web):])
+    by = views_named(named, roots, openable)
+    views = []
+    for path, (web, inner) in openable.items():
+        if path in by and posixpath.basename(inner) not in welcome:
+            views.append({"module": path, "path": path, "line": 1, "name": "/" + inner, "url": "/" + inner, "scope": web.rstrip("/"),
+                          "namedIn": by[path]})
             continue
-        web = next((r for r in roots if path.startswith(r)), None)
-        if web is None:
-            continue
-        inner = path[len(web):]
-        if inner.upper().startswith(("WEB-INF/", "META-INF/")):
-            continue
-        base = posixpath.basename(inner)
-        if base in jsp_names and base not in welcome:
-            continue
-        pages += 1
         entry("page", "/" + inner, path, path, 1, url="/" + inner, scope=web.rstrip("/"))
 
     stats = {k: sum(1 for e in entries if e["details"]["kind"] == k) for k in sorted({e["details"]["kind"] for e in entries})}
     stats["interceptors"] = len(interceptors)
+    stats["views"] = len(views)
     if not webs and not ejbs and not entries:
         gaps.append("web.xml・ejb-jar.xml・コンテナが呼ぶクラスが見つかりません。Java EE のプロジェクトかどうか確認してください。")
     seen = set()
     unique = [e for e in edges if not ((k := (e["from"], e["to"], e["kind"])) in seen or seen.add(k))]
-    return {"entries": entries, "interceptors": list({i["id"]: i for i in interceptors}.values()), "edges": unique,
+    return {"entries": entries, "interceptors": list({i["id"]: i for i in interceptors}.values()), "edges": unique, "views": views,
             "gaps": sorted(set(gaps)), "stats": stats}
+
+
+def views_named(named: list[tuple[str, bool, str]], roots: list[str], openable: dict[str, tuple[str, str]]) -> dict[str, str]:
+    """The pages something names, each with the first file that names it: views shown after processing and parts of
+    other pages, not entries. A name is matched by its path, the way it is resolved at run time: an include from the
+    folder of the page that writes it (or from the web root, with a leading ``/``); a path in code or configuration
+    from the web root or from any folder below it (a Struts module's paths start at the module), so ``/order/list.jsp``
+    names ``order/list.jsp`` and ``admin/order/list.jsp``, never ``other/list.jsp``. A path that names no page this
+    way is not a page's name: a build file or a tool's report lists the sources by their place in the project
+    (``src/main/webapp/x.jsp``), and that place is not a URL."""
+    tails: dict[str, list[str]] = {}  # every ending of a page's path inside its web root: x.jsp, order/x.jsp, ...
+    for path, (_, inner) in openable.items():
+        parts = inner.split("/")
+        for i in range(len(parts)):
+            tails.setdefault("/".join(parts[i:]), []).append(path)
+    found: dict[str, str] = {}
+    for src, from_page, ref in named:
+        ref = ref.strip()
+        if from_page:
+            web = next((r for r in roots if src.startswith(r)), None)
+            if ref.startswith("/"):
+                hits = [web + ref.lstrip("/")] if web is not None else []
+            else:
+                hits = [posixpath.normpath(posixpath.join(posixpath.dirname(src), ref))]
+        else:
+            hits = tails.get(re.sub(r"^(?:\.\.?/)+", "", ref).lstrip("/"), [])
+        for hit in hits:
+            if hit in openable:
+                found.setdefault(hit, src)
+    return found
 
 
 def _public(s: Source, method: str) -> bool:

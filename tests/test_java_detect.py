@@ -171,6 +171,27 @@ def test_with_the_struts_pack_every_entry_reaches_its_data(home: Home):
     assert "legacy/layered/src/app/OrderAction.java#cancel" not in modules
 
 
+def test_tests_are_explained_and_roots_does_not_ask_about_them(home: Home):
+    root = home.root / "legacy" / "layered"
+    shutil.copytree(FIXTURES / "struts1-layered", root)
+    tests = {"src/test/java/app/OrderDaoTest.java": "package app;\n\npublic class OrderDaoTest {\n"
+                                                    "    public void testList() { new OrderDao().findAll(); }\n}\n",
+             "tools/Check.java": "package tools;\n\nimport junit.framework.TestCase;\n\npublic class Check extends TestCase {\n"
+                                 "    public void testIt() { new app.OrderDao().findAll(); }\n}\n"}
+    for rel, text in tests.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    data = load_detect().main(root)
+    assert {(x.get("folder") or x["module"], x["line"]) for x in data["explained"]} == {("src/test/java", 1), ("tools/Check.java", 3)}
+    assert data["stats"]["tests"] == 2
+    spec = {"system": "layered", "goal": "g", "components": [{"id": "old", "side": "legacy", "path": "legacy/layered", "stack": "Struts 1.3"}]}
+    assert home.cm("init", "--file", "-", stdin=json.dumps(spec)).code == 0
+    assert home.cm("detect").code == 0
+    groups = {r["file"]: r for r in features.roots(features.graph(home.root))["groups"]}
+    for rel in tests:
+        assert groups["legacy/layered/" + rel]["explained"]["kind"] == "unused"
+
+
 def war_of(path: Path, files: dict[str, bytes]) -> Path:
     import zipfile
     with zipfile.ZipFile(path, "w") as z:

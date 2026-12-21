@@ -46,6 +46,7 @@ include-custom-instructions: false
 - 呼び出し元が見つかったなら `edges` に書きます（呼び出し元のファイルに名前が書かれていること。設定ファイルで結び付くなら、設定ファイルを間に挟みます）。
 - URL のパターンに合うすべてのリクエストの前後で動く処理（認証のフィルターなど）なら `interceptors` に書きます: `{"id": "I-1", "name": "認証チェック", "module": "src/web/AuthCheck.ext#run", "path": "src/web/AuthCheck.ext", "line": 12, "urls": ["/*"]}`。`urls` には、設定ファイルに書かれた URL のパターンを書きます（`/*`、`/admin/*`、`*.html`、`/login`）。
 - 本番で動かないコード（テスト、開発者が手で動かす道具、どこからも使われていないコード）なら `kind: "unused"`、動くけれども地図でたどれない呼び出し（テーブルや外部の設定から読んだクラス名で呼ぶ、など）なら `kind: "indirect"` として、`explained` に理由と根拠の行を書きます: `{"module": "tools/Dump.ext", "kind": "unused", "reason": "開発者が手で実行する調査用の道具（README に手順）", "path": "tools/README.md", "line": 3}`。フォルダ全体なら `module` の代わりに `"folder": "tools"` と書きます。
+- `views` の付いた起点は、直接開けるのに入口にならなかったページです（パックは、ほかのコードや設定に名前が出てくるページを、処理の結果として表示されるものとみなします）。メニューやほかの画面のリンクから開かれるなら `entries`、名前を挙げている処理（`roots` の `namedIn` が手がかり）から表示されるなら、その処理からの `edges`（`forward` か `render`）、どこからも開かれないなら `explained` の `unused` にします。
 
 判断できない起点は推測で分類せず、`gaps` に書きます。
 

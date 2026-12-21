@@ -60,6 +60,7 @@ def model(home: Path, active: list[dict] | None = None) -> dict:
                 "inventory": {"features": len(doc["features"]), "proposed": len(proposed), "review": len(review),
                            "problems": len(problems), "gaps": len(g["gaps"]),
                            "unreached": {"openFiles": len(roots["open"]), "openEdges": roots["openEdges"],
+                                         **({"openViews": len(roots["views"])} if roots["views"] else {}),
                                          "unreachedEdges": roots["unreachedEdges"]}},
                 "next": {"command": PREFIX + "modernize-discover", "reason": reason}}
     rows = []

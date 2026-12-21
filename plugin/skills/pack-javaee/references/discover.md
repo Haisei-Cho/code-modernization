@@ -12,7 +12,14 @@
 
 ### 直接開く JSP の判定
 
-JSP の名前（ファイル名）が、XML（struts-config、tiles など）・Java の文字列・JSP の include のどれかに出てくれば、画面の部品か、処理の結果として表示されるページとみなして入口にしない。名前が偶然同じ別の JSP も入口から外れるので、漏れは `cm features roots` か `cm sources crawl` の「実際の動作のみ」で確かめる。
+JSP のパスが、XML（struts-config、tiles など）・Java の文字列・JSP の include のどれかに出てくれば、画面の部品か、処理の結果として表示されるページとみなして入口にせず、`views` に書く（名前を挙げたファイルは `namedIn`）。パスは、実行時に解決されるとおりに照合する。
+
+- include は、そのページのフォルダから（先頭が `/` なら Web ルートから）。
+- 設定と Java の文字列は、Web ルートか、その下のフォルダから（Struts のモジュールでは、パスがモジュールから始まる）。`/order/list.jsp` は `order/list.jsp` と `admin/order/list.jsp` に当たり、`other/list.jsp` には当たらない。
+- ファイル名だけ（`list.jsp`）なら、どのフォルダの同じ名前にも当たる。
+- ビルドの設定やツールの報告にあるプロジェクト内の場所（`src/main/webapp/x.jsp`）は URL ではないので、照合しない。
+
+どの入口からも届かない view は、`cm features roots` の `viewFolders` に出る。メニューのリンクから開かれる画面なら入口、名前を挙げた処理から表示されるならその依存関係、どこからも開かれないなら `explained` にする。ログインが必要なシステムでは `cm sources crawl` がログイン画面で止まるので、巡回では確かめられない。
 
 ### 入口の確かめ方
 

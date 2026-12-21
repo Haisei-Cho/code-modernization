@@ -22,11 +22,14 @@ def graph(home: Path) -> dict:
     An interceptor (code the container runs around every request whose URL matches a pattern: a filter, a session
     listener) becomes a ``call`` edge from each entry it applies to, so its code belongs to those features.
     ``explained`` is code no entry reaches, with why: not run in production (a test, a tool, dead code), or run but
-    called in a way the map cannot follow (a class name read from a table). Keyed by module or folder."""
+    called in a way the map cannot follow (a class name read from a table). Keyed by module or folder. ``views`` is
+    what can be opened directly but is not an entry because something names it (a page shown after processing), keyed
+    by module: if nothing reaches one, it is a missed entry or dead, and ``roots`` asks about it."""
     entries: dict[str, dict] = {}
     rules: dict[str, dict] = {}
     interceptors: dict[str, dict] = {}
     explained: dict[str, dict] = {}
+    views: dict[str, dict] = {}
     edges: list[dict] = []
     gaps: list[str] = []
     seen: dict[tuple, dict] = {}
@@ -52,6 +55,8 @@ def graph(home: Path) -> dict:
             interceptors.setdefault(i["id"], {**i, "source": source})
         for x in data.get("explained", []):
             explained.setdefault(x.get("module") or x["folder"] + "/", {**x, "source": source})
+        for v in data.get("views", []):
+            views.setdefault(v["module"], {**v, "source": source})
         for e in data.get("edges", []):
             add(e["from"], e["to"], e["kind"], source)
         gaps += data.get("gaps", [])
@@ -72,7 +77,7 @@ def graph(home: Path) -> dict:
             if not i.get("scope") or app is None or app == i["scope"]:
                 add(e["module"], i["module"], "call", i["source"], interceptor=i["id"])
     return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps)), "rejected": rejected,
-            "interceptors": interceptors, "explained": explained}
+            "interceptors": interceptors, "explained": explained, "views": views}
 
 
 def _index(g: dict) -> tuple[dict, dict, dict, dict]:
@@ -285,21 +290,24 @@ def roots(g: dict) -> dict:
     API, a servlet no pack knew); so does code called in a way the map does not follow, and code nothing runs.
 
     A file is ``open`` until it is reached (an entry, an edge or an interceptor in the evidence) or explained; one whose
-    code leads to fewer than ``ROOT_WEIGHT`` edges (a setter a framework calls, say) is counted but not asked about.
-    ``partly``: other code of the same file is reached (an operation behind a URL a pack did not list, say)."""
+    code leads to fewer than ``ROOT_WEIGHT`` edges (a setter a framework calls, say) is counted but not asked about,
+    unless it leads to a view (``views``: it can be opened directly, so nothing reaching it is a missed entry or a dead
+    page, however little code it has). ``partly``: other code of the same file is reached (an operation behind a URL a
+    pack did not list, say)."""
     out, data, _, moves = _index(g)
     reached = set(closure(g, list(g["entries"]))[0])
     degree: dict[str, int] = {}
     for e in g["edges"]:
         degree[e["from"]] = degree.get(e["from"], 0) + 1
-    nodes = {n for n in (*out, *data, *moves) if n not in reached}
+    views = {v for v in g.get("views") or {} if v not in reached and not explanation(g, v)}
+    nodes = {n for n in (*out, *data, *moves, *views) if n not in reached}
     steps = lambda n: [s for s in _steps(g, n) if s in nodes]  # noqa: E731
     parts = _components(nodes, steps)
     part_of = {n: i for i, p in enumerate(parts) for n in p}
     fed = {part_of[s] for n in nodes for s in steps(n) if part_of[s] != part_of[n]}
     starts: dict[str, list[str]] = {}
     for i, p in enumerate(parts):
-        if i not in fed:
+        if i not in fed or views.intersection(p):  # a view is where a request can start, whatever else leads to it
             for n in p:
                 starts.setdefault(n.partition("#")[0], []).append(n)
     touched = {n.partition("#")[0] for n in reached}
@@ -315,13 +323,15 @@ def roots(g: dict) -> dict:
 
     groups = []
     for file, first in starts.items():
-        weight = sum(degree.get(n, 0) for n in spread(first))
+        ahead = spread(first)
+        weight = sum(degree.get(n, 0) for n in ahead)
+        shown = sum(1 for n in ahead if n in views)
         why = explanation(g, file) or (explanation(g, first[0]) if all(explanation(g, n) for n in first) else None)
         groups.append({"file": file, "weight": weight, "starts": sorted(n.partition("#")[2] or "(ファイル全体)" for n in first),
-                       **({"partly": True} if file in touched else {}),
+                       **({"views": shown} if shown else {}), **({"partly": True} if file in touched else {}),
                        **({"explained": {"kind": why["kind"], "reason": why["reason"]}} if why else {})})
     groups.sort(key=lambda r: (-r["weight"], r["file"]))
-    open_ = [r for r in groups if "explained" not in r and r["weight"] >= ROOT_WEIGHT]
+    open_ = [r for r in groups if "explained" not in r and (r["weight"] >= ROOT_WEIGHT or r.get("views"))]
     folders: dict[str, dict] = {}
     for r in open_:
         f = folders.setdefault(r["file"].rpartition("/")[0], {"files": 0, "weight": 0, "examples": []})
@@ -329,9 +339,16 @@ def roots(g: dict) -> dict:
         f["weight"] += r["weight"]
         if len(f["examples"]) < 3:
             f["examples"].append(r["file"].rpartition("/")[2])
+    pages: dict[str, dict] = {}  # the views no entry reaches, by their own folder
+    for v in sorted(views):
+        f = pages.setdefault(v.rpartition("/")[0], {"files": 0, "examples": []})
+        f["files"] += 1
+        if len(f["examples"]) < 3:
+            f["examples"].append(v.rpartition("/")[2])
     leads = spread(n for r in open_ for n in starts[r["file"]])
-    return {"groups": groups, "open": open_,
+    return {"groups": groups, "open": open_, "views": sorted(views),
             "folders": sorted(({"folder": k, **v} for k, v in folders.items()), key=lambda f: (-f["weight"], f["folder"])),
+            "viewFolders": sorted(({"folder": k, **v} for k, v in pages.items()), key=lambda f: (-f["files"], f["folder"])),
             "unreachedEdges": sum(degree.get(n, 0) for n in nodes), "openEdges": sum(degree.get(n, 0) for n in leads)}
 
 

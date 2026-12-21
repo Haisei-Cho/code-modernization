@@ -28,6 +28,10 @@
 | 解析できなかったソース | クラスファイルがなく、tree-sitter も uv もない | `python -m pip install tree-sitter tree-sitter-java` を `cm` の Python に入れるか、uv を入れて `cm detect` をやり直す |
 | ソースと一致しないクラスファイル | 配布済みのビルドが古い、または別のブランチ | ソースのバージョンと、配布されているバージョンが同じかを人に確認する |
 
+### テストのコード
+
+`src/test/java` のフォルダ（Maven・Gradle の決まり）と、それ以外で JUnit・TestNG を import しているソースは、本番で動かないコードとして `explained`（`unused`）に書く。`cm features roots` には出ない。テストを別の場所に置き、テストのフレームワークも import しない道具がある場合は、agent が `explained` で説明する。
+
 ### 言語サーバー（任意）
 
 jdtls（Eclipse の Java 言語サーバー。実行には Java 21 以上が必要）を Copilot CLI の LSP に登録すると、legacy-analyst が `gaps` の箇所で定義と参照をたどれる。パックの解析には使わないので、なくてもよい。あるかどうかは `cm doctor` の `jdtls` の行に出る。登録の方法は Copilot CLI のドキュメント（LSP の設定）に従う。プラグインには登録しない（使えない環境で毎回起動に失敗するため）。

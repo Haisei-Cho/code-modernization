@@ -235,6 +235,8 @@ def _detect(home, a):
         count["entries"] += len(result["entries"])
         count["edges"] += len(result["edges"])
         count["rejected"] += len(result["rejected"])
+        if result.get("views"):
+            count["views"] = count.get("views", 0) + len(result["views"])
         gaps += result["gaps"]
         if result.get("stats"):
             stats[f"{pack['id']}:{cid}"] = result["stats"]
@@ -252,7 +254,7 @@ def _evidence(home, a):
     save(inside(home, EVIDENCE / f"agent-{uuid.uuid4().hex[:10]}.json"), result)
     refresh(home)
     out({"entries": len(result["entries"]), "edges": len(result["edges"]), "rules": len(result["rules"]),
-         **{k: len(result[k]) for k in ("interceptors", "explained") if result[k]}, "gaps": result["gaps"],
+         **{k: len(result[k]) for k in ("interceptors", "explained", "views") if result[k]}, "gaps": result["gaps"],
          "rejected": result["rejected"], "map": features.health(features.graph(home))})
 
 
@@ -332,7 +334,9 @@ def _features(home, a):
         r = features.roots(g)
         if r["open"]:
             print(f"入口から届かず、説明もないコードがあります: ファイル {len(r['open'])} 件、依存関係 {r['openEdges']} 件"
-                  f"（入口から届かない依存関係 {r['unreachedEdges']} 件のうち）。漏れた入口かもしれません: cm features roots")
+                  f"（入口から届かない依存関係 {r['unreachedEdges']} 件のうち）"
+                  + (f"。そのうち直接開けるページ {len(r['views'])} 件" if r["views"] else "")
+                  + "。漏れた入口かもしれません: cm features roots")
         return 0
     if a.op == "confirm":
         problems = features.check(home, doc, g)
@@ -381,20 +385,28 @@ def _features(home, a):
 def _roots(g: dict, a) -> None:
     r = features.roots(g)
     summary = {"unreachedEdges": r["unreachedEdges"], "openEdges": r["openEdges"], "openFiles": len(r["open"]),
+               **({"openViews": len(r["views"])} if r["views"] else {}),
                "explainedFiles": sum(1 for x in r["groups"] if "explained" in x),
-               "small": sum(1 for x in r["groups"] if "explained" not in x and x["weight"] < features.ROOT_WEIGHT)}
+               "small": sum(1 for x in r["groups"] if "explained" not in x and x["weight"] < features.ROOT_WEIGHT and not x.get("views"))}
     if a.folder:
         folder = a.folder.replace("\\", "/").strip("/")
-        files = [x for x in r["groups"] if x["file"].startswith(folder + "/") or x["file"] == folder]
+        views = set(r["views"])
+        files = sorted((x for x in r["groups"] if x["file"].startswith(folder + "/") or x["file"] == folder),
+                       key=lambda x: not x.get("views"))  # the pages first: each may be a missed entry, whatever its weight
         require(files, f"そのフォルダに、入口から届かないコードはありません: {a.folder}")
         rows = [{"file": x["file"], "weight": x["weight"], "starts": x["starts"][:5] + ([f"ほか {len(x['starts']) - 5} 件"] if len(x["starts"]) > 5 else []),
-                 **{k: x[k] for k in ("partly", "explained") if k in x}} for x in files]
+                 **{k: x[k] for k in ("views", "partly", "explained") if k in x},
+                 **({"namedIn": g["views"][x["file"]]["namedIn"]} if x["file"] in views and g["views"][x["file"]].get("namedIn") else {})}
+                for x in files]
         out({**summary, "folder": folder, "files": rows if a.all else rows[:SHOWN],
              **({"more": len(rows) - SHOWN} if len(rows) > SHOWN and not a.all else {})})
         return
-    rows = r["folders"]
-    out({**summary, "folders": rows if a.all else rows[:SHOWN], **({"more": len(rows) - SHOWN} if len(rows) > SHOWN and not a.all else {}),
-         "next": "cm features roots --folder <folder> でファイルごとの起点。入口なら entries、呼び出し元があれば edges、"
+    rows, pages = r["folders"], r["viewFolders"]
+    out({**summary, **({"viewFolders": pages if a.all else pages[:SHOWN]} if pages else {}),
+         "folders": rows if a.all else rows[:SHOWN], **({"more": len(rows) - SHOWN} if len(rows) > SHOWN and not a.all else {}),
+         "next": ("viewFolders は、直接開けるのにどの入口からも届かないページです（重みが小さくても漏れた画面の可能性が高いので先に調べる）。"
+                  if pages else "")
+                 + "cm features roots --folder <folder> でファイルごとの起点。入口なら entries、呼び出し元があれば edges、"
                  "動かないコードや地図でたどれない呼び出しなら explained を証拠として登録してください。"})
 
 
