@@ -348,6 +348,30 @@ def test_a_view_no_entry_reaches_is_asked_about_whatever_its_weight(detected: Ho
     assert features.roots(features.graph(detected.root))["views"] == ["legacy/orders/pages/error.jsp"]
 
 
+def test_an_id_for_inherited_code_is_not_a_root_of_its_own():
+    """OrderDao's IDs for what it inherits from Dao have no code of their own: one nothing unreached calls is left out,
+    and the inherited code is counted where it is written; one that unreached code calls is part of that code's root."""
+    from cm import features
+
+    def calls(src: str, dst: str, kind: str = "call") -> dict:
+        return {"from": src, "to": dst, "kind": kind}
+
+    many = lambda src, name: [calls(src, f"db:{name}{i}", "write") for i in range(12)]  # noqa: E731
+    edges = [calls("app/Web.java#show", "app/OrderDao.java#find"),
+             calls("app/OrderDao.java#find", "app/Dao.java#find", "inherit"), calls("app/Dao.java#find", "db:orders", "read"),
+             calls("app/OrderDao.java#persist", "app/Dao.java#persist", "inherit"), *many("app/Dao.java#persist", "p"),
+             calls("app/OrderDao.java#flush", "app/Dao.java#flush", "inherit"), *many("app/Dao.java#flush", "f"),
+             *many("app/OrderDao.java#own", "o"),
+             calls("app/Old.java#run", "app/OrderDao.java#persist")]
+    g = {"entries": {"E-1": {"module": "app/Web.java#show", "name": "/show"}}, "edges": edges, "views": {}, "explained": {}}
+    r = features.roots(g)
+    starts = {x["file"]: x["starts"] for x in r["groups"]}
+    assert starts == {"app/OrderDao.java": ["own"], "app/Dao.java": ["flush"], "app/Old.java": ["run"]}
+    weight = {x["file"]: x["weight"] for x in r["groups"]}
+    assert weight["app/Old.java"] == 1 + 1 + 12  # through OrderDao's ID to the code it inherits
+    assert "app/OrderDao.java#find" in features.closure(g, ["E-1"])[0] and "app/Dao.java#find" in features.closure(g, ["E-1"])[0]
+
+
 def test_an_explanation_needs_a_kind_and_a_reason(detected: Home):
     for bad in ({"module": "src/app/OrderAction.java", "kind": "unused", "path": "src/app/OrderAction.java", "line": 1},
                 {"module": "src/app/OrderAction.java", "kind": "boring", "reason": "x", "path": "src/app/OrderAction.java", "line": 1},

@@ -48,7 +48,7 @@ def test_the_committed_class_files_agree_with_their_sources(app: dict):
 
 def test_a_base_class_method_runs_each_subclass_s_own_overrides_and_no_other_s(app: dict):
     pairs = app["pairs"]
-    assert (web("OrderAction.java#execute"), web("BaseAction.java#execute"), "call") in pairs
+    assert (web("OrderAction.java#execute"), web("BaseAction.java#execute"), "inherit") in pairs  # its own ID for the code it inherits
     assert (web("OrderAction.java#execute"), web("OrderAction.java#doExecute"), "call") in pairs
     assert (web("OrderAction.java#check"), web("OrderAction.java#permission"), "call") in pairs  # through a private method
     assert (web("ListAction.java#check"), web("BaseAction.java#permission"), "call") in pairs   # not overridden
@@ -387,11 +387,30 @@ public class Report {
         (root / "src/demo" / name).write_text(text, encoding="utf-8")
     pairs = run(root)["pairs"]
     report, order, base = "src/demo/Report.java", "src/demo/OrderDao.java", "src/demo/AbstractDao.java"
-    assert (report + "#one", order + "#find", "call") in pairs and (order + "#find", base + "#find", "call") in pairs
+    assert (report + "#one", order + "#find", "call") in pairs and (order + "#find", base + "#find", "inherit") in pairs
     assert (report + "#one", base + "#find", "call") not in pairs
     assert (report + "#one", base + "#flush", "call") in pairs  # a static method is not the object's
     assert (order, order + "#OrderDao", "call") in pairs and (order + "#OrderDao", "src/demo/Tables.java#name", "call") in pairs
     assert (report + "#any", base + "#find", "call") in pairs and (report + "#any", order + "#find", "call") not in pairs
+
+
+def test_code_many_call_through_subclasses_is_a_hotspot_where_it_is_written(home: Home):
+    root = home.root / "legacy" / "demo" / "src" / "demo"
+    root.mkdir(parents=True)
+    (root / "AbstractDao.java").write_text("package demo;\npublic abstract class AbstractDao {\n"
+                                           "    public Object find(int id) { return null; }\n}\n", encoding="utf-8")
+    for name in ("OrderDao", "ItemDao", "UserDao", "PayDao"):  # each has its own ID for find, to the same code
+        (root / f"{name}.java").write_text(f"package demo;\npublic class {name} extends AbstractDao {{ }}\n", encoding="utf-8")
+    (root / "Report.java").write_text("package demo;\npublic class Report {\n    void a(OrderDao d) { d.find(1); }\n"
+                                      "    void b(OrderDao d) { d.find(2); }\n}\n", encoding="utf-8")
+    spec = {"system": "demo", "goal": "g", "components": [{"id": "old", "side": "legacy", "path": "legacy/demo", "stack": "Java"}]}
+    assert home.cm("init", "--file", "-", stdin=json.dumps(spec)).code == 0
+    assert home.cm("detect").code == 0
+    hotspots = {h["module"]: h["dependents"] for h in home.cm("assess").json()["hotspots"]}
+    base = "legacy/demo/src/demo/AbstractDao.java"
+    assert hotspots[base + "#find"] == 2  # its two callers, not the four classes that inherit it
+    assert hotspots[base + "#AbstractDao"] == 4  # each constructor calls super()
+    assert not any(m.endswith("Dao.java#find") and not m.startswith(base) for m in hotspots)
 
 
 def test_without_tree_sitter_the_pack_runs_the_reader_through_uv(tmp_path: Path, monkeypatch):

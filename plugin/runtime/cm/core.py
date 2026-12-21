@@ -22,7 +22,7 @@ ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # not here: they are real source directories in many systems, and skipping them hides code silently.
 SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".idea", ".vscode", ".modernize"}
 RESOURCE_PREFIXES = ("db:", "file:", "queue:", "service:")
-EDGE_KINDS = {"call", "dispatch", "render", "include", "forward", "read", "write"}
+EDGE_KINDS = {"call", "dispatch", "render", "include", "forward", "inherit", "read", "write"}
 DATA_KINDS = ("read", "write")  # edges to a data resource; every other kind goes from module to module
 
 

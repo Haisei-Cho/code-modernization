@@ -10,7 +10,8 @@ that name that take that many arguments. Node IDs follow the map's rules: ``File
 Overridable calls (the hard part):
 
 - ``this.m()`` is resolved in the class of the object. A method a class inherits from a class of the program gets
-  its own ID in the subclass (``Sub.java#m``), whose calls on ``this`` are resolved again for the subclass. This is
+  its own ID in the subclass (``Sub.java#m``), whose calls on ``this`` are resolved again for the subclass. Its edge to
+  the code it inherits is ``inherit`` (``call`` when the subclass writes a method of that name too: the ID is shared). This is
   how a base class's ``execute()`` reaches each subclass's ``doExecute()`` without tying all subclasses together.
 - ``x.m()`` on another object may run the declaration or any implementation below the static type of ``x``. All
   of them are linked when there are at most LIMIT; with more, only the declaration is, and the call is counted in
@@ -257,12 +258,13 @@ class Program:
                     found = self.find(c["name"], m["name"], m["desc"], interfaces=False)
                     if found is None or found[0] is not a:  # overridden below a
                         continue
-                    sym = self.symbol(c, m["name"])
-                    out.add((sym, self.symbol(a, m["name"]), "call"))
+                    sym, code = self.symbol(c, m["name"]), self.symbol(a, m["name"])
+                    own = any(n == m["name"] for n, _ in c["methods"])  # an overload c writes shares the ID
+                    out.add((sym, code, "call" if own else "inherit"))
                     for call in self.expand(a, m)[0]:
                         if self.is_this(a, call):
                             found = self.run(c, call[2], call[3])
-                            if found:
+                            if found and found != code:  # an overload of the same code: already there
                                 out.add((sym, found, "call"))
                 a = self.classes.get(a["super"])
         has_edges = {f for f, _, _ in out}
