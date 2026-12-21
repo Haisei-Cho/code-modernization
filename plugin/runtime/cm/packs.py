@@ -336,16 +336,18 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
     memo: dict = {}
     texts: dict[str, str] = {}
     out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "interceptors": [], "explained": [],
-           "gaps": [], "rejected": []}
+           "views": [], "gaps": [], "rejected": []}
     gaps = data.get("gaps", [])
     require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
     out["gaps"] = gaps
     if isinstance(data.get("stats"), dict):  # what the detector read and how (shown, never judged)
         out["stats"] = data["stats"]
-    for kind in ("entries", "rules", "interceptors", "explained"):
+    for kind in ("entries", "rules", "interceptors", "explained", "views"):
         for item in data.get(kind, []):
             require(isinstance(item, dict) and isinstance(item.get("path"), str), f"{kind} の形式が不正です。")
-            if kind == "explained":  # code no entry reaches, and why that is so: a file, a symbol, or a whole folder
+            if kind == "views":  # can be opened directly, but something names it: not an entry unless nothing reaches it
+                require(isinstance(item.get("module"), str) and item["module"], "views には module が必要です。")
+            elif kind == "explained":  # code no entry reaches, and why that is so: a file, a symbol, or a whole folder
                 require(item.get("kind") in EXPLAINED and isinstance(item.get("reason"), str) and item["reason"].strip()
                         and isinstance(item.get("module") or item.get("folder"), str),
                         f"explained には module（または folder）、kind（{' / '.join(EXPLAINED)}）、reason が必要です。")
@@ -361,9 +363,12 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
             length = len(file.read_bytes().splitlines())
             require(type(item.get("line")) is int and 1 <= item["line"] <= max(length, 1), f"{item['path']} の行番号が範囲外です（1〜{length}）。")
             fixed: dict = {"path": f"{prefix}/{item['path']}", "component": comp["id"]}
-            if kind in ("entries", "interceptors") and item.get("scope") is not None:  # the folder of the application it belongs to
+            if kind == "views" and isinstance(item.get("namedIn"), str):
+                fixed["namedIn"] = f"{prefix}/{item['namedIn']}"
+            if kind in ("entries", "interceptors", "views") and item.get("scope") is not None:  # the folder of the application it belongs to
                 scope = str(item["scope"]).replace("\\", "/").strip("/")
-                require(inside(home, f"{prefix}/{scope}" if scope else prefix).is_dir(), f"{item['id']}: scope {item['scope']!r} のフォルダがありません。")
+                require(inside(home, f"{prefix}/{scope}" if scope else prefix).is_dir(),
+                        f"{item.get('id') or item['module']}: scope {item['scope']!r} のフォルダがありません。")
                 fixed["scope"] = f"{prefix}/{scope}" if scope else prefix
             if kind == "explained" and not item.get("module"):
                 folder = item["folder"].replace("\\", "/").strip("/")

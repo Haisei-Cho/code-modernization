@@ -458,7 +458,37 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
                     f"（例: {', '.join(sites[:3])}）。その先は地図にありません。")
     stats["classes"] = len(classes)
     gaps += command_switches(sources, edges)
-    return {"entries": [], "edges": [{"from": f, "to": t, "kind": k} for f, t, k in edges], "rules": [], "gaps": gaps, "stats": stats}
+    explained = test_code(sources)
+    stats["tests"] = sum(1 for rel in sources.files if any(_covers(x, rel) for x in explained))
+    return {"entries": [], "edges": [{"from": f, "to": t, "kind": k} for f, t, k in edges], "rules": [], "explained": explained,
+            "gaps": gaps, "stats": stats}
+
+
+TEST_FOLDER = "src/test/java"  # where Maven and Gradle keep the test sources
+TEST_IMPORT = re.compile(r"^[ \t]*import\s+(?:static\s+)?(?:org\.junit|junit\.framework|org\.testng)\.", re.M)
+
+
+def test_code(sources: "Sources") -> list[dict]:
+    """The tests: code no entry reaches because the build runs it, never production. Said as ``explained``, so that
+    ``cm features roots`` does not ask about them: the test folders of the build's layout, and any other source that
+    imports a test framework (an Ant project keeps its tests where it likes)."""
+    folders: dict[str, str] = {}  # folder -> the first source in it, where the evidence points
+    files: list[dict] = []
+    for rel in sorted(sources.files):
+        at = rel.find(TEST_FOLDER + "/")
+        if at == 0 or (at > 0 and rel[at - 1] == "/"):
+            folders.setdefault(rel[:at + len(TEST_FOLDER)], rel)
+            continue
+        m = TEST_IMPORT.search(sources.files[rel]["text"])
+        if m:
+            files.append({"module": rel, "kind": "unused", "path": rel, "line": sources.files[rel]["text"].count("\n", 0, m.start()) + 1,
+                          "reason": "テストのコード（テストのフレームワークを import している）。本番では動かない"})
+    return [{"folder": f, "kind": "unused", "path": first, "line": 1,
+             "reason": f"テストのソース（ビルドの決まりで {TEST_FOLDER} に置くもの）。本番では動かない"} for f, first in folders.items()] + files
+
+
+def _covers(item: dict, rel: str) -> bool:
+    return rel == item.get("module") or ("folder" in item and rel.startswith(item["folder"] + "/"))
 
 
 SWITCH = re.compile(r"\bswitch\s*\(\s*(\w+)\s*\.\s*(get\w*)\s*\(\s*\)\s*\)\s*\{")

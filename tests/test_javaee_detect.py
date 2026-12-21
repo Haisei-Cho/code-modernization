@@ -87,8 +87,15 @@ FILES = {
     "web/result.jsp": "<html>result</html>\n",
     "web/parts/header.jspf": "<b>h</b>\n",
     "web/order.jsp": "<html>shown after the action</html>\n",
-    "web/WEB-INF/struts-config.xml": "<struts-config><action path=\"/order\" forward=\"/order.jsp\"/></struts-config>\n",
+    "web/WEB-INF/struts-config.xml": "<struts-config><action path=\"/order\" forward=\"/order.jsp\"/>"
+                                     "<action path=\"/m/show\" forward=\"/view.jsp\"/>"
+                                     "<action path=\"/edit\" forward=\"/sub/edit.jsp\"/></struts-config>\n",
     "web/WEB-INF/views/hidden.jsp": "<html>never requested directly</html>\n",
+    "web/m/view.jsp": "<html>the view of a Struts module: its paths start at the module</html>\n",
+    "web/sub/edit.jsp": "<html>the view of /edit</html>\n",
+    "web/other/edit.jsp": "<html>another page with the same name</html>\n",
+    "web/admin/unlock.jsp": "<html>opened from a menu</html>\n",
+    "tools/check-report.xml": "<report><v>src/web/admin/unlock.jsp:12 new Vector()</v><v>/web/other/edit.jsp</v></report>\n",
 }
 
 
@@ -159,7 +166,25 @@ def test_jobs_and_the_batches_a_script_starts_are_entries_and_other_main_methods
 
 def test_pages_requested_directly_are_entries_and_views_and_parts_are_not(found: dict):
     pages = sorted(e["name"] for e in found["entries"] if e["details"]["kind"] == "page")
-    assert pages == ["/index.jsp", "/search.jsp"]  # result.jsp is included, order.jsp is the action's view, hidden.jsp is in WEB-INF
+    # result.jsp is included, order.jsp and sub/edit.jsp are actions' views, m/view.jsp the module's view, hidden.jsp is in WEB-INF;
+    # only a tool's report names unlock.jsp, and other/edit.jsp has the name of a view, not its path
+    assert pages == ["/admin/unlock.jsp", "/index.jsp", "/other/edit.jsp", "/search.jsp"]
+    struts = "web/WEB-INF/struts-config.xml"
+    assert {v["name"]: v["namedIn"] for v in found["views"]} == {
+        "/m/view.jsp": struts, "/order.jsp": struts, "/sub/edit.jsp": struts, "/result.jsp": "web/search.jsp"}
+    assert found["stats"]["views"] == 4
+
+
+def test_a_page_is_a_view_only_where_its_path_is_named():
+    named = load_detector().views_named
+    openable = {"web/a/x.jsp": ("web/", "a/x.jsp"), "web/b/x.jsp": ("web/", "b/x.jsp"), "web/y.jsp": ("web/", "y.jsp")}
+    assert named([("web/a/list.jsp", True, "x.jsp")], ["web/"], openable) == {"web/a/x.jsp": "web/a/list.jsp"}  # from its folder
+    assert named([("web/b/list.jsp", True, "/y.jsp")], ["web/"], openable) == {"web/y.jsp": "web/b/list.jsp"}   # from the web root
+    assert named([("src/A.java", False, "../b/x.jsp")], ["web/"], openable) == {"web/b/x.jsp": "src/A.java"}
+    assert set(named([("src/A.java", False, "x.jsp")], ["web/"], openable)) == {"web/a/x.jsp", "web/b/x.jsp"}  # a bare name: anywhere
+    assert set(named([("cfg.xml", False, "/y.jsp")], ["web/"], openable)) == {"web/y.jsp"}
+    assert set(named([("cfg.xml", False, "/x.jsp")], ["web/"], openable)) == {"web/a/x.jsp", "web/b/x.jsp"}  # below a module
+    assert named([("pom.xml", False, "web/a/x.jsp"), ("pom.xml", False, "src/main/webapp/y.jsp")], ["web/"], openable) == {}
 
 
 def test_braces_in_strings_and_annotations_do_not_hide_methods(found: dict):

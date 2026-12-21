@@ -149,6 +149,7 @@ class Links(HTMLParser):
         self.links: list[str] = []
         self.forms: list[dict] = []
         self.title = ""
+        self.password = False  # a password field: a login form, whatever the status code of the page
         self._in_title = False
 
     def handle_starttag(self, tag, attrs):
@@ -159,6 +160,8 @@ class Links(HTMLParser):
             self.links.append(a["src"])
         elif tag == "form":
             self.forms.append({"action": a.get("action") or "", "method": (a.get("method") or "GET").upper()})
+        elif tag == "input" and (a.get("type") or "").lower() == "password":
+            self.password = True
         elif tag == "title":
             self._in_title = True
 
@@ -242,12 +245,17 @@ def crawl(home: Path, cfg: dict, comp_id: str | None = None, limit: int = 200) -
             links = [x for x in (_local(base, url, h, rules) for h in parser.links) if x]
             forms = [{"action": _local(base, url, f["action"], rules) or path, "method": f["method"]} for f in parser.forms]
             reached |= set(links) | {f["action"] for f in forms} | {path}
-            pages.append({"path": path, "status": status, "title": parser.title, "links": len(links), "forms": forms})
+            pages.append({"path": path, "status": status, "title": parser.title, "links": len(links), "forms": forms,
+                          **({"login": True} if parser.password else {})})
             queue.extend(x for x in links if x not in seen)
     if queue:
         gaps.append(f"{limit} 画面で巡回を打ち切りました（未巡回 {len(set(queue) - seen)} 件）。--limit で上限を増やせます。")
-    if any(p["status"] in (401, 403) or (p["status"] and 300 <= p["status"] < 400) for p in pages):
-        gaps.append("ログインが必要な画面があります。ログイン後にしか到達できない機能は巡回できていません。")
+    # a login is asked for by a status (401 / 403, or a redirect to the login page) or by a page that shows a login form
+    # with 200, as many systems do at their top page
+    login = [p["path"] for p in pages if p.get("login")]
+    if login or any(p["status"] in (401, 403) or (p["status"] and 300 <= p["status"] < 400) for p in pages):
+        gaps.append("ログインが必要な画面があります" + (f"（ログインのフォーム: {', '.join(login[:3])}）" if login else "")
+                    + "。ログイン後にしか到達できない機能は巡回できていません。")
     if skipped:
         gaps.append(f"テスト環境（testOnly）ではないため、更新を伴う可能性があるリンク {len(skipped)} 件はたどっていません。")
     result = {"component": comp["id"], "base": base, "pages": pages, "reached": sorted(reached), "skipped": skipped, "gaps": gaps}
