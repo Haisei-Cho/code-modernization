@@ -182,11 +182,16 @@ function drawDetail(m) {
     );
     return;
   }
+  // what it is made of and its diagrams, as at G2: they are what the person confirmed
+  const about = part('/api/proposal/' + encodeURIComponent(row.id));
+  const made = about && !about.error ? { ...about, status: 'confirmed' } : null;
   // the summary's row is the newest state; the details (and the reasons of each proof check) come with the feature
   const f = { ...full, ...row, detail_ext: full.detail_ext, entries: full.entries, proof: full.proof };
   const d = f.detail_ext;
   put($('view'),
-    div('crumbs', el('a', { href: '#features' }, '機能'), ' › ', f.id),
+    made?.area
+      ? div('crumbs', el('a', { href: '#areas' }, '業務機能構成表'), ' › ', el('a', { href: areaHref(made.area.key) }, made.areaName || made.area.key), ' › ', f.id)
+      : div('crumbs', el('a', { href: '#features' }, '機能'), ' › ', f.id),
     div(
       'pageHead',
       div(
@@ -216,7 +221,8 @@ function drawDetail(m) {
           div('command', el('code', null, f.command), copyBtn(f.command)),
         )
       : null,
-    ...(['baseline', 'migrate'].includes(f.stage) ? [dependencyCard(f), detailBody(f)] : [detailBody(f), dependencyCard(f)]),
+    ...(made ? [placeCard(made), partsCard(made)] : []),
+    ...(['baseline', 'migrate'].includes(f.stage) ? [made && diagramsCards(made), dependencyCard(f), detailBody(f)] : [detailBody(f), made && diagramsCards(made), dependencyCard(f)]).flat(),
   );
 }
 function detailBody(f) {

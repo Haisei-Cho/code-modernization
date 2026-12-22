@@ -512,8 +512,8 @@ class Snapshot:
     def __init__(self, model: dict, home: Path | None = None) -> None:
         self.home = home
         self.version = model.get("version")
-        self.proposed = bool(model.get("proposals"))
-        self.inventory: tuple[dict, dict] | None = None  # the graph and the inventory, read when a proposal is first asked for
+        self.listed = bool(model.get("proposals") or model.get("features"))  # there is an inventory, before G2 or after it
+        self.inventory: tuple[dict, dict] | None = None  # the graph and the inventory, read when a view first needs them
         self.context: views.Context | None = None  # what the 業務 views need, worked out when one is first asked for
         self.review = set(model.get("review") or [])
         self.lock = threading.Lock()
@@ -571,7 +571,7 @@ class Snapshot:
     def proposal(self, fid: str) -> bytes | None:
         key = "proposal:" + fid
         if key not in self.parts:
-            if self.home is None or not self.proposed:
+            if self.home is None or not self.listed:
                 return None
             self._read()
             detail = proposal_detail(*self.inventory[:2], fid, *self.inventory[2:])
@@ -587,7 +587,7 @@ class Snapshot:
         """The 業務 view of the inventory (``views.overview``): the tree, the 業務機能構成表, the CRUD図, the 業務関連図
         and the 共通部品一覧 draw from it."""
         if "areas" not in self.parts:
-            if self.home is None or not self.proposed:
+            if self.home is None or not self.listed:
                 return None
             self._read()
             self.parts["areas"] = _bytes({**views.overview(self.context, self.review), "version": self.version})

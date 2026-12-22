@@ -481,7 +481,7 @@ button.whyChip {padding:2px 8px; margin-right:6px} button.whyChip .byBadge {curs
 .progressCell {display:inline-flex; gap:8px; align-items:center; white-space:nowrap}
 .progressCell .meter {display:inline-block; width:70px}
 .progressCell .meter i {background:var(--good)}
-table.structure td {padding:6px 10px}
+table.structure td {padding:6px 10px} table.structure td.fname {min-width:240px}
 table.structure td.rs {background:var(--sunken); font-weight:600; border-right:1px solid var(--hair); white-space:nowrap}
 .tbl {display:inline-flex; gap:3px; align-items:center; margin-right:8px; font:12px var(--mono); white-space:nowrap}
 .against small {color:var(--warn-ink)}

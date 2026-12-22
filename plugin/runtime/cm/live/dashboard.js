@@ -82,7 +82,7 @@ function el(tag, props, ...kids) {
   return e;
 }
 // replaceChildren would draw a null or false as the text "null" / "false": the parts a view leaves out are dropped
-const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((x) => x != null && x !== false));
+const put = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter((x) => x != null && x !== false));
 const div = (cls, ...kids) => el('div', { class: cls }, ...kids);
 const span = (cls, ...kids) => el('span', { class: cls }, ...kids);
 const small = (...kids) => el('small', null, ...kids);

@@ -28,8 +28,10 @@ function overview() {
 }
 const byBadge = (by, why) => el('span', { class: 'byBadge by-' + by, title: (BY_HINT[by] || '') + (why ? '\n' + why : '') }, BY[by] || by);
 const areaHref = (key, sub) => '#area/' + encodeURIComponent(key) + (sub != null ? '/' + encodeURIComponent(sub) : '');
+// once confirmed, how far its migration is
+const stageOf = (f) => model?.features.find((r) => r.id === f.id);
 const statusDot = (f) =>
-  f.status === 'confirmed' ? span('ok', '確定') : f.status === 'excluded' ? span('mute', '除外') : f.review ? badge('serious', '!', '確認') : span('mute', '案');
+  f.status === 'confirmed' ? (stageOf(f) ? stageChip(stageOf(f)) : span('ok', '確定')) : f.status === 'excluded' ? span('mute', '除外') : f.review ? badge('serious', '!', '確認') : span('mute', '案');
 
 // A line of the tree. Its ▸ opens and closes it where it is; the rest of the line (the name, the numbers) goes to its
 // page, and on that page opens and closes it too. What the person opened stays so across the refreshes.
@@ -229,9 +231,9 @@ function structure(d, a, feats, sub) {
     const fs = groups.get(s);
     fs.forEach((f, i) => rows.push(el('tr', null,
       i === 0 ? el('td', { class: 'rs', rowspan: fs.length }, s || '（中分類なし）', small(' ' + fs.length)) : null,
-      el('td', null, pick(f)),
+      el('td', null, f.status === 'proposed' ? pick(f) : null),
       el('td', { class: 'mono' }, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.id)),
-      el('td', null, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.name), f.parts ? el('small', { title: 'この機能に含まれる操作と画面' }, `　＋${f.parts}`) : null, f.usedBy ? el('small', { title: 'ほかの業務からも開かれます' }, `　${f.usedBy} 業務も使用`) : null),
+      el('td', { class: 'fname' }, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.name), f.parts ? el('small', { title: 'この機能に含まれる操作と画面' }, `　＋${f.parts}`) : null, f.usedBy ? el('small', { title: 'ほかの業務からも開かれます' }, `　${f.usedBy} 業務も使用`) : null),
       el('td', null, statusDot(f)),
       el('td', null, byBadge(f.by, f.why), f.against ? span('against', ' ', badge('warn', '!', '別の手がかり'), small(' ' + f.against.join('、'))) : null),
       el('td', { class: 'num' }, num(f.entries)),
@@ -244,7 +246,7 @@ function structure(d, a, feats, sub) {
   const typed = el('input', { type: 'text', placeholder: 'または新しい業務の名前', 'aria-label': '新しい業務の名前' });
   const settled = proposed.filter((f) => f.settled);
   return div('stack',
-    div('toolbar',
+    proposed.length ? div('toolbar',
       el('button', { class: 'primary', disabled: !picked.length || areaUi.busy || null,
         onclick: () => sendArea('confirm', { ids: picked }, (r) => `確定しました: ${(r.confirmed || []).length} 件。確認が必要な案は残り ${(r.needsReview || []).length} 件です。`) },
         `選んだ機能を確定（${picked.length} 件）`),
@@ -258,7 +260,7 @@ function structure(d, a, feats, sub) {
         const to = typed.value.trim() || areaUi.moveTo;
         if (!to) return;
         sendArea('areas', { move: [{ ids: picked, area: to }] }, (r) => `${(r.moved || []).length} 件を「${areaData.lookup.name(to)}」へ移しました。`);
-      } }, '選んだ機能を移す')),
+      } }, '選んだ機能を移す')) : null,
     div('tableWrap', el('table', { class: 'structure' },
       el('thead', null, el('tr', null, ['中分類', '', '機能ID', '機能（小分類）', '状態', '業務の根拠', '入口', '書くデータ'].map((t) => el('th', null, t)))),
       el('tbody', null, rows))),

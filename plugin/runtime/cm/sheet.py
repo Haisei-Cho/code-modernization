@@ -269,5 +269,5 @@ def apply(home: Path, path: Path) -> dict:
         out["confirmed"] = features.confirm(doc, sorted({holder[i] for i in todo["confirm"]}), False)
     if any(todo.values()):
         features.save_doc(home, doc)
-    out["needsReview"] = [f["id"] for f in features.pending_review(doc)]
+    out |= features.left(doc)
     return out

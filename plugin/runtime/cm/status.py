@@ -52,9 +52,11 @@ def model(home: Path, active: list[dict] | None = None) -> dict:
     problems = features.check(home, doc, g)
     review = features.pending_review(doc)
     proposed = [f for f in doc["features"] if f["status"] == "proposed"]
+    unused = sum(1 for f in proposed if f.get("unused"))
     if problems or proposed:
         reason = (f"機能一覧に問題があります（{len(problems)} 件）: {problems[0]}" if problems
-                  else f"確認が必要な機能が {len(review)} 件、未確定の機能が {len(proposed)} 件あります（確認ポイント G2）。")
+                  else f"確認が必要な機能が {len(review) - unused} 件、未確定の機能が {len(proposed) - unused} 件あります"
+                       + (f"。ほかに未使用の候補が {unused} 件あります" if unused else "") + "（確認ポイント G2）。")
         roots = features.roots(g)
         return {**base, "phase": "discover", "gaps": g["gaps"], "review": [f["id"] for f in review], "problems": problems,
                 "inventory": {"features": len(doc["features"]), "proposed": len(proposed), "review": len(review),

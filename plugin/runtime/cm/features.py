@@ -771,17 +771,26 @@ def pending_review(doc: dict) -> list[dict]:
     return [f for f in doc["features"] if f["status"] == "proposed" and not settled(f)]
 
 
-def confirm(doc: dict, ids: list[str] | None, auto: bool) -> list[str]:
+def left(doc: dict) -> dict:
+    """What still needs a person: the proposals to look at, and apart from them the candidates for unused, which are not
+    confirmed with the rest: a person says of those that they are used, or excludes them."""
+    waiting = pending_review(doc)
+    unused = [f["id"] for f in waiting if f.get("unused")]
+    return {"needsReview": [f["id"] for f in waiting if not f.get("unused")], **({"unused": unused} if unused else {})}
+
+
+def confirm(doc: dict, ids: list[str] | None, auto: bool, everything: bool = False) -> list[str]:
+    """``everything``: all that is proposed but the candidates for unused, which are confirmed by their ID only."""
     done = []
     for f in doc["features"]:
-        if f["status"] == "proposed" and ((auto and settled(f)) or (ids and f["id"] in ids)):
+        if f["status"] == "proposed" and ((auto and settled(f)) or (ids and f["id"] in ids) or (everything and not f.get("unused"))):
             f["status"] = "confirmed"
             f.pop("unused", None)  # a person says it is used
             done.append(f["id"])
     return done
 
 
-def confirm_saved(home: Path, ids: list[str] | None, auto: bool = False) -> dict:
+def confirm_saved(home: Path, ids: list[str] | None, auto: bool = False, everything: bool = False) -> dict:
     """``cm features confirm`` and the live page's 確定: only an inventory without problems is confirmed (every entry
     claimed or excluded with a reason). An ID that is not in the inventory is refused; one already decided is left as
     it is. Saved; returns what was confirmed and what still needs a person."""
@@ -791,9 +800,9 @@ def confirm_saved(home: Path, ids: list[str] | None, auto: bool = False) -> dict
     require(not unknown, f"機能が見つかりません: {'、'.join(unknown[:5])}")
     problems = check(home, doc, g)
     require(not problems, "機能一覧に問題があるため確定できません: " + (problems[0] if problems else ""))
-    done = confirm(doc, ids, auto)
+    done = confirm(doc, ids, auto, everything)
     save_doc(home, doc)
-    return {"confirmed": done, "needsReview": [f["id"] for f in pending_review(doc)]}
+    return {"confirmed": done, **left(doc)}
 
 
 def areas_saved(home: Path, spec: dict | None = None) -> dict:

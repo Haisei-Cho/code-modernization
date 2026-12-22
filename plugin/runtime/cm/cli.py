@@ -53,7 +53,7 @@ def parser() -> argparse.ArgumentParser:
     ft.add_argument("--auto", action="store_true", help="confirm every proposed feature backed by document, code and running system")
     ft.add_argument("--ids", nargs="*", help="confirm these features")
     ft.add_argument("--id", help="show / brief: this feature only")
-    ft.add_argument("--all", action="store_true", help=f"show / order: every feature (default: the first {SHOWN})")
+    ft.add_argument("--all", action="store_true", help=f"show / order: every feature (default: the first {SHOWN}); confirm: every proposal but the candidates for unused")
     ft.add_argument("--by", choices=features.BY, default="folder", help="groups: entries by the folder of their code or the first segment of their URL")
     ft.add_argument("--key", help="groups: the entries of this group only")
     ft.add_argument("--folder", help="roots: the files of this folder (and the folders in it) only")
@@ -351,7 +351,8 @@ def _features(home, a):
         out(done)
         return 0
     if a.op == "confirm":
-        done = features.confirm_saved(home, a.ids, a.auto)
+        require(a.ids or a.auto or a.all, "--auto（根拠がそろった案）、--ids（指定した案）、--all（未使用の候補を除くすべて）のどれかを指定してください。")
+        done = features.confirm_saved(home, a.ids, a.auto, a.all)
         refresh(home)
         out(done)
         return 0
@@ -398,7 +399,7 @@ def _features(home, a):
     rest = len(doc["features"]) - len(chosen)
     if a.json:
         out({"features": rows, "shared": {m: ids for m, ids in shared.items() if m in mine},
-             "needsReview": [f["id"] for f in features.pending_review(doc)], **({"more": rest} if rest else {})})
+             **features.left(doc), **({"more": rest} if rest else {})})
     else:
         lines = []
         for r in rows:

@@ -95,8 +95,9 @@ def with_map(agent: bool = False) -> dict:
 def test_a_feature_shows_its_files_by_layer_and_the_pages_share_them(tmp_path: Path):
     drawn = render(tmp_path, with_map())
     assert "読み込んでいます" in drawn["loading"] and "second" in drawn["loading"]  # the summary's row, until the rest comes
-    # each part is asked for once for this model: the detail when shown, the map once for both the files and the data
-    assert drawn["fetched"] == ["/api/feature/F-002", "/api/map"]
+    # each part is asked for once for this model: what the feature is made of and its detail when shown, the map once
+    # for both the files and the data
+    assert drawn["fetched"] == ["/api/feature/F-002", "/api/proposal/F-002", "/api/map"]
     assert "2 ファイル" in drawn["features"] and "共有 1 · データ 1" in drawn["features"]
     detail = drawn["detail"]
     for text in ("Edit.java", "Shared.java", "db:ORDERS", "F-001", "端数処理", "new/price", "order/price", "/entry", "入口", "1 段先"):
@@ -345,3 +346,33 @@ def test_the_page_shows_what_a_feature_is_made_of_and_the_unused_screens_apart(t
         assert text in seen["#feature/" + made["id"]], text
     assert "未使用の候補" in seen["#feature/" + old["id"]] and "ほかのコードにありません" in seen["#feature/" + old["id"]]
     assert "bill/old.jsp" in seen["#features|未使用の候補"] and "bill/list.jsp" not in seen["#features|未使用の候補"]
+
+
+def test_a_confirmed_feature_keeps_its_place_its_parts_and_its_diagrams_and_its_業務_shows_how_far_it_is(tmp_path: Path):
+    from cm import areas, merge, views
+    from test_areas import page, system
+
+    g, doc = system(page("bill/list.jsp", guard="_billing"), page("bill/detail.jsp"), page("rx/a.jsp", guard="_rx"))
+    g |= {"rules": {}, "modules": {}, "opens": [{"module": "bill/list.jsp", "url": "/bill/detail.jsp?id=", "path": "bill/list.jsp", "line": 4}]}
+    areas.assign(g, doc)
+    merge.together(g, doc)
+    for f in doc["features"]:
+        f["status"] = "confirmed"
+    ctx = views.Context(g, doc)
+    f = doc["features"][0]
+    detail = dashboard.proposal_detail(g, doc, f["id"]) | {"area": f["area"], "parts": f["parts"], "areaName": "billing", "version": "v1",
+                                                           "flow": views.flow(ctx, f["id"]), "code": views.code(ctx, f["id"])}
+    model = with_map()
+    assert [r["id"] for r in model["features"]] == ["F-001", "F-002"] == [x["id"] for x in doc["features"]]
+    drawn = render(tmp_path, model, visits=["#areas", "#area/_billing", "#crud", "#feature/F-001"],
+                   parts={"/api/areas": views.overview(ctx) | {"version": "v1"}, "/api/proposal/F-001": detail})
+    seen = drawn["visits"]
+    assert "2 機能を 2 業務に分けました" in seen["#areas"] and "読み込めませんでした" not in seen["#crud"]
+    assert "bill/list.jsp" in seen["#area/_billing"] and "選んだ機能を確定" not in seen["#area/_billing"]  # nothing left to answer
+    stage = {"baseline": "ベースライン待ち", "migrate": "実装待ち", "verify": "比較待ち", "decide": "差異の判断待ち", "done": "検収済み"}[model["features"][0]["stage"]]
+    assert stage in seen["#area/_billing"]
+    for text in ("業務での位置", "この機能に含まれるもの", "bill/detail.jsp", "画面遷移図", "プログラム構成図"):
+        assert text in seen["#feature/F-001"], text
+    assert "別の機能にする" not in seen["#feature/F-001"]  # a confirmed feature does not change
+    buttons = seen["#feature/F-001"].split("入口ごとに見る: ", 1)[1].split("図を", 1)[0]  # up to the diagram itself
+    assert buttons.startswith("すべて") and "list.jsp" in buttons and "detail.jsp" in buttons  # a button for each entry

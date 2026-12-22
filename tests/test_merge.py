@@ -280,3 +280,27 @@ def test_the_features_of_a_project_come_out_put_together_the_same_when_worked_ou
     before = {f["id"]: (f["area"], f.get("sub")) for f in doc["features"]}
     assert home.cm("features", "areas").code == 0
     assert {f["id"]: (f["area"], f.get("sub")) for f in home.read("analysis/features.json")["features"]} == before
+
+
+def test_the_業務_pages_stay_when_every_feature_is_confirmed_and_all_does_not_mean_the_unused_candidates(home: Home):
+    from cm import dashboard
+
+    for rel, text in PAGES.items():
+        home.file("old/web/" + rel, text)
+    spec = {"system": "s", "goal": "g", "documents": [], "components": [{"id": "c", "side": "legacy", "path": "old", "stack": "Java EE"}]}
+    assert home.cm("init", "--file", "-", stdin=json.dumps(spec)).code == 0
+    assert home.cm("detect").code == 0 and home.cm("features", "derive").code == 0
+    assert home.cm("features", "confirm").code == 2  # what to confirm is said
+    rows = home.read("analysis/features.json")["features"]
+    unused = [f["id"] for f in rows if "unused" in f]
+    done = home.cm("features", "confirm", "--all").json()
+    assert unused and done["unused"] == unused and done["needsReview"] == [] and set(done["confirmed"]) == {f["id"] for f in rows} - set(unused)
+    assert f"ほかに未使用の候補が {len(unused)} 件あります" in home.cm("status").out
+    assert home.cm("features", "confirm", "--ids", *unused).json() == {"confirmed": unused, "needsReview": []}  # a person says they are used
+
+    snapshot = dashboard.Snapshot(dashboard.build_model(home.root), home.root)
+    shown = json.loads(snapshot.areas())
+    assert snapshot.rows and {f["status"] for f in shown["features"]} == {"confirmed"} and sum(a["features"] for a in shown["areas"]) == len(rows)
+    made = next(f for f in rows if f.get("parts"))
+    detail = json.loads(snapshot.proposal(made["id"]))
+    assert detail["parts"] == made["parts"] and detail["area"] and detail["flow"]
