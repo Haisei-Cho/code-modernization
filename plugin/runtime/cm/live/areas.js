@@ -8,11 +8,12 @@ const BY_HINT = {
   menu: 'メニューの見出しから',
   folder: 'URL やファイルのフォルダから（同じフォルダの機能の多くがこの業務）',
   tables: '使うテーブルから（そのテーブルを書く機能の多くがこの業務）',
-  common: '3 つ以上の業務から開かれる画面',
+  common: '3 つ以上の業務から開かれ、自分の権限やメニューを持たない画面',
   given: '人が指定した業務',
   none: 'フォルダのほかに手がかりがありません',
 };
-const areaUi = { tab: 'list', relation: '遷移', table: '', moveTo: '', picked: new Set(), said: '', failed: false, busy: false, renaming: false };
+const areaUi = { tab: 'list', relation: '遷移', table: '', moveTo: '', picked: new Set(), said: '', failed: false, busy: false, renaming: false,
+  by: '', opened: new Map(), scroll: 0, reveal: true, unused: false, unusedPicked: new Set() };
 let areaData = null; // the overview of the current model version, with its lookups
 
 function overview() {
@@ -30,28 +31,55 @@ const areaHref = (key, sub) => '#area/' + encodeURIComponent(key) + (sub != null
 const statusDot = (f) =>
   f.status === 'confirmed' ? span('ok', '確定') : f.status === 'excluded' ? span('mute', '除外') : f.review ? badge('serious', '!', '確認') : span('mute', '案');
 
+// A line of the tree. Its ▸ opens and closes it where it is; the rest of the line (the name, the numbers) goes to its
+// page, and on that page opens and closes it too. What the person opened stays so across the refreshes.
+function branch(id, href, here, byDefault, line, inside) {
+  const open = areaUi.opened.get(id) ?? byDefault;
+  const press = (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // the link opens in another tab
+    e.preventDefault();
+    if (e.target.className !== 'twist' && location.hash !== href) {
+      areaUi.opened.delete(id); // the page opens its own line
+      location.hash = href;
+      return;
+    }
+    areaUi.opened.set(id, !open);
+    render();
+  };
+  return el('details', { open },
+    el('summary', { class: here ? 'sel' : '', onclick: press }, el('span', { class: 'twist', title: open ? '閉じる' : '開く' }, open ? '▾' : '▸'), line),
+    open ? inside() : null);
+}
 // the tree: 大分類 ▸ 中分類 ▸ 機能, always beside the 業務 pages
 function areaTree(d, key, sub, fid) {
-  return el('nav', { class: 'tree', 'aria-label': '業務の階層' },
+  const subOf = fid ? areaData.feats.get(fid)?.sub || '' : null;
+  return el('nav', { id: 'areaTree', class: 'tree', 'aria-label': '業務の階層', onscroll: (e) => (areaUi.scroll = e.target.scrollTop) },
     el('a', { class: 'leaf top' + (key == null ? ' sel' : ''), href: '#areas' }, '業務の一覧', span('count', d.areas.length + ' 業務')),
-    d.areas.map((a) => {
-      const open = a.key === key;
-      const details = el('details', open ? { open: true } : null,
-        el('summary', { class: open && sub == null && !fid ? 'sel' : '' },
-          el('a', { href: areaHref(a.key) }, a.name), span('count', a.review ? badge('serious', '!', a.review) : null, ' ' + num(a.features))),
-        open
-          ? a.subs.map((s) => {
-              const fs = d.features.filter((f) => f.area === a.key && (f.sub || '') === s.key);
-              const here = sub === s.key;
-              return el('details', here || a.subs.length === 1 || fid ? { open: true } : null,
-                el('summary', { class: here && !fid ? 'sel' : '' }, el('a', { href: areaHref(a.key, s.key) }, s.key || '（中分類なし）'), span('count', num(s.features))),
-                fs.slice(0, 200).map((f) => el('a', { class: 'leaf' + (f.id === fid ? ' sel' : ''), href: '#feature/' + encodeURIComponent(f.id), title: f.id + ' ' + f.name },
-                  span('mono mute', f.id), ' ', f.name)),
-                fs.length > 200 ? small('ほか ' + (fs.length - 200) + ' 件（業務機能構成表に一覧）') : null);
-            })
-          : null);
-      return details;
-    }));
+    d.areas.map((a) =>
+      branch(a.key, areaHref(a.key), a.key === key && sub == null && !fid, a.key === key,
+        [el('a', { href: areaHref(a.key) }, a.name), span('count', a.review ? badge('serious', '!', a.review) : null, ' ' + num(a.features))],
+        () => a.subs.map((s) => {
+          const fs = d.features.filter((f) => f.area === a.key && (f.sub || '') === s.key && !f.unused);
+          const here = a.key === key && sub === s.key;
+          return branch(a.key + '/' + s.key, areaHref(a.key, s.key), here && !fid, here || a.subs.length === 1 || (a.key === key && subOf === s.key),
+            [el('a', { href: areaHref(a.key, s.key) }, s.key || '（中分類なし）'), span('count', num(s.features))],
+            () => [
+              fs.slice(0, 200).map((f) => el('a', { class: 'leaf' + (f.id === fid ? ' sel' : ''), href: '#feature/' + encodeURIComponent(f.id), title: f.id + ' ' + f.name },
+                span('mono mute', f.id), ' ', f.name)),
+              fs.length > 200 ? small('ほか ' + (fs.length - 200) + ' 件（業務機能構成表に一覧）') : null,
+            ]);
+        }))));
+}
+// the tree is drawn again with the page: put it back where the person scrolled it, and after going to another page
+// show the line of that page
+function settleTree() {
+  const tree = $('areaTree');
+  if (!tree) return;
+  tree.scrollTop = areaUi.scroll;
+  const here = areaUi.reveal && tree.querySelector?.('.sel');
+  if (here && (here.offsetTop < tree.scrollTop || here.offsetTop + here.offsetHeight > tree.scrollTop + tree.clientHeight))
+    tree.scrollTop = here.offsetTop - tree.clientHeight / 3;
+  areaUi.reveal = false;
 }
 const withTree = (d, key, sub, fid, ...body) => div('split', areaTree(d, key, sub, fid), div('stack', ...body));
 
@@ -89,10 +117,12 @@ async function sendArea(op, body, done) {
 function drawAreas(m) {
   const d = overview();
   if (!d || d.error) return put($('view'), pageHead('業務機能構成表'), d ? unread('業務機能構成表', d) : loading('業務機能構成表'));
-  const total = d.features.length;
+  const listed = d.features.filter((f) => !f.unused);
+  const total = listed.length;
   const placed = {};
-  for (const f of d.features) placed[f.by] = (placed[f.by] || 0) + 1;
-  const rows = d.areas.map((a) =>
+  for (const f of listed) placed[f.by] = (placed[f.by] || 0) + 1;
+  const shown = d.areas.filter((a) => !areaUi.by || a.why.some(([k]) => k === areaUi.by));
+  const rows = shown.map((a) =>
     el('tr', { class: 'pick', onclick: () => (location.hash = areaHref(a.key)) },
       el('td', null, el('a', { href: areaHref(a.key) }, bold(a.name)), a.name !== a.key ? small('　' + a.key) : null),
       el('td', null, byBadge(a.by)),
@@ -106,12 +136,44 @@ function drawAreas(m) {
     withTree(d, null, null, null,
       card('推定のしかた', null,
         el('p', null, `${num(total)} 機能を ${d.areas.length} 業務に分けました: `,
-          Object.entries(placed).sort((a, b) => b[1] - a[1]).map(([k, n]) => span('whyChip', byBadge(k), ' ', num(n), ' ')), ),
-        el('p', { class: 'why' }, '「手がかりなし」の機能は「未分類」にまとめています（中分類はフォルダ）。3 つ以上の業務から開かれる画面は「共通」です。業務の名前は業務を開いて変えられます（機能一覧の Excel でも直せます）。')),
-      card('業務の一覧', d.areas.length + ' 業務',
+          Object.entries(placed).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
+            el('button', { class: 'whyChip', 'aria-pressed': String(areaUi.by === k), title: 'この手がかりで決めた機能がある業務だけを表示',
+              onclick: () => { areaUi.by = areaUi.by === k ? '' : k; render(); } }, byBadge(k), ' ', num(n)))),
+        el('p', { class: 'why' }, '「手がかりなし」の機能は「未分類」にまとめています（中分類はフォルダ）。3 つ以上の業務から開かれ、自分の権限やメニューを持たない画面は「共通」です。業務の名前は業務を開いて変えられます（機能一覧の Excel でも直せます）。')),
+      card('業務の一覧', areaUi.by ? `${BY[areaUi.by]} で決めた機能がある ${shown.length} 業務（全 ${d.areas.length} 業務）` : d.areas.length + ' 業務',
         div('tableWrap', el('table', { class: 'areas' },
           el('thead', null, el('tr', null, ['業務（大分類）', '推定の根拠', '機能', '中分類', '確認が必要', '確定', '機能ごとの根拠'].map((t) => el('th', null, t)))),
-          el('tbody', null, rows))))));
+          el('tbody', null, rows)))),
+      unusedCard(d)));
+}
+// the screens nothing in the code opens or names: apart from the list, to be excluded (or kept) by a person
+const UNUSED_REASON = '使われていない（開くリンクも名前も、ほかのコードにない）';
+function unusedCard(d) {
+  const all = d.features.filter((f) => f.unused);
+  if (!all.length) return null;
+  const picked = all.filter((f) => areaUi.unusedPicked.has(f.id));
+  const toggle = (ids, on) => { ids.forEach((id) => (on ? areaUi.unusedPicked.add(id) : areaUi.unusedPicked.delete(id))); render(); };
+  const box = (label, ids, on) => el('input', { type: 'checkbox', 'aria-label': label, checked: on || null, onchange: (e) => toggle(ids, e.target.checked) });
+  return card('未使用の候補', num(all.length) + ' 件 · 上の機能の数に入っていません',
+    el('p', { class: 'why' }, '開くリンクも、画面の名前も、ほかのコードに見つからない画面です。古い版や作りかけの画面が多い一方、ブックマークや外部のシステムから開く画面のこともあります。使っていなければ除外し、使っていれば確定してください。'),
+    el('button', { onclick: () => { areaUi.unused = !areaUi.unused; render(); } }, areaUi.unused ? '一覧を閉じる' : '一覧を開く'),
+    areaUi.unused
+      ? [areaSaid(),
+         div('toolbar',
+           el('button', { disabled: !picked.length || areaUi.busy || null,
+             onclick: () => sendArea('group', { exclude: picked.map((f) => ({ entries: f.ids, reason: UNUSED_REASON })) }, (r) => { areaUi.unusedPicked.clear(); return `除外しました: ${(r.made || []).length} 件。`; }) },
+             `選んだ画面を除外する（${picked.length} 件）`),
+           el('button', { disabled: !picked.length || areaUi.busy || null,
+             onclick: () => sendArea('confirm', { ids: picked.map((f) => f.id) }, (r) => { areaUi.unusedPicked.clear(); return `使っている機能として確定しました: ${(r.confirmed || []).length} 件。`; }) }, '使っている（確定する）')),
+         div('tableWrap', el('table', null,
+           el('thead', null, el('tr', null, el('th', null, box('未使用の候補をすべて選ぶ', all.map((f) => f.id), picked.length === all.length)), ['機能ID', '画面', '入口', '業務'].map((t) => el('th', null, t)))),
+           el('tbody', null, all.map((f) => el('tr', null,
+             el('td', null, box(f.id + ' を選ぶ', [f.id], areaUi.unusedPicked.has(f.id))),
+             el('td', { class: 'mono' }, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.id)),
+             el('td', null, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.name)),
+             el('td', { class: 'mono' }, breakable(f.url || '')),
+             el('td', null, f.areaName || f.area))))))]
+      : null);
 }
 const bar = (done, all) =>
   span('progressCell', el('span', { class: 'meter' }, el('i', { style: `width:${all ? Math.round((100 * done) / all) : 0}%` })), ' ' + num(done) + ' / ' + num(all));
@@ -122,7 +184,7 @@ function drawArea(m, key, sub) {
   if (!d || d.error) return put($('view'), pageHead('業務'), d ? unread('業務', d) : loading('業務'));
   const a = d.areas.find((x) => x.key === key);
   if (!a) return put($('view'), pageHead('業務'), withTree(d, null, null, null, card('業務', null, el('p', null, 'この業務はありません: ' + key))));
-  const feats = d.features.filter((f) => f.area === key && (sub == null || (f.sub || '') === sub));
+  const feats = d.features.filter((f) => f.area === key && !f.unused && (sub == null || (f.sub || '') === sub));
   const open = (fid) => (location.hash = '#feature/' + encodeURIComponent(fid));
   const openArea = (k) => (location.hash = areaHref(k));
   const tabs = [['list', '業務機能構成表'], ['graph', '機能関連図'], ['crud', 'CRUD図']];
@@ -135,7 +197,7 @@ function drawArea(m, key, sub) {
   } else body = structure(d, a, feats, sub);
   const head = pageHead(
     (sub != null ? a.name + ' ▸ ' + (sub || '（中分類なし）') : a.name),
-    `${BY[a.by] || a.by}から推定した業務です（${BY_HINT[a.by] || ''}）。機能 ${num(feats.length)} 件` + (a.review ? `、確認が必要 ${a.review} 件` : '') + '。',
+    `${BY[a.by] || a.by}から推定した業務です（${BY_HINT[a.by] || ''}）。機能 ${num(feats.length)} 件` + (a.review ? `、確認が必要 ${a.review} 件` : '') + '。' + (a.unused ? `ほかに未使用の候補 ${a.unused} 件（業務の一覧の下にまとめています）。` : ''),
     areaUi.renaming ? renameForm(a) : el('button', { onclick: () => { areaUi.renaming = true; render(); } }, '業務の名前を変える'),
   );
   put($('view'), div('crumbs', el('a', { href: '#areas' }, '業務機能構成表'), ' › ', sub != null ? [el('a', { href: areaHref(key) }, a.name), ' › ', sub || '（中分類なし）'] : a.name),
@@ -169,7 +231,7 @@ function structure(d, a, feats, sub) {
       i === 0 ? el('td', { class: 'rs', rowspan: fs.length }, s || '（中分類なし）', small(' ' + fs.length)) : null,
       el('td', null, pick(f)),
       el('td', { class: 'mono' }, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.id)),
-      el('td', null, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.name), f.parts ? small(`　＋画面 ${f.parts}`) : null),
+      el('td', null, el('a', { href: '#feature/' + encodeURIComponent(f.id) }, f.name), f.parts ? el('small', { title: 'この機能に含まれる操作と画面' }, `　＋${f.parts}`) : null, f.usedBy ? el('small', { title: 'ほかの業務からも開かれます' }, `　${f.usedBy} 業務も使用`) : null),
       el('td', null, statusDot(f)),
       el('td', null, byBadge(f.by, f.why), f.against ? span('against', ' ', badge('warn', '!', '別の手がかり'), small(' ' + f.against.join('、'))) : null),
       el('td', { class: 'num' }, num(f.entries)),
@@ -200,7 +262,7 @@ function structure(d, a, feats, sub) {
     div('tableWrap', el('table', { class: 'structure' },
       el('thead', null, el('tr', null, ['中分類', '', '機能ID', '機能（小分類）', '状態', '業務の根拠', '入口', '書くデータ'].map((t) => el('th', null, t)))),
       el('tbody', null, rows))),
-    el('p', { class: 'why' }, '「業務の根拠」にマウスを置くと、なぜこの業務にしたかが出ます。「＋画面」はほかの 1 つの機能からだけ開かれる画面で、その機能の一部にしています。'));
+    el('p', { class: 'why' }, '「業務の根拠」にマウスを置くと、なぜこの業務にしたかが出ます。「＋」は、この機能に含まれる操作と画面の数です（機能を開くと、内訳と理由が出ます）。'));
 }
 
 // a diagram is laid out once per model version and kept: a redraw of the page moves it, never lays it out again
@@ -250,11 +312,12 @@ function drawCommons(m) {
   put($('view'),
     pageHead('共通部品一覧', '1 つの業務のものではない画面・プログラム・データです。移行では共通部品として先に作るか、業務ごとの移行で使い回します。'),
     card('共通画面', c.screens.length + ' 件',
-      el('p', { class: 'why' }, '3 つ以上の業務から開かれる画面です（業務機能構成表の「共通」）。'),
+      el('p', { class: 'why' }, '3 つ以上の業務から開かれる画面です。自分の業務を持つ画面（処方の入力など）はその業務に残し、ここにも示します。'),
       c.screens.length
-        ? div('tableWrap', el('table', null, el('thead', null, el('tr', null, el('th', null, '機能'), el('th', null, '開く業務'))),
+        ? div('tableWrap', el('table', null, el('thead', null, el('tr', null, el('th', null, '機能'), el('th', null, 'この画面の業務'), el('th', null, '開く業務'))),
             el('tbody', null, c.screens.slice(0, 100).map((s) => el('tr', null,
               el('td', null, el('a', { href: '#feature/' + encodeURIComponent(s.id) }, span('mono', s.id), ' ', s.name)),
+              el('td', null, s.area ? areaData.lookup.name(s.area) : span('mute', '共通')),
               el('td', null, bold(s.areas.length + ' 業務 '), small(s.areas.map(areaData.lookup.name).join('、'))))))))
         : el('p', { class: 'mute' }, 'ありません。')),
     card('共通部品（プログラム）', num(c.partsTotal) + ' 件',
@@ -287,11 +350,26 @@ function placeCard(f) {
       '　', byBadge(f.area.by, f.area.why), f.area.why ? small('　' + f.area.why) : null),
     f.area.agree?.length ? el('p', null, badge('good', '✓', (f.area.agree.map((k) => BY[k] || k)).join('・') + ' も同じ業務を指しています')) : null,
     f.area.against?.length ? el('p', null, badge('warn', '!', '別の業務を指す手がかり: ' + f.area.against.join('、'))) : null,
-    f.parts?.length ? el('p', null, 'この機能の一部にした画面（ほかの 1 つの機能からだけ開かれる）: ', f.parts.map((x) => span('tbl', x.name))) : null,
+    f.area.usedBy ? el('p', { class: 'mute' }, `ほかの ${f.area.usedBy} 業務からも開かれます（共通部品一覧）。`) : null,
     f.status === 'proposed' && others.length
       ? div('inline', target, el('button', { onclick: () => target.value && sendArea('areas', { move: [{ ids: [f.id], area: target.value }] },
           () => `「${areaData.lookup.name(target.value)}」へ移しました。`) }, '移す'), areaSaid())
       : null);
+}
+// what was put into the feature from the code, and why: a person can take any of it out again
+const PART = { screen: '同じ画面の操作', operation: '画面のない操作', child: 'この機能からだけ開く画面', member: 'まとめて開く画面' };
+function partsCard(f) {
+  const parts = f.parts || [];
+  if (!parts.length) return null;
+  const kinds = Object.keys(PART).filter((k) => parts.some((p) => p.kind === k));
+  const row = (p) => el('tr', null, el('td', null, p.name), el('td', { class: 'mute' }, breakable(p.why || '')), el('td', { class: 'num' }, num(p.entries.length)),
+    f.status === 'proposed' ? el('td', null, el('button', { disabled: g2.busy, onclick: () => decide('group', { features: [{ name: p.name, entries: p.entries }] }) }, '別の機能にする')) : null);
+  return card('この機能に含まれるもの', num(parts.length) + ' 件 · だれが開くか・呼ぶかからまとめました',
+    kinds.map((k) => {
+      const those = parts.filter((p) => p.kind === k);
+      return el('details', parts.length <= 12 ? { class: 'group', open: true } : { class: 'group' }, el('summary', null, PART[k], span('count', num(those.length))),
+        div('tableWrap', el('table', null, el('thead', null, el('tr', null, ['名前', '理由', '入口', ...(f.status === 'proposed' ? [''] : [])].map((t) => el('th', null, t)))), el('tbody', null, those.map(row)))));
+    }));
 }
 function diagramsCards(f) {
   if (!f.flow && !f.code) return null;

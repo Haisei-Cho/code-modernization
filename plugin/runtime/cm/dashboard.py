@@ -226,6 +226,8 @@ def _add_inventory(home: Path, m: dict) -> None:
                        "named": (f.get("named") or {}).get("by") or "entry", "settled": features.settled(f),
                        **({"area": f["area"].get("key")} if isinstance(f.get("area"), dict) else {}),
                        **({"asks": sorted({a.get("kind") for a in f["asks"] if isinstance(a, dict)})} if isinstance(f.get("asks"), list) and f["asks"] else {}),
+                       **({"unused": True} if f.get("unused") and f.get("status") == "proposed" else {}),
+                       **({"parts": len(f["parts"])} if isinstance(f.get("parts"), list) else {}),
                        **({"reason": str(f["reason"])} if f.get("reason") else {})}
                       for f in doc["features"] if isinstance(f, dict)]
     found = read(inside(home, sources.SOURCES / "discrepancies.json")) or {}
@@ -299,7 +301,7 @@ def proposal_detail(g: dict, doc: dict, fid: str, docs: dict | None = None, base
     return {"id": f["id"], "name": f.get("name"), "status": f.get("status"), "evidence": f.get("evidence"),
             **({"reason": str(f["reason"])} if f.get("reason") else {}), "sources": f.get("sources") or {},
             "named": f.get("named") or {"by": "entry", "text": f.get("name")}, "settled": features.settled(f),
-            "clues": f.get("clues") or [], "asks": f.get("asks") or [], "notes": notes,
+            "clues": f.get("clues") or [], "asks": f.get("asks") or [], "notes": notes, **({"unused": f["unused"]} if f.get("unused") else {}),
             "entries": entries, "screens": shown, "tables": tables, "manyEntries": many,
             "files": view["files"][:PROPOSAL_FILES], "fileCount": len(view["files"]), "data": view["data"],
             "agentOnly": {"modules": len(need["agentOnly"]["modules"]), "resources": len(need["agentOnly"]["resources"])},

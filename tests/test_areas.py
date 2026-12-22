@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import json
 
-from cm import areas, features, views
+from cm import areas, features, merge, views
 from conftest import Home
 from test_readable import PROJECT, answer, sheets
 
 
-def page(path: str, *links: str, guard: str | None = None) -> tuple[str, dict, list[dict]]:
-    """An entry for a page, and its labels: the links on it, and the permission it checks."""
+def page(path: str, *links: str, guard: str | None = None, fields: int = 1) -> tuple[str, dict, list[dict]]:
+    """An entry for a page, and its labels: its title, what it asks for, the links on it, and the permission it checks."""
     entry = {"module": path, "path": path, "line": 1, "name": "/" + path, "url": "/" + path, "component": "c"}
     labels = [{"url": "/" + to, "text": f"{to} を開く", "kind": "link", "path": path, "line": 2} for to in links]
+    labels += [{"module": path, "text": path, "kind": "title", "path": path, "line": 1}]
+    labels += [{"module": path, "text": f"項目{n}", "kind": "field", "path": path, "line": 3 + n} for n in range(fields)]
     if guard:
         labels.append({"module": path, "text": guard, "kind": "guard", "path": path, "line": 1})
     return path, entry, labels
@@ -68,11 +70,12 @@ def test_a_screen_opened_from_three_業務_is_共通_and_a_screen_only_one_featu
     got = {f["name"]: f for f in doc["features"]}
     assert got["search.jsp"]["area"]["key"] == areas.COMMON and got["search.jsp"]["area"]["by"] == "common"
     assert doc["areas"][areas.COMMON]["name"] == "共通"
-    assert areas.fold(g, doc) == 1
+    assert merge.together(g, doc) == {"child": 1}
     after = {f["name"]: f for f in doc["features"]}
-    assert after["a/1.jsp"]["entries"] == ["E1", "E5"] and after["a/1.jsp"]["parts"] == [{"name": "a/popup.jsp", "entries": ["E5"]}]
+    assert after["a/1.jsp"]["entries"] == ["E1", "E5"]
+    assert after["a/1.jsp"]["parts"] == [{"name": "a/popup.jsp", "entries": ["E5"], "kind": "child", "why": "『a/1.jsp』からだけ開く"}]
     assert "a/popup.jsp" not in after and [f["id"] for f in doc["features"]] == [f"F-{n:03d}" for n in range(1, 6)]
-    assert "search.jsp" in after  # 共通 is never folded into one of those that open it
+    assert "search.jsp" in after  # 共通 is never put into one of those that open it
 
 
 LISTED = "大分類,中分類,機能ID,機能名\n受注,受注管理,KNA010,受注登録\n,,KNA011,受注一覧\n,,KNA012,受注出力\n共通,,LOG001,ログオン\n,,ZZZ999,月次集計\n"
@@ -164,7 +167,7 @@ def test_a_menu_in_a_header_every_page_includes_does_not_make_its_screens_共通
     assert [got[f"{a}/{a}.jsp"]["area"]["key"] for a in "abcdefgh"] == [f"_{a}" for a in "abcdefgh"]
     ctx = views.Context(g | {"rules": {}, "modules": {}}, doc)
     assert not any(ctx.into.get(got[f"{a}/{a}.jsp"]["id"]) for a in "bcdefgh")  # no 業務関連図 of everything with everything
-    assert areas.fold(g, doc) == 1  # the popup only: what the shared menu opens is no part of another
+    assert merge.together(g, doc) == {"child": 1}  # the popup only: what the shared menu opens is no part of another
     assert {f["name"] for f in doc["features"]} == {f"{a}/{a}.jsp" for a in "abcdefgh"}
 
 

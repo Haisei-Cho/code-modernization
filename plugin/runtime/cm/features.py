@@ -25,9 +25,11 @@ def graph(home: Path) -> dict:
     ``explained`` is code no entry reaches, with why: not run in production (a test, a tool, dead code), or run but
     called in a way the map cannot follow (a class name read from a table). Keyed by module or folder. ``views`` is
     what can be opened directly but is not an entry because something names it (a page shown after processing), keyed
-    by module: if nothing reaches one, it is a missed entry or dead, and ``roots`` asks about it. ``labels`` are the
+    by module: if nothing reaches one, it is a missed entry or dead, and ``roots`` asks about it. One that no code shows
+    or includes, but whose URL some code opens, is an entry after all: a person opens it. ``labels`` are the
     texts a person reads (titles, the text of links and buttons, fields, comments) and the agents' notes, each with
-    where it is written: they name and explain, they never decide. A read or a write keeps the SQL verbs it was seen
+    where it is written: they name and explain, they never decide. ``opens`` are the URLs a file (or a table's rows)
+    opens, however the link is written: who opens a screen says which feature it is part of. A read or a write keeps the SQL verbs it was seen
     with (``ops``), from every report that gave it."""
     entries: dict[str, dict] = {}
     rules: dict[str, dict] = {}
@@ -36,6 +38,7 @@ def graph(home: Path) -> dict:
     views: dict[str, dict] = {}
     edges: list[dict] = []
     labels: list[dict] = []
+    opens: list[dict] = []
     gaps: list[str] = []
     seen: dict[tuple, dict] = {}
     rejected = 0
@@ -67,8 +70,14 @@ def graph(home: Path) -> dict:
         for e in data.get("edges", []):
             add(e["from"], e["to"], e["kind"], source, e.get("ops", ()))
         labels += [{**x, "source": source} for x in data.get("labels", [])]
+        opens += data.get("opens", [])
         gaps += data.get("gaps", [])
         rejected += len(data.get("rejected", []))
+    linked = {url for x in opens if (url := x["url"].split("?")[0]) != views.get(x["module"], {}).get("url")}
+    shown = {e["to"].partition("#")[0] for e in edges if e["kind"] in FOLLOW} | {e["module"] for e in entries.values()}
+    for module in [m for m, v in views.items() if m not in shown and v.get("url") in linked]:
+        v, i = views.pop(module), "V-" + digest(module)[:10]
+        entries[i] = {"id": i, **{k: v[k] for k in ("name", "module", "path", "line", "url", "scope", "component") if k in v}, "details": {"kind": "page"}}
     apps = {x["scope"] for x in (*interceptors.values(), *entries.values()) if x.get("scope")}
 
     def app_of(e: dict) -> str | None:  # the application an entry belongs to: its scope, or the one its evidence is in
@@ -85,7 +94,7 @@ def graph(home: Path) -> dict:
             if not i.get("scope") or app is None or app == i["scope"]:
                 add(e["module"], i["module"], "call", i["source"], interceptor=i["id"])
     return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps)), "rejected": rejected,
-            "interceptors": interceptors, "explained": explained, "views": views, "labels": labels}
+            "interceptors": interceptors, "explained": explained, "views": views, "labels": labels, "opens": opens}
 
 
 def _index(g: dict) -> tuple[dict, dict, dict, dict]:
@@ -500,9 +509,11 @@ def derive(home: Path, system: str) -> dict:
     doc, found = _inventory(g, system, cands, rank, units, docs, crawl)
     save(inside(home, sources.SOURCES / "discrepancies.json"), found)
     place(g, doc)
-    from . import areas
+    from . import merge
 
-    doc["folded"] = areas.fold(g, doc)
+    doc["together"] = merge.together(g, doc, sources.unwritten(home, cfg, g["entries"]), describe.table_names(g, docs))
+    doc["areas"] = {}  # again, now that a popup no longer counts as a feature: the same as ``cm features areas`` gives
+    place(g, doc)
     return doc
 
 
@@ -765,6 +776,7 @@ def confirm(doc: dict, ids: list[str] | None, auto: bool) -> list[str]:
     for f in doc["features"]:
         if f["status"] == "proposed" and ((auto and settled(f)) or (ids and f["id"] in ids)):
             f["status"] = "confirmed"
+            f.pop("unused", None)  # a person says it is used
             done.append(f["id"])
     return done
 
@@ -944,6 +956,14 @@ def _weakest(levels: list[str]) -> str:
     return "code"
 
 
+def _parts(olds: list[dict], entries: list[str]) -> dict:
+    """The parts of the old features that are still whole among these entries: a rename or a split keeps what the rest
+    is made of. A set of entries that is all one part is that part itself now."""
+    have = set(entries)
+    parts = [p for f in olds for p in f.get("parts") or [] if set(p["entries"]) <= have and set(p["entries"]) != have]
+    return {"parts": parts} if parts else {}
+
+
 def regroup(g: dict, doc: dict, spec: dict) -> dict:
     """Put entries together into features, or exclude them with a reason, as ``spec`` says:
     ``{"features": [{"name", "entries": [...]}], "exclude": [{"entries": [...], "reason"}]}``. Only proposed features
@@ -978,7 +998,8 @@ def regroup(g: dict, doc: dict, spec: dict) -> dict:
         if f["status"] != "proposed" or rest == f.get("entries"):
             kept.append(f)
         elif rest:  # what settled it was said of all its entries: no longer of what is left
-            kept.append({k: v for k, v in f.items() if k not in ("agreed", "clues", "asks")} | {"entries": rest})
+            left = {k: v for k, v in f.items() if k not in ("agreed", "clues", "asks", "parts")} | {"entries": rest}
+            kept.append(left | _parts([f], rest))
     free = sorted({f["id"] for f in rows} - {f["id"] for f in kept})
     made, number = [], len(rows) + 1
     for r, reason, excluded in plans:
@@ -1002,6 +1023,7 @@ def regroup(g: dict, doc: dict, spec: dict) -> dict:
                 merged[k] += [x for x in (f.get("sources") or {}).get(k, []) if x not in merged[k]]
         if any(merged.values()):
             row["sources"] = {k: v[:3] for k, v in merged.items()}
+        row |= _parts(olds, row["entries"])
         same = next((f for f in olds if f.get("name") == row["name"] and f.get("named")), None)
         row["named"] = same["named"] if same else {"by": "given", "text": row["name"]}  # a name given when put together
         placed = next((f for f in olds if f.get("area")), None)  # put together, it stays in the 業務 its first part was in

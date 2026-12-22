@@ -165,7 +165,10 @@ function route() {
           '#map': 'map', '#data': 'data', '#history': 'history', '#settings': 'settings',
         }[hash] || 'home';
   built = '';
-  if (model) render();
+  if (model) {
+    areaUi.reveal = true;
+    render();
+  }
   globalThis.scrollTo?.(0, 0);
 }
 globalThis.addEventListener?.('hashchange', route);
@@ -180,7 +183,7 @@ function render() {
     $('nav-' + p).className = (NAV_OF[page] || page) === p ? 'active' : '';
   $('sys').textContent = m.system || '初期設定がまだです';
   $('goal').textContent = m.goal || '';
-  const listed = m.features.length || m.proposals?.length;
+  const listed = m.features.length || m.proposals?.filter((p) => !p.unused).length;
   $('navCount').textContent = listed ? num(listed) : '';
   $('navCount').title = m.features.length ? '' : '機能の案';
   drawMonitor(m);
@@ -193,6 +196,7 @@ function render() {
     home: drawHome, areas: drawAreas, area: (x) => drawArea(x, areaKey, areaSub), features: drawFeatures, detail: drawDetail,
     crud: drawCrudMap, relations: drawRelations, common: drawCommons, map: drawFiles, data: drawData, history: drawHistory,
   })[page](m);
+  settleTree();
 }
 
 function drawMonitor(m) {
@@ -302,7 +306,8 @@ const evidenceBadge = (level) =>
 function inventoryCard(m) {
   const ps = m.proposals || [],
     inv = m.inventory || {},
-    kept = ps.filter((p) => p.status !== 'excluded');
+    kept = ps.filter((p) => p.status !== 'excluded' && !p.unused),
+    unused = ps.filter((p) => p.unused).length;
   if (!ps.length)
     return card('機能一覧の作成', null, el('p', { class: 'mute' }, '旧コードの入口を調べています。機能の案ができると、ここに表示されます。'));
   const count = Object.fromEntries(EVIDENCE.map((k) => [k, kept.filter((p) => p.evidence === k).length]));
@@ -311,7 +316,7 @@ function inventoryCard(m) {
   return card(
     '機能一覧の作成',
     '確認ポイント G2 の準備',
-    div('hero', bold(num(kept.length)), span('', '機能の案（確定 ' + num(kept.filter((p) => p.status === 'confirmed').length) + '）')),
+    div('hero', bold(num(kept.length)), span('', '機能の案（確定 ' + num(kept.filter((p) => p.status === 'confirmed').length) + '）' + (unused ? '　ほかに未使用の候補 ' + num(unused) : ''))),
     el(
       'div',
       { class: 'bar', role: 'img', 'aria-label': EVIDENCE.map((k) => PROPOSED[k] + ' ' + count[k]).join('、') },
@@ -326,7 +331,7 @@ function inventoryCard(m) {
     ),
     div(
       'kpis',
-      div('kpi', small('人の確認が必要な案'), bold(num(inv.review ?? (m.review || []).length)), small('根拠がそろっていない案')),
+      div('kpi', small('人の確認が必要な案'), bold(num(ps.filter((p) => p.review && !p.unused).length)), small('根拠がそろっていない案')),
       div('kpi', small('根拠がそろった案'), bold(num(kept.filter((p) => p.settled && p.status === 'proposed').length)), small('cm features confirm --auto で確定')),
       div('kpi', small('機能一覧の問題'), bold(num(inv.problems ?? (m.problems || []).length)), small('cm features check')),
       open != null
@@ -370,7 +375,7 @@ function inventoryCard(m) {
 }
 function proposalsCard(m) {
   const ps = m.proposals || [];
-  const waiting = ps.filter((p) => p.review);
+  const waiting = ps.filter((p) => p.review && !p.unused);
   const shown = waiting.slice(0, 8);
   return card(
     '確認が必要な案',

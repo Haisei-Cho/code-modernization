@@ -285,7 +285,8 @@ def test_the_業務_pages_draw_the_tree_the_lists_and_the_diagrams_and_a_feature
                                                 "entries": 1, "review": True, "area": f["area"]["key"]} for f in doc["features"]]}
     drawn = render(tmp_path, model, discover=True,
                    visits=["#areas", "#area/_billing", "#area/_billing|機能関連図", "#area/_billing|CRUD図", "#area/_admin/users|業務機能構成表",
-                           "#crud", "#relations", "#common", "#feature/" + fid],
+                           "#crud", "#relations", "#common", "#feature/" + fid, "#area/_rx", "#area/_rx|▸ billing", "#area/_rx|= billing",
+                           "#area/_rx|= billing|= billing", "#areas|権限", "#areas|共通"],
                    parts={"/api/areas": {**views.overview(ctx, {f["id"] for f in doc["features"]}), "version": "v1"},
                           "/api/proposal/" + fid: detail})
     seen = drawn["visits"]
@@ -301,3 +302,46 @@ def test_the_業務_pages_draw_the_tree_the_lists_and_the_diagrams_and_a_feature
     for text in ("業務での位置", "billing", "権限", "画面遷移図", "プログラム構成図", "bill/b.jsp"):
         assert text in seen["#feature/" + fid], text
     assert "/api/areas" in drawn["fetched"]
+    # the tree: ▸ opens another 業務 where it is, the rest of its line (the numbers too) goes to its page; there it closes
+    assert "bill/a.jsp" not in seen["#area/_rx"]
+    assert "bill/a.jsp" in seen["#area/_rx|▸ billing"] and "業務機能構成表 › rx" in seen["#area/_rx|▸ billing"]
+    assert "業務機能構成表 › billing" in seen["#area/_rx|= billing"]
+    assert seen["#area/_rx|= billing"].count("bill/a.jsp") == seen["#area/_rx|= billing|= billing"].count("bill/a.jsp") + 1
+    assert "権限 で決めた機能がある" in seen["#areas|権限"] and "共通 で決めた機能がある 1 業務" in seen["#areas|共通"]
+
+
+def test_the_page_shows_what_a_feature_is_made_of_and_the_unused_screens_apart(tmp_path: Path):
+    from cm import areas, merge, views
+    from test_areas import page, system
+
+    g, doc = system(page("bill/list.jsp", guard="_billing"), page("bill/detail.jsp"), page("bill/old.jsp", guard="_billing"),
+                    page("rx/a.jsp", guard="_rx"))
+    g |= {"rules": {}, "modules": {}, "opens": [{"module": "bill/list.jsp", "url": "/bill/detail.jsp?id=", "path": "bill/list.jsp", "line": 4}]}
+    areas.assign(g, doc)
+    assert merge.together(g, doc, unwritten={"E3"}) == {"child": 1, "unused": 1}
+    areas.assign(g, doc)
+    ctx = views.Context(g, doc)
+    made, old = doc["features"][0], doc["features"][-1]
+    assert old["name"] == "bill/old.jsp" and old["unused"]
+
+    def detail(f: dict) -> dict:
+        return dashboard.proposal_detail(g, doc, f["id"]) | {"area": f["area"], "sub": f.get("sub"), "parts": f.get("parts") or [], "version": "v1",
+                                                             "areaName": ctx.name(ctx.area[f["id"]])}
+
+    model = {**proposed_model(), "proposals": [{"id": f["id"], "name": f["name"], "evidence": "code", "status": "proposed", "entries": len(f["entries"]), "review": True,
+                                                **({"unused": True} if "unused" in f else {}), **({"parts": len(f["parts"])} if f.get("parts") else {}),
+                                                "area": f["area"]["key"]} for f in doc["features"]]}
+    shown = views.overview(ctx, {f["id"] for f in doc["features"]}) | {"version": "v1"}
+    assert [(a["key"], a["features"], a["unused"], a["review"]) for a in shown["areas"]] == [("_billing", 1, 1, 1), ("_rx", 1, 0, 1)]
+    drawn = render(tmp_path, model, discover=True,
+                   visits=["#home", "#areas", "#areas|一覧を開く", "#area/_billing", "#feature/" + made["id"], "#feature/" + old["id"], "#features|未使用の候補"],
+                   parts={"/api/areas": shown, **{"/api/proposal/" + f["id"]: detail(f) for f in (made, old)}})
+    seen = drawn["visits"]
+    assert "ほかに未使用の候補 1" in seen["#home"]
+    assert "2 機能を 2 業務に分けました" in seen["#areas"] and "未使用の候補1 件" in seen["#areas"] and "bill/old.jsp" not in seen["#areas"]
+    assert "bill/old.jsp" in seen["#areas|一覧を開く"] and "選んだ画面を除外する（0 件）" in seen["#areas|一覧を開く"]
+    assert "bill/old.jsp" not in seen["#area/_billing"] and "ほかに未使用の候補 1 件" in seen["#area/_billing"]
+    for text in ("この機能に含まれるもの", "この機能からだけ開く画面", "bill/detail.jsp", "『bill/list.jsp』からだけ開く", "別の機能にする"):
+        assert text in seen["#feature/" + made["id"]], text
+    assert "未使用の候補" in seen["#feature/" + old["id"]] and "ほかのコードにありません" in seen["#feature/" + old["id"]]
+    assert "bill/old.jsp" in seen["#features|未使用の候補"] and "bill/list.jsp" not in seen["#features|未使用の候補"]

@@ -11,7 +11,7 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
-from . import areas, assess, dashboard, doctor, env, features, flow, harden, hooks, intake, packs, progress, proof, project, quality, sheet, sources, status
+from . import areas, assess, dashboard, doctor, env, features, flow, harden, hooks, intake, merge, packs, progress, proof, project, quality, sheet, sources, status
 from .core import CONFIG, EVIDENCE, FEATURES, STATE, Problem, event, inside, read, require, save, take_notes, write_text
 
 JSON_FILE = "JSON file; --file=- reads standard input"  # not `--file -`: Windows PowerShell refuses a lone - after -File
@@ -279,15 +279,23 @@ def _features(home, a):
         doc = features.derive(home, cfg["system"])
         features.save_doc(home, doc)
         refresh(home)
-        print(f"機能の案を {len(doc['features'])} 件作成しました。利用者の目的ごとにまとめて名前を付け、evidence を設定してください。")
+        put = doc.get("together") or {}
+        print(f"機能の案を {len(doc['features']) - put.get('unused', 0)} 件作成しました"
+              + (f"（ほかに、未使用の候補 {put['unused']} 件）" if put.get("unused") else "") + "。入口は、開く・呼ぶ関係からまとめてあります。")
+        done = "、".join(f"{merge.KINDS[k]} {put[k]}" for k in merge.KINDS if put.get(k))
+        if done:
+            print(f"ほかの機能の一部にした入口のまとまり: {done}。機能ごとの内訳と理由は parts にあります。")
+        if put.get("unused"):
+            print("未使用の候補は、開くリンクも名前もほかのコードにない画面です。一覧の最後に分けてあります。使っていなければ除外してください。")
         named = Counter((f.get("named") or {}).get("by", "entry") for f in doc["features"])
         print("名前の出典: " + "、".join(f"{NAMED_BY[k]} {named[k]}" for k in NAMED_BY if named[k])
               + f"。根拠がそろった案 {sum(1 for f in doc['features'] if features.settled(f))} 件、"
-              f"人の確認が必要な案 {len(features.pending_review(doc))} 件。")
-        placed = Counter(f["area"]["by"] for f in doc["features"] if f.get("area"))
-        print(f"業務（大分類）{len(doc.get('areas') or {})} 件に分けました（"
-              + "、".join(f"{areas.WORDS[k]} {placed[k]}" for k in areas.WORDS if placed[k]) + "）。"
-              + (f"ほかの 1 つの機能からだけ開かれる画面 {doc['folded']} 件は、その機能の一部にしました。" if doc.get("folded") else ""))
+              f"人の確認が必要な案 {sum(1 for f in features.pending_review(doc) if not f.get('unused'))} 件。")
+        shown = [f for f in doc["features"] if f.get("area") and not f.get("unused")]
+        placed = Counter(f["area"]["by"] for f in shown)
+        print(f"業務（大分類）{len({f['area']['key'] for f in shown})} 件に分けました（"
+              + "、".join(f"{areas.WORDS[k]} {placed[k]}" for k in areas.WORDS if placed[k]) + "）"
+              + "。")
         found = read(inside(home, "analysis/sources/discrepancies.json")) or {}
         how = {"url": "URL", "id": "ID・コード", "name": "名前", "title": "画面のタイトル"}
         for file, d in (found.get("documents") or {}).items():
@@ -405,7 +413,7 @@ def _features(home, a):
 
 
 NAMED_BY = {"document": "機能一覧の行", "link": "リンクの文字", "title": "画面のタイトル", "comment": "コードのコメント",
-            "agent": "AI の提案", "given": "まとめたときの名前", "entry": "URL・コード上の名前だけ"}
+            "table": "画面をまとめる表やフォルダ", "agent": "AI の提案", "given": "まとめたときの名前", "entry": "URL・コード上の名前だけ"}
 BRIEF_FILES = 40  # files of a proposal an agent is pointed at: the ones nearest its entries
 
 
@@ -416,7 +424,7 @@ def _brief(home, g: dict, doc: dict, fid: str | None) -> dict:
     from . import describe
 
     if not fid:
-        pending = features.pending_review(doc)
+        pending = [f for f in features.pending_review(doc) if not f.get("unused")]  # nobody describes a screen that is not used
         said = {x["module"] for x in g.get("labels", []) if x["kind"] == "summary" and x.get("module")}
         bare = [f for f in pending if not any(g["entries"].get(i, {}).get("module") in said for i in f.get("entries", []))]
         return {"needDescription": len(bare), "review": len(pending),

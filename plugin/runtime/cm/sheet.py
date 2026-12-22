@@ -15,7 +15,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from . import areas, describe, features, sources, xlsx
+from . import areas, describe, features, merge, sources, xlsx
 from .core import Problem, digest, inside, now, read, require
 
 FEATURES_SHEET, ENTRIES_SHEET, HOW_SHEET, META_SHEET = "機能一覧", "入口", "使い方", "_cm"
@@ -23,7 +23,7 @@ CONFIRM, EXCLUDE = "確定", "除外"
 STATE = {"confirmed": "確定済み", "proposed": "案", "excluded": "除外"}
 LEVEL = {"triple": "資料・実際の動作・コード", "document": "資料とコード", "runtime": "実際の動作とコード", "code": "コードのみ"}
 NAMED = {"document": "機能一覧の行", "link": "リンクの文字", "title": "画面のタイトル", "comment": "コードのコメント",
-         "agent": "AI の提案", "given": "まとめたときの名前", "entry": "URL・コード上の名前"}
+         "table": "画面をまとめる表やフォルダ", "agent": "AI の提案", "given": "まとめたときの名前", "entry": "URL・コード上の名前"}
 CLUE = {"id": "ID", "url": "URL", "name": "名前", "title": "画面のタイトル"}
 FEATURE_ANSWERS, ENTRY_ANSWERS = [1, 2, 3, 4, 5], [2, 3]  # the columns a person writes in
 SHOWN = 5  # screens, tables and entries named in one cell
@@ -59,6 +59,8 @@ def _written(features_rows: list[list], entries_rows: list[list]) -> str:
 
 def _asks(f: dict, notes: list[str]) -> str:
     said = [a.get("text", "") for a in f.get("asks") or [] if isinstance(a, dict)]
+    if f.get("unused"):
+        said.append(f"{f['unused']}。使っていなければ「除外」にしてください。")
     return "\n".join([x for x in said if x] + [f"AI: {q}" for q in notes])
 
 
@@ -69,6 +71,17 @@ def _sub(f: dict) -> str:
 def _area_name(f: dict, named: dict) -> str:
     key = (f.get("area") or {}).get("key", "")
     return (named.get(key) or {}).get("name", key)
+
+
+def _made_of(f: dict) -> str:
+    """What was put into the feature, by kind: 「画面のない操作 3」 and the names of the first ones."""
+    parts = f.get("parts") or []
+    out = []
+    for kind, word in merge.KINDS.items():
+        those = [p["name"] for p in parts if p.get("kind") == kind]
+        if those:
+            out.append(f"\n{word} {len(those)}: " + "、".join(those[:SHOWN]) + (" ほか" if len(those) > SHOWN else ""))
+    return "".join(out)
 
 
 def _feature_row(g: dict, f: dict, names: dict, areas_named: dict) -> list[str]:
@@ -89,14 +102,15 @@ def _feature_row(g: dict, f: dict, names: dict, areas_named: dict) -> list[str]:
     level = "そろった（" + "／".join(clues) + "）" if features.settled(f) and clues else LEVEL.get(f.get("evidence"), "")
     area = f.get("area") or {}
     return [f["id"], _area_name(f, areas_named), _sub(f), f["name"], "", "",
-            STATE.get(f.get("status"), f.get("status")), level, _asks(f, said["question"]),
+            "未使用の候補" if f.get("unused") and f.get("status") == "proposed" else STATE.get(f.get("status"), f.get("status")),
+            level, _asks(f, said["question"]),
             areas.WORDS.get(area.get("by", "none"), "") + (f"（{area['why']}）" if area.get("why") else ""),
             NAMED.get(named.get("by"), named.get("by", "")) + (f"（{named['where']}）" if named.get("where") else ""),
             "\n".join(said["summary"]), "\n".join(screens[:SHOWN]) + (f"\nほか {len(screens) - SHOWN} 画面" if len(screens) > SHOWN else ""),
             "\n".join(changed[:SHOWN * 2] + ([f"ほか {len(changed) - SHOWN * 2} 件"] if len(changed) > SHOWN * 2 else [])
                       + ([f"読むだけ {read_only} 件"] if read_only else [])),
             f"{len(entries)} 件: " + "、".join(features.label(g["entries"][i]) or i for i in entries[:SHOWN])
-            + (" ほか" if len(entries) > SHOWN else "")]
+            + (" ほか" if len(entries) > SHOWN else "") + _made_of(f)]
 
 
 def _set_aside(path: Path) -> str | None:
@@ -131,7 +145,7 @@ def export(home: Path, path: Path) -> dict:
              "名前の出典", "AI の説明", "画面", "データ", "入口"]]
     named = doc.get("areas") or {}
     rank = {a["key"]: n for n, a in enumerate(areas.summary(doc))}
-    listed = sorted(doc["features"], key=lambda f: (rank.get((f.get("area") or {}).get("key"), len(rank)),
+    listed = sorted(doc["features"], key=lambda f: ("unused" in f, rank.get((f.get("area") or {}).get("key"), len(rank)),
                                                     _sub(f) == "", _sub(f), f["id"]))
     rows += [_feature_row(g, f, names, named) for f in listed]
     entries = [["入口ID", "入口", "機能ID", "新しい機能の名前", "いまの機能名", "画面の文字", "定義の場所"]]

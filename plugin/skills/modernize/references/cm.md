@@ -26,7 +26,7 @@
 | `guide <段階>` | 有効なパックの、その段階のガイドを出力する（discover / baseline / migrate / verify / harden） | — |
 | `detect` | パックの検出スクリプトで、入口と依存関係を抽出する。`stats` には、パックごとに何をどの方法で読んだかが出る | — |
 | `evidence add --component C --file F` | agent の調査結果を実際のファイルと照合し、証拠として保存する（確認できない依存関係、呼び出し元のファイルに呼び出し先の名前が書かれていない依存関係は除外し、理由を `rejected` に出す） | — |
-| `features derive / check / show / confirm / order` | 機能一覧の作成・チェック・表示・確定・実施順序。`show` は機能ごとのモジュール、agent の報告だけでつながるもの（`agentOnly`）、遷移先の入口と機能（`transitions`）を示す（`--id <ID>` で 1 件、既定は先頭 20 件、`--all` ですべて）。`order` は機能ごとの新規・再利用のモジュール数（既定は先頭 20 件） | — |
+| `features derive / check / show / confirm / order` | 機能一覧の作成・チェック・表示・確定・実施順序。`derive` は、だれが開くかから入口を機能にまとめ（`parts` に種類と理由）、使われていない画面の候補（`unused`）を最後に分ける。`show` は機能ごとのモジュール、agent の報告だけでつながるもの（`agentOnly`）、遷移先の入口と機能（`transitions`）を示す（`--id <ID>` で 1 件、既定は先頭 20 件、`--all` ですべて）。`order` は機能ごとの新規・再利用のモジュール数（既定は先頭 20 件） | — |
 | `features brief [--id ID]` | ID なしで、説明（agent の `summary`）のない確認待ちの案の一覧。`--id` で、その案を説明するための材料（名前とその出典、確認してほしいこと、画面、操作と CRUD、テーブル、コメント、近いファイル）。`legacy-analyst` に渡す | — |
 | `features areas [--file F]` | 業務（大分類）と中分類。`--file` なしで、手がかりから決め直す（人が決めたものと機能一覧の列から決めたものは変えない）。`--file` には `{"rename": {"<業務>": "<名前>"}, "move": [{"ids": [...], "area": "<業務>", "sub": "<中分類>"}]}` を書く（ADR 0022） | — |
 | `features export [--file F]` / `features import [--file F]` | 機能一覧を xlsx に書き出す（既定 `analysis/inventory.xlsx`）/ 人が記入した回答（大分類・中分類、機能名、確定・除外と理由、入口の移し先）を取り込む。取り込みは `features group` と `features confirm` と同じ確認を通り、書き出した後に機能一覧（業務・中分類を含む）が変わっていれば拒否する。拒否したときは何も取り込まない。記入済みのブックがある所へ書き出すと、そのブックは `<名前>-answered-<日時>.xlsx`（出力の `kept`）に残る。`cm` が書き出したものでないファイルには上書きしない | — |

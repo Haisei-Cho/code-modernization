@@ -336,7 +336,7 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
     memo: dict = {}
     texts: dict[str, str] = {}
     out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "interceptors": [], "explained": [],
-           "views": [], "labels": [], "gaps": [], "rejected": []}
+           "views": [], "labels": [], "opens": [], "gaps": [], "rejected": []}
     gaps = data.get("gaps", [])
     require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
     out["gaps"] = gaps
@@ -409,6 +409,12 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
             out["rejected"].append({"label": label if isinstance(label, dict) else str(label), "reason": problem})
         else:
             out["labels"].append({**fixed, "component": comp["id"]})
+    for item in data.get("opens", []):
+        fixed, problem = _open(home, prefix, item, memo, lines) if not agent else ({}, "opens はパックの検出スクリプトだけが出せます")
+        if problem:
+            out["rejected"].append({"open": item if isinstance(item, dict) else str(item), "reason": problem})
+        else:
+            out["opens"].append(fixed)
     return out
 
 
@@ -420,6 +426,43 @@ def _placed(home: Path, prefix: str, path: str) -> str:
     if prefix and path.startswith(prefix + "/") and not inside(home, rel).exists():
         return path
     return rel
+
+
+def _evidence_at(home: Path, prefix: str, item: dict, lines: dict) -> tuple[str, str]:
+    """(the Home's path of the file an item names, "") if its ``path`` and ``line`` are real, else ("", the reason)."""
+    path = item.get("path")
+    if not isinstance(path, str) or not path:
+        return "", "根拠の path がありません"
+    try:
+        rel = _placed(home, prefix, path)
+    except Problem:
+        rel = path
+    if rel not in lines:
+        try:
+            file = inside(home, rel)
+            lines[rel] = len(file.read_bytes().splitlines()) if file.is_file() and not core.linked(file) else None
+        except Problem:
+            lines[rel] = None
+    length = lines[rel]
+    if length is None:
+        return "", f"根拠のファイルがありません: {path}"
+    if type(item.get("line")) is not int or not 1 <= item["line"] <= max(length, 1):
+        return "", f"{path} の行番号が範囲外です（1〜{length}）"
+    return rel, ""
+
+
+def _open(home: Path, prefix: str, item: object, memo: dict, lines: dict) -> tuple[dict, str]:
+    """A URL some code opens (``module``: a file, or the table whose rows hold the URL), checked like a label."""
+    if not isinstance(item, dict) or not isinstance(item.get("module"), str) or not str(item.get("url") or "").startswith("/"):
+        return {}, "opens には module と、/ で始まる url が必要です"
+    found, why = resolve_ref(home, prefix, item["module"], memo)
+    if found is None:
+        return {}, f"module {item['module']!r} を確認できません（{why}）"
+    rel, problem = _evidence_at(home, prefix, item, lines)
+    if problem:
+        return {}, problem
+    text = " ".join(str(item.get("text") or "").split())[:core.LABEL_TEXT]
+    return {"module": found, "url": item["url"].split("#")[0], "path": rel, "line": item["line"], **({"text": text} if text else {})}, ""
 
 
 def _label(home: Path, prefix: str, label: object, agent: bool, memo: dict, lines: dict) -> tuple[dict, str]:
@@ -448,22 +491,5 @@ def _label(home: Path, prefix: str, label: object, agent: bool, memo: dict, line
         fixed["module"] = found
     if isinstance(url, str) and url.startswith("/"):
         fixed["url"] = url.split("#")[0]
-    path = label.get("path")
-    if not isinstance(path, str) or not path:
-        return {}, "根拠の path がありません"
-    try:
-        rel = _placed(home, prefix, path)
-    except Problem:
-        rel = path
-    if rel not in lines:
-        try:
-            file = inside(home, rel)
-            lines[rel] = len(file.read_bytes().splitlines()) if file.is_file() and not core.linked(file) else None
-        except Problem:
-            lines[rel] = None
-    length = lines[rel]
-    if length is None:
-        return {}, f"根拠のファイルがありません: {path}"
-    if type(label.get("line")) is not int or not 1 <= label["line"] <= max(length, 1):
-        return {}, f"{path} の行番号が範囲外です（1〜{length}）"
-    return {**fixed, "path": rel, "line": label["line"]}, ""
+    rel, problem = _evidence_at(home, prefix, label, lines)
+    return ({}, problem) if problem else ({**fixed, "path": rel, "line": label["line"]}, "")

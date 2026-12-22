@@ -353,6 +353,42 @@ def _code_texts(home: Path, cfg: dict):
             yield path.relative_to(home).as_posix(), packs.text_of(path)
 
 
+WRITTEN = re.compile(r"[\w\-./]+")  # a path or a name, as code writes it
+
+
+def unwritten(home: Path, cfg: dict, entries: dict[str, dict]) -> set[str]:
+    """The entries whose URL no other file of the legacy code writes: neither its last part (``list.x``) nor, for one
+    declared in a configuration file, its path without the extension (``/list``). A file that only declares it, or that
+    is the page itself, is not counted; of a name several entries have (``error.x``), only one written with its folder,
+    or in it; and a path that says where the file is in the project (a build file, a tool's report) is no use of the URL.
+    An entry without a URL is not asked."""
+    wanted: dict[str, set[str]] = {}
+    own: dict[str, set[str]] = {}
+    folder: dict[str, str] = {}
+    place: dict[str, tuple[str, str]] = {}  # its URL's path, and its file's
+    paths: dict[str, set[str]] = {}
+    for i, e in entries.items():
+        path = (entry_url(e) or "").split("?")[0].casefold()
+        head, _, last = path.rpartition("/")
+        if last:
+            own[i], folder[i] = {e["path"], e["module"].partition("#")[0]}, head.rsplit("/", 1)[-1]
+            place[i] = (path, "/" + e["module"].partition("#")[0].casefold())
+            for name in {last, last.rsplit(".", 1)[0]} if "#" in e["module"] or "." not in last else {last}:
+                wanted.setdefault(name, set()).add(i)
+                paths.setdefault(name, set()).add(path)
+    left = set(own)
+    for rel, text in _code_texts(home, cfg):
+        here = rel.casefold().split("/")[-2] if "/" in rel else ""
+        for name in set(WRITTEN.findall(text)):
+            head, _, last = name.casefold().rpartition("/")
+            before = head.rsplit("/", 1)[-1].strip(".")
+            if last in wanted and ("." in last or "/" in name):  # a name several paths share, written alone or under another folder, is another page's
+                full = "/" + name.lstrip("./")
+                left -= {i for i in wanted[last] if rel not in own[i] and (len(paths[last]) == 1 or folder[i] == (before or here))
+                         and not (len(full) > len(place[i][0]) and place[i][1].endswith(full))}  # its place in the project: a tool's report
+    return left
+
+
 def _shape(code: str) -> str:
     """A pattern for codes written like this one (``KNA010``: three letters, three digits). It ends where the code does:
     no digit goes on, and after a last letter no word it would be the start of (``KNA010A`` is not in ``KNA010Action``,

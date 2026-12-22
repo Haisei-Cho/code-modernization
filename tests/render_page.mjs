@@ -49,13 +49,18 @@ const driver = `
   await tick();
   Object.assign(out, {home: $('view').textContent, nav: $('nav-home').className});
   out.features = await go('#features');
-  if (visits) {  // each page, then each button pressed on it ("#area/x|CRUD図"): what the page shows at the end
+  if (visits) {  // each page, then each button pressed on it ("#area/x|CRUD図"), or a line of the tree by its ▸ ("▸ x")
+    // or by the rest of the line ("= x"): what the page shows at the end
     out.visits = {};
     for (const v of visits) {
       const [hash, ...press] = v.split('|');
       out.visits[v] = await go(hash);
       for (const text of press) {
-        find($('view'), (n) => n.tag === 'button' && n.textContent.startsWith(text)).onclick();
+        if (/^[▸=] /.test(text)) {
+          const line = find($('view'), (n) => n.tag === 'summary' && n.textContent.slice(1).startsWith(text.slice(2)));
+          line.onclick({ target: text[0] === '▸' ? find(line, (n) => n.className === 'twist') : line, preventDefault() {} });
+          if (text[0] === '=') route();  // the browser's hashchange
+        } else find($('view'), (n) => n.tag === 'button' && n.textContent.startsWith(text)).onclick();
         await settle();
         out.visits[v] = $('view').textContent;
       }

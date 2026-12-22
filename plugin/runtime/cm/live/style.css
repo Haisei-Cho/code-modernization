@@ -462,8 +462,8 @@ td.does {white-space:nowrap}
 .tree details {margin-left:12px} .tree > details {margin-left:0}
 .tree summary {cursor:pointer; padding:4px 6px; border-radius:6px; display:flex; gap:6px; align-items:center; list-style:none}
 .tree summary::-webkit-details-marker {display:none}
-.tree summary::before {content:"▸"; color:var(--ink3); width:10px; flex:none}
-.tree details[open] > summary::before {content:"▾"}
+.tree .twist {color:var(--ink3); width:20px; margin:-4px 0 -4px -6px; padding:4px 0; text-align:center; flex:none; border-radius:6px}
+.tree .twist:hover {color:var(--ink); background:var(--hair)}
 .tree a {color:inherit; text-decoration:none}
 .tree summary:hover,.tree .leaf:hover {background:var(--accent-wash)}
 .tree .leaf {display:block; padding:3px 6px 3px 28px; border-radius:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
@@ -477,6 +477,7 @@ td.does {white-space:nowrap}
 .byBadge.by-none {border-color:var(--critical); color:var(--critical-ink)}
 .byBadge.by-common {border-color:var(--warn); color:var(--warn-ink)}
 .whyChip {display:inline-flex; gap:4px; align-items:center; margin-right:10px; font-size:12px; color:var(--ink2); white-space:nowrap}
+button.whyChip {padding:2px 8px; margin-right:6px} button.whyChip .byBadge {cursor:inherit} button.whyChip[aria-pressed=true] {border-color:var(--accent); background:var(--accent-wash)}
 .progressCell {display:inline-flex; gap:8px; align-items:center; white-space:nowrap}
 .progressCell .meter {display:inline-block; width:70px}
 .progressCell .meter i {background:var(--good)}
@@ -550,4 +551,4 @@ svg.focus .edge.hot {stroke-width:2.2}
 .lg.table {background:#e3f4e9; border:1px solid #0f9d58}
 .lg.eshow {height:2px !important; background:#257de0} .lg.eplain {height:2px !important; background:#9aa3ae}
 .lg.eforward {height:0 !important; border-top:2px dashed #e8710a} .lg.evia {height:0 !important; border-top:2px dashed #0f9d58}
-@media (max-width:1100px) {.split {grid-template-columns:1fr} .tree {position:static; max-height:320px}}
+@media (max-width:1100px) {.split {grid-template-columns:1fr} .tree {position:relative; top:0; max-height:320px}}

@@ -16,10 +16,12 @@ A value of a later sign that most of the features an earlier sign placed share i
 ``_billing`` whose screens are all under the menu heading 請求 is 請求, so a 業務 has one name whichever sign found
 it. The other signs that say the same are kept (``agree``), and those that say otherwise (``against``).
 
-A feature opened from three or more 業務 (a search every screen links to) is 共通 (``common``): it is part of none.
-A link on a page the features of three or more 業務 show (a header's menu) says nothing of who opens it.
-A feature no other sign places and that is opened from only one other feature of its 業務, which itself opens few,
-is a part of that feature (a popup, a detail screen): ``fold`` puts it there.
+A feature opened from three or more 業務 (a calendar, a code search every screen links to) is 共通 (``common``): it is
+part of none. One whose own permission or menu says which 業務 it is stays there, with how many others open it
+(``usedBy``): the main screen of the 処方 業務 is opened from everywhere, and is not a common part.
+未分類 is no 業務, and a menu (a feature that opens more than ``HUB`` others) is no user of what it leads to. A link on a page the features of three or more 業務 show (a header's menu) says nothing of who opens it.
+What a feature is made of (its operations, its popups) is worked out from who opens whom (``cm/merge.py``); a feature's
+業務 comes from its own screen, not from those parts.
 
 Each result is a proposal: what a person sets (``given``, an emptied 中分類 too) and what the list says are never
 changed here. An entry no longer in the evidence is passed over (``cm features check`` names it).
@@ -36,15 +38,17 @@ SIGNS = ("document", "guard", "menu", "folder", "tables")
 KEEP = ("document", "given")  # set by the list or by a person: never worked out again
 COMMON = "共通"  # the 業務 of what three or more 業務 open
 COMMON_FROM = 3
+WEAK = ("folder", "tables", "none")  # signs that only say where the code is, not what it is for
+SHOWN_BY = 6  # a page more features than this show (an error page, a message) says nothing of any of them
+HUB = 15  # a feature that opens more features than this is a menu
 LOOSE = "未分類"  # the 業務 of what only a folder of a few features says anything of: its 中分類 is the folder
 SMALL = 3  # a 業務 a folder alone makes needs this many features, else they are 未分類
 MAJORITY = 0.7  # of the features a sign value shares with placed ones, this many in one 業務 make the value that 業務
 AT_LEAST = 2  # ... and at least this many
 COVER = 0.2  # ... and, for a folder, this share of its features: two checked pages do not decide a folder of twenty
-GENERAL = 0.4  # a permission checked by this share of the guarded features is a general check, not a 業務
+GENERAL = 0.4  # a permission checked by this share of the guarded screens and operations is a general check, not a 業務
 OWNER = 0.6  # of the placed features that write a table, this many in one 業務 make it that 業務's table
 EVERYONE = 0.6  # a table read by this share of the 業務 (who may sign in, the staff list) says nothing of one
-FOLD_OPENS = 6  # a feature that opens more features than this is a menu: it takes no other feature as its part
 WORDS = {"document": "機能一覧", "menu": "メニューの見出し", "guard": "権限", "folder": "フォルダ", "tables": "使うテーブル",
          "common": "共通", "given": "人の指定", "none": "手がかりなし"}
 
@@ -52,6 +56,14 @@ WORDS = {"document": "機能一覧", "menu": "メニューの見出し", "guard"
 def present(g: dict, f: dict) -> list[str]:
     """The feature's entries that are in the evidence: a new detection may have dropped one the inventory still has."""
     return [i for i in f.get("entries") or [] if i in g["entries"]]
+
+
+def own(g: dict, f: dict) -> list[str]:
+    """The entries of the feature itself, without those of its parts: what says which 業務 it is in. All of them when it
+    is only its parts (a set of forms)."""
+    parts = {i for p in f.get("parts") or [] for i in p["entries"]}
+    here = present(g, f)
+    return [i for i in here if i not in parts] or here
 
 
 def pages(g: dict, entry_ids: list[str]) -> list[str]:
@@ -99,27 +111,47 @@ def guard_key(text: str) -> tuple[str, str]:
     return head, rest
 
 
-def opened(g: dict, rows: list[dict], placed: dict[str, str] | None = None) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """For each feature, the features that open it (a link, a button or a menu item on their pages, or a forward from
-    their code), and those it opens. With ``placed`` (feature ID -> 業務), a page the features of ``COMMON_FROM`` or
-    more 業務 show is left out: the menu in a header all pages include opens everything from everywhere."""
+def links(g: dict, rows: list[dict], placed: dict[str, str] | None = None):
+    """Every place that opens a feature: (the features whose pages or code it is on, the feature it opens, the label or
+    the opened URL). With ``placed`` (feature ID -> 業務), a page the features of ``COMMON_FROM`` or more 業務 show is
+    left out: the menu in a header all pages include opens everything from everywhere. A link on a page the feature
+    itself shows (a form sent to itself) says nothing of who opens it, whoever else shows that page."""
     idx = describe.index(g)
-    from . import features
-
     owner = {i: f["id"] for f in rows for i in f["entries"]}
+    at = placed if placed is not None else {f["id"]: (f.get("area") or {}).get("key") for f in rows}
     by_file: dict[str, set[str]] = defaultdict(set)
     for f in rows:
         for p in pages(g, present(g, f)):
             by_file[p].add(f["id"])
     if placed is not None:
         by_file = {p: fids for p, fids in by_file.items() if len({placed[x] for x in fids if x in placed} - {COMMON}) < COMMON_FROM}
-    into: dict[str, set[str]] = defaultdict(set)
-    for i, labels in idx["entries"].items():
-        if i not in owner:
+
+    def froms(x: dict) -> set[str]:
+        return by_file.get(str(x.get("module") if "kind" not in x else x.get("path")).partition("#")[0], set())
+
+    for found in (idx["entries"], idx["opens"]):
+        for i, xs in found.items():
+            for x in xs if i in owner else ():
+                if x.get("kind") in (None, "link", "button", "menu") and froms(x) and owner[i] not in froms(x):
+                    yield froms(x), owner[i], x
+    for page, xs in idx["views"].items():  # a page a feature shows: who links to the page opens the feature
+        shown = by_file.get(page, set())
+        if len(shown) > SHOWN_BY and (len({at.get(fid) for fid in shown}) > 1 or None in {at.get(fid) for fid in shown}):
             continue
-        for x in labels:
-            if x["kind"] in ("link", "button", "menu") and x.get("path"):
-                into[owner[i]] |= by_file.get(x["path"], set()) - {owner[i]}
+        for x in xs:
+            if x.get("kind") in (None, "link", "button", "menu") and froms(x):
+                for fid in sorted(shown - froms(x)):
+                    yield froms(x), fid, x
+
+
+def opened(g: dict, rows: list[dict], placed: dict[str, str] | None = None) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """For each feature, the features that open it (``links``, or a forward from their code), and those it opens."""
+    from . import features
+
+    owner = {i: f["id"] for f in rows for i in f["entries"]}
+    into: dict[str, set[str]] = defaultdict(set)
+    for froms, to, _ in links(g, rows, placed):
+        into[to] |= froms
     for f in rows:
         for i in features.transitions(g, f["entries"]):
             if i in owner and owner[i] != f["id"]:
@@ -131,30 +163,42 @@ def opened(g: dict, rows: list[dict], placed: dict[str, str] | None = None) -> t
     return into, out
 
 
+def _checks(g: dict, idx: dict, entry_ids: list[str]) -> list[dict]:
+    """The labels of the permissions the entries check, those on their nearest pages first."""
+    found = [x for p in pages(g, entry_ids) for x in idx["modules"].get(p, []) if x["kind"] == "guard"]
+    return found + [x for i in entry_ids for x in idx["entries"].get(i, []) if x["kind"] == "guard"]
+
+
 def signs(g: dict, rows: list[dict]) -> dict[str, dict[str, tuple[str, str, str]]]:
     """For each sign, the features it says something of: feature ID -> (業務, 中分類, why)."""
     idx = describe.index(g)
     found: dict[str, dict[str, tuple[str, str, str]]] = {s: {} for s in SIGNS}
     guarded: dict[str, Counter] = {}
     where: dict[str, dict[str, dict]] = {}  # feature ID -> permission -> the first label that checks it
+    spread: Counter = Counter()
+    units = 0
     for f in rows:
         listed = f.get("listed") or {}
         if listed.get("area"):
             found["document"][f["id"]] = (listed["area"], listed.get("sub", ""), f"{(f.get('named') or {}).get('where', '')} の 大分類")
-        entries = present(g, f)
+        entries = own(g, f)
         heads = Counter(x["text"] for i in entries for x in idx["entries"].get(i, []) if x["kind"] == "menu")
         if heads:
             text, _ = heads.most_common(1)[0]
             at = next(x for i in entries for x in idx["entries"].get(i, []) if x["kind"] == "menu" and x["text"] == text)
             found["menu"][f["id"]] = (text, "", f"メニュー『{text}』の下（{describe.where(at)}）")
         # of permissions checked as often, the first one written on its nearest page says what the feature is
-        checked = [x for p in pages(g, entries) for x in idx["modules"].get(p, []) if x["kind"] == "guard"]
-        checked += [x for i in entries for x in idx["entries"].get(i, []) if x["kind"] == "guard"]
+        checked = _checks(g, idx, entries)
         if checked:
             guarded[f["id"]] = Counter(x["text"] for x in checked)
             where[f["id"]] = {x["text"]: x for x in reversed(checked)}
-    spread = Counter(k for c in guarded.values() for k in {guard_key(t)[0] for t in c})
-    general = {k for k, n in spread.items() if len(guarded) >= 10 and n >= GENERAL * len(guarded)}
+        # how general a permission is: over all the screens and operations, however they were put together
+        for ids in [entries, *([i for i in p["entries"] if i in g["entries"]] for p in f.get("parts") or [])]:
+            of = checked if ids is entries else _checks(g, idx, ids)
+            if of:
+                units += 1
+                spread.update({guard_key(x["text"])[0] for x in of})
+    general = {k for k, n in spread.items() if units >= 10 and n >= GENERAL * units}
     for fid, checks in guarded.items():
         usable = [(t, n) for t, n in checks.items() if guard_key(t)[0] not in general and guard_key(t)[0]]
         if usable:
@@ -162,7 +206,7 @@ def signs(g: dict, rows: list[dict]) -> dict[str, dict[str, tuple[str, str, str]
             head, rest = guard_key(text)
             found["guard"][fid] = (head, rest, f"権限『{text}』を確認（{describe.where(where[fid][text])}）")
     for f in rows:
-        fine, coarse = folders(g, present(g, f))
+        fine, coarse = folders(g, own(g, f))
         found["folder"][f["id"]] = (fine, coarse, "")
     return found
 
@@ -292,17 +336,20 @@ def assign(g: dict, doc: dict, tables: dict[str, dict[str, str]] | None = None) 
             else:
                 placed[fid], how[fid] = LOOSE, ("none", f"フォルダ {coarse[fid]} のほかに手がかりがありません")
                 subs[fid] = (coarse[fid], "folder")
-    into, _ = opened(g, rows, placed)
+    into, out = opened(g, rows, placed)
+    menus = {fid for fid, those in out.items() if len(those) > HUB}  # a menu leads everywhere: it says nothing of who uses a screen
     counts: Counter = Counter()
     for f in rows:
         fid = f["id"]
         key, (by, why) = placed[fid], how[fid]
-        froms = sorted({placed[s] for s in into.get(fid, ()) if s in placed} - {COMMON, key})
+        froms = sorted({placed[s] for s in into.get(fid, ()) if s in placed and s not in menus} - {COMMON, LOOSE, key})
         home = None
-        if by not in KEEP and len(froms) + 1 >= COMMON_FROM:
+        used = len(froms) if len(froms) + 1 >= COMMON_FROM else 0
+        if by in WEAK and used:
             home, key, by, why = key, COMMON, "common", f"{len(froms) + 1} の業務から開かれる（{'、'.join(froms[:4])} ほか）"
         f["area"] = {"key": key, "by": by, "why": why, **({"agree": agree[fid]} if agree.get(fid) else {}),
-                     **({"against": against[fid][:3]} if against.get(fid) else {}), **({"home": home} if home else {})}
+                     **({"against": against[fid][:3]} if against.get(fid) else {}), **({"home": home} if home else {}),
+                     **({"usedBy": used} if used and not home else {})}
         if key == COMMON:
             f.pop("sub", None)
         elif fid in subs:
@@ -337,69 +384,6 @@ def _display(name: str, by: str) -> str:
     if by == "guard":
         return name.strip("_").replace("_", " ") or name
     return name
-
-
-def fold(g: dict, doc: dict) -> int:
-    """Put each feature that only one other feature of its 業務 opens into that feature, as one of its parts (a popup,
-    a detail screen): only features worked out from the code (not listed, nothing asked), never 共通, never into a
-    feature that opens more than a few others (a menu). Chains fold into their first feature. Returns how many were
-    folded; the features are numbered again."""
-    rows = [f for f in doc["features"] if f.get("entries")]
-    into, _ = opened(g, rows)  # a feature a shared menu opens too is no part of one
-    _, out = opened(g, rows, {f["id"]: (f.get("area") or {}).get("home") or (f.get("area") or {}).get("key") or LOOSE for f in rows})
-    by_id = {f["id"]: f for f in rows}
-
-    def free(f: dict) -> bool:
-        return (f["source"] == "derived" and f["status"] == "proposed" and not f.get("asks") and not f.get("agreed")
-                and (f.get("area") or {}).get("key") != COMMON)
-
-    parent = {f["id"]: f["id"] for f in rows}
-
-    def find(x: str) -> str:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for f in rows:
-        froms = into.get(f["id"], set())
-        if len(froms) != 1 or not free(f):
-            continue
-        p = by_id.get(next(iter(froms)))
-        if p is None or not free(p) or len(out.get(p["id"], ())) > FOLD_OPENS or len(out.get(f["id"], ())) > FOLD_OPENS:
-            continue
-        if (p.get("area") or {}).get("key") != (f.get("area") or {}).get("key"):
-            continue
-        a, b = find(f["id"]), find(p["id"])
-        if a != b:
-            parent[a] = b
-    groups: dict[str, list[dict]] = defaultdict(list)
-    for f in rows:
-        groups[find(f["id"])].append(f)
-    from .features import _weakest
-
-    folded = 0
-    keep = []
-    for f in doc["features"]:
-        if f.get("entries") and find(f["id"]) != f["id"]:
-            folded += 1
-            continue
-        parts = [x for x in groups.get(f["id"], []) if x is not f]
-        if parts:
-            f["entries"] = f["entries"] + [i for x in parts for i in x["entries"]]
-            f["parts"] = [{"name": x["name"], "entries": x["entries"]} for x in parts]
-            f["evidence"] = _weakest([f["evidence"], *(x["evidence"] for x in parts)])
-        keep.append(f)
-    renumber = {f["id"]: f"F-{n:03d}" for n, f in enumerate(keep, 1)}
-    for f in keep:
-        f["id"] = renumber[f["id"]]
-        for ask in f.get("asks", []):
-            if ask.get("suggest") in renumber:
-                old = ask["suggest"]
-                ask["suggest"] = renumber[old]
-                ask["why"] = ask.get("why", "").replace(old, renumber[old], 1)
-    doc["features"] = keep
-    return folded
 
 
 def edit(doc: dict, spec: dict) -> dict:
@@ -440,14 +424,18 @@ def edit(doc: dict, spec: dict) -> dict:
 
 
 def summary(doc: dict) -> list[dict]:
-    """The 業務 in the order of the list: each with its name, how it was found, its 中分類 and its features by status."""
+    """The 業務 in the order of the list: each with its name, how it was found, its 中分類 and its features by status.
+    The candidates for unused are counted apart (``unused``) until a person decides."""
     known = doc.get("areas") or {}
     out: dict[str, dict] = {}
     for f in doc["features"]:
         a = f.get("area") or {"key": LOOSE, "by": "none"}
         row = out.setdefault(a["key"], {"key": a["key"], "name": (known.get(a["key"]) or {}).get("name", a["key"]),
                                          "by": (known.get(a["key"]) or {}).get("by", a.get("by")), "features": 0,
-                                         "proposed": 0, "confirmed": 0, "excluded": 0, "subs": Counter()})
+                                         "proposed": 0, "confirmed": 0, "excluded": 0, "unused": 0, "subs": Counter()})
+        if f.get("unused") and f["status"] == "proposed":
+            row["unused"] += 1
+            continue
         row["features"] += 1
         row[f["status"]] += 1
         row["subs"][(f.get("sub") or {}).get("key", "")] += 1

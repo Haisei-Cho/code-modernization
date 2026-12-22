@@ -23,6 +23,7 @@ NAMING = ("link", "title", "comment")  # where a name is taken from, in this ord
 #                                        says, what the code says
 GENERIC = 3  # a link text used for this many different URLs is an operation's word ("Edit", "削除"), not a name
 COMMENT_NAME = 40  # a comment longer than this says what the code does; it is shown, but it is not a name
+EVERYWHERE = 6  # a page more groups of entries than this show says nothing of any of them
 SHARED = 3  # of this many entries put together, a name must be carried by a third of them
 SUFFIX = re.compile(r"(?:画面|ページ|page|screen)$")
 LETTERS = {"insert": "C", "merge": "CU", "select": "R", "update": "U", "delete": "D", "truncate": "D", "call": "X"}
@@ -31,6 +32,7 @@ LETTER_NAMES = {"C": "登録", "R": "照会", "U": "更新", "D": "削除", "X":
 NAVIGATION = re.compile(r"^\W*(?:back|return|home|top|prev(?:ious)?|next|done|close|cancel|ok|part\s*\d|page\s*\d|pg\.?\s*\d|"
                         r"click here|more)\b|\bback to\b|\((?:pg|page|part)\.?\s*\d+\)|"
                         r"^\W*(?:戻る|もどる|次へ|前へ|閉じる|トップ|ホーム|メニューへ|一覧へ|こちら)", re.I)  # where a link goes, not what is there
+FAILURE = re.compile(r"\berrors?\b|\bnot found\b|\bdenied\b|エラー|失敗|見つかりません", re.I)  # a page shown when it went wrong: not what it does
 CHANGING = re.compile(r"save|add|update|insert|create|regist|submit|upload|import|send|post|delete|remove|cancel|reset|clear|"
                       r"登録|更新|保存|送信|削除|取消|変更", re.I)  # an operation's name that says it changes something
 
@@ -58,7 +60,13 @@ def index(g: dict) -> dict:
     A URL leads to the entries at its path whose query it contains, and of those to the most specific: a link to
     ``/order.x?op=save&id=3`` is the save operation's (``/order.x?op=save``), not the screen's (``/order.x``). A URL
     written without an extension (``/order``, as a framework's link tag writes it) leads to any entry at that path
-    with one."""
+    with one.
+
+    ``opens`` has, for each entry, what opens it by a URL in its code (``g["opens"]``): the same rules, and two more. A
+    ``*`` in the URL is a value the program puts there, and stands for any page of that folder. A URL that is no
+    entry's path (the page it is written on is shown inside another, so the path starts elsewhere) is the one entry
+    path that ends with it, or with most of it. ``views`` has the same for the pages that are not entries (what an
+    operation shows): who opens the page opens the feature that shows it."""
     if "_texts" in g:
         return g["_texts"]
     modules: dict[str, list[dict]] = {}
@@ -71,6 +79,8 @@ def index(g: dict) -> dict:
             full.setdefault(path, []).append((i, query))
             stems.setdefault(_stem(path), []).append((i, query))
     entries: dict[str, list[dict]] = {}
+    page_at = {v["url"]: m for m, v in (g.get("views") or {}).items() if v.get("url")}
+    views: dict[str, list[dict]] = {}
     places: dict[str, set[str]] = {}  # a link's text -> the paths it leads to
     for label in g.get("labels", []):
         if label.get("module"):
@@ -86,15 +96,56 @@ def index(g: dict) -> dict:
         path, query = _split(label["url"])
         if label["kind"] == "link":
             places.setdefault(norm(label["text"]), set()).add(path)
-        last = path.rsplit("/", 1)[-1]
-        found = [(i, q) for i, q in (full.get(path) if "." in last else stems.get(path)) or [] if q <= query]
-        if found:
-            best = max(len(q) for _, q in found)
-            for i, q in found:
-                if len(q) == best:
-                    entries.setdefault(i, []).append(label)
-    g["_texts"] = {"modules": modules, "entries": entries, "generic": {t for t, p in places.items() if len(p) >= GENERIC}}
+        if path in page_at:
+            views.setdefault(page_at[path], []).append(label)
+            continue
+        for i in _leads(full, stems, path, query):
+            entries.setdefault(i, []).append(label)
+    ends: dict[str, list[str]] = {}  # the last part of a path -> the entry paths that end with it
+    for path in full:
+        ends.setdefault(path.rsplit("/", 1)[-1], []).append(path)
+    opens: dict[str, list[dict]] = {}
+    for x in g.get("opens", []):
+        path, query = _split(x["url"])
+        if path in page_at:
+            views.setdefault(page_at[path], []).append(x)
+            continue
+        if "*" in path:
+            shape = re.compile(re.escape(path).replace(r"\*", "[^/]*"))
+            hits = [i for p, found in full.items() if shape.fullmatch(p) for i, _ in found]
+        else:
+            at = path if path in full or path in stems else _nearest_path(path, ends.get(path.rsplit("/", 1)[-1], []))
+            # without the operation's parameter it may be any operation at that path
+            hits = (_leads(full, stems, at, query) or [i for i, _ in full.get(at, stems.get(at, []))]) if at else []
+        for i in hits:
+            opens.setdefault(i, []).append(x)
+    g["_texts"] = {"modules": modules, "entries": entries, "opens": opens, "views": views, "generic": {t for t, p in places.items() if len(p) >= GENERIC}}
     return g["_texts"]
+
+
+def _leads(full: dict, stems: dict, path: str, query: frozenset) -> list[str]:
+    """The entries a URL leads to: those at its path whose query it contains, the most specific of them."""
+    found = [(i, q) for i, q in (full.get(path) if "." in path.rsplit("/", 1)[-1] else stems.get(path)) or [] if q <= query]
+    best = max((len(q) for _, q in found), default=0)
+    return [i for i, q in found if len(q) == best]
+
+
+def _nearest_path(path: str, known: list[str]) -> str | None:
+    """Of the entry paths with the same last part, the one that shares the most of the path's end; None when two do."""
+    want = path.split("/")[::-1]
+
+    def shared(p: str) -> int:
+        n = 0
+        for a, b in zip(want, p.split("/")[::-1]):
+            if a != b or not a:
+                break
+            n += 1
+        return n
+
+    ranked = sorted(known, key=lambda p: (-shared(p), p))
+    if not ranked or (len(ranked) > 1 and shared(ranked[0]) == shared(ranked[1])):
+        return None
+    return ranked[0]
 
 
 def _out(g: dict) -> dict[str, list[tuple[str, str]]]:
@@ -161,10 +212,23 @@ def texts(g: dict, entry_id: str) -> dict[str, list[dict]]:
     return out
 
 
+def everywhere(g: dict) -> set[str]:
+    """The pages that more than ``EVERYWHERE`` groups of entries show (an error page, a message): what such a page says
+    is not what one of them does."""
+    if "_everywhere" not in g:
+        shown: dict[str, set] = {}
+        for i, e in g["entries"].items():
+            for s in screens(g, i):
+                shown.setdefault(s, set()).add(e.get("group") or i)
+        g["_everywhere"] = {s for s, by in shown.items() if len(by) > EVERYWHERE}
+    return g["_everywhere"]
+
+
 def name(g: dict, entry_ids: list[str]) -> dict | None:
     """A name for entries put together, from the code: the text of the links that lead to them (not an operation's
     word), else their screen's title, else the comment on their code, else an agent's proposal. Of several texts, the
-    one most entries carry, then the one written most often, then the first: the same name on every run. ``agree``
+    one most entries carry, then the one written most often, then the first: the same name on every run. A page shown
+    everywhere, and one that says something went wrong, give no name. ``agree``
     lists the other kinds of text that say the same."""
     idx = index(g)
     found: dict[str, Counter] = {k: Counter() for k in (*NAMING, "name")}
@@ -178,6 +242,8 @@ def name(g: dict, entry_ids: list[str]) -> dict | None:
                 continue  # a link to one operation of many names that operation, not all of them
             if kind == "link":  # a page's links to itself sort and page it; "back", "next" say where, not what
                 labels = [x for x in labels if x.get("path") not in own and not NAVIGATION.search(x["text"]) and norm(x["text"]) not in idx["generic"]]
+            if kind == "title":
+                labels = [x for x in labels if x.get("module") not in everywhere(g) and not FAILURE.search(x["text"])]
             said = Counter(x["text"] for x in labels if nameable(x["text"]) and (kind != "comment" or len(x["text"]) <= COMMENT_NAME))
             used[kind].update(said)
             for text in said:

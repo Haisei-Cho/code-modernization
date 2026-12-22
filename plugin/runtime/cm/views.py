@@ -85,12 +85,16 @@ def overview(ctx: Context, review: set[str] | None = None) -> dict:
                      "entries": len(f["entries"]), "by": a.get("by", "none"), "why": a.get("why", ""),
                      **({"agree": a["agree"]} if a.get("agree") else {}), **({"against": a["against"]} if a.get("against") else {}),
                      **({"home": a["home"]} if a.get("home") else {}), **({"parts": len(f["parts"])} if f.get("parts") else {}),
+                     **({"usedBy": a["usedBy"]} if a.get("usedBy") else {}), **({"unused": True, "ids": f["entries"], "areaName": ctx.name(ctx.area[f["id"]]),
+                         "url": features.label(ctx.g["entries"].get(f["entries"][0]) or {})}
+                        if f.get("unused") and f.get("status") == "proposed" else {}),
                      **({"asks": sorted({x.get("kind") for x in f["asks"] if isinstance(x, dict)})} if f.get("asks") else {}),
                      "crud": crud, "opens": sorted(ctx.out.get(f["id"], ())), "openedBy": sorted(ctx.into.get(f["id"], ()))})
-    summary = areas.summary(ctx.doc)
+    summary = [s for s in areas.summary(ctx.doc) if s["features"]]  # not one that only candidates for unused are in
     for s in summary:
-        s["review"] = sum(1 for r in rows if r["area"] == s["key"] and r["review"])
-        s["why"] = Counter(r["by"] for r in rows if r["area"] == s["key"]).most_common()
+        mine = [r for r in rows if r["area"] == s["key"] and not r.get("unused")]
+        s["review"] = sum(1 for r in mine if r["review"])
+        s["why"] = Counter(r["by"] for r in mine).most_common()
     relations: Counter = Counter()
     for fid, targets in ctx.out.items():
         for t in targets:
@@ -113,8 +117,9 @@ def overview(ctx: Context, review: set[str] | None = None) -> dict:
         tables.append({"id": t.removeprefix("db:"), **({"label": ctx.labels[t]["text"]} if t in ctx.labels else {}),
                        **({"owner": owner[t]} if t in owner else {}), **({"everyone": True} if t in ctx.everyone else {}),
                        "areas": {a: "".join(ch for ch in "CRUDXW" if ch in cs) for a, cs in sorted(by_area.items())}})
-    common_screens = [{"id": r["id"], "name": r["name"], "areas": sorted(ctx.opens_from(r["id"]) - {areas.COMMON})}
-                      for r in rows if r["area"] == areas.COMMON]
+    # with no 業務 of its own, or one that three or more others open as well
+    common_screens = [{"id": r["id"], "name": r["name"], **({} if r["area"] == areas.COMMON else {"area": r["area"]}), "areas": sorted(ctx.opens_from(r["id"]) - {areas.COMMON})}
+                      for r in rows if r["area"] == areas.COMMON or r.get("usedBy")]
     common_screens.sort(key=lambda x: (-len(x["areas"]), x["id"]))
     parts = sorted(ctx.shared, key=lambda p: (-len(ctx.file_areas[p]), p))
     masters = [{"id": t.removeprefix("db:"), **({"label": ctx.labels[t]["text"]} if t in ctx.labels else {}), "owner": owner[t],

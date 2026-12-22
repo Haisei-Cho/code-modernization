@@ -25,6 +25,7 @@ from xml.etree import ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import opens  # noqa: E402
 import pagetext  # noqa: E402
 
 SKIP = {".git", ".svn", ".hg", "node_modules", "__pycache__", ".modernize", "target", ".gradle"}
@@ -290,6 +291,7 @@ def main(root: Path) -> dict:
         seen_entries.add(module)
         entries.append({"id": "J-" + short(kind, module), "name": name, "module": module, "path": path, "line": line,
                         **({"url": url} if url else {}), **({"group": group} if group else {}), **({"scope": scope} if scope is not None else {}),
+                        **({"caller": "system"} if kind in ("rest", "soap") else {}),
                         "details": {"kind": kind, **{k: v for k, v in details.items() if v}}})
 
     def url_of(pattern: str) -> str | None:
@@ -553,6 +555,13 @@ def main(root: Path) -> dict:
         if web is not None and not path[len(web):].upper().startswith(("WEB-INF/", "META-INF/")):
             openable[path] = (web, path[len(web):])
     by = views_named(named, roots, openable)
+    mapped = {(u.text or "").strip()[2:].lower() for _, _, tree in webs for m in tree.iter("servlet-mapping") for u in m.iter("url-pattern")
+              if (u.text or "").strip().startswith("*.")}
+    opened, included, joined = opens.read({rel(p): p for p in files}, roots, mapped, text, {s.rel: s.src for s in sources})
+    edges.extend(included)
+    for page, part in joined:  # a part of the page whose include works its name out: not opened by itself
+        if part in openable:
+            by.setdefault(part, page)
     views = []
     for path, (web, inner) in openable.items():
         if path in by and posixpath.basename(inner) not in welcome:
@@ -567,12 +576,13 @@ def main(root: Path) -> dict:
     stats["interceptors"] = len(interceptors)
     stats["views"] = len(views)
     stats["labels"] = counted
+    stats["opens"] = len(opened)
     if not webs and not ejbs and not entries:
         gaps.append("web.xml・ejb-jar.xml・コンテナが呼ぶクラスが見つかりません。Java EE のプロジェクトかどうか確認してください。")
     seen = set()
     unique = [e for e in edges if not ((k := (e["from"], e["to"], e["kind"])) in seen or seen.add(k))]
     return {"entries": entries, "interceptors": list({i["id"]: i for i in interceptors}.values()), "edges": unique, "views": views,
-            "labels": labels, "gaps": sorted(set(gaps)), "stats": stats}
+            "labels": labels, "opens": opened, "gaps": sorted(set(gaps)), "stats": stats}
 
 
 def views_named(named: list[tuple[str, bool, str]], roots: list[str], openable: dict[str, tuple[str, str]]) -> dict[str, str]:

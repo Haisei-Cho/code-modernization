@@ -111,12 +111,13 @@ function fillProposals(m) {
   const ps = m.proposals;
   const q = ui.query.trim().toLowerCase();
   const chips = [
-    ['all', 'すべて', (p) => true],
-    ['review', '確認が必要', (p) => p.review],
+    ['all', 'すべて', (p) => !p.unused],
+    ['review', '確認が必要', (p) => p.review && !p.unused],
     ['settled', '根拠がそろった', (p) => p.settled && p.status === 'proposed'],
     ['conflict', '一覧の行が食い違う', (p) => (p.asks || []).includes('conflict')],
     ['unlisted', '一覧にない', (p) => (p.asks || []).includes('unlisted')],
-    ...EVIDENCE.map((k) => [k, PROPOSED[k], (p) => p.evidence === k && p.status !== 'excluded']),
+    ['unused', '未使用の候補', (p) => p.unused],
+    ...EVIDENCE.map((k) => [k, PROPOSED[k], (p) => p.evidence === k && p.status !== 'excluded' && !p.unused]),
     ['excluded', '除外', (p) => p.status === 'excluded'],
   ];
   if (!chips.some(([k]) => k === ui.proposal)) ui.proposal = 'all';
@@ -191,11 +192,11 @@ function fillProposals(m) {
                   { class: p.status === 'excluded' ? 'excluded' : '' },
                   el('td', { class: 'pick' }, p.status === 'proposed' ? pick(p) : null),
                   el('td', { class: 'mono' }, link(p)),
-                  el('td', null, link(p, bold(breakable(p.name))), p.reason ? div('mute', '除外の理由: ' + p.reason) : null),
+                  el('td', null, link(p, bold(breakable(p.name))), p.parts ? el('small', { title: 'この機能に含まれる操作と画面' }, '　＋' + num(p.parts)) : null, p.reason ? div('mute', '除外の理由: ' + p.reason) : null),
                   el('td', { class: 'mute' }, NAMED[p.named] || '—'),
                   el('td', null, evidenceBadge(p.evidence)),
                   el('td', { class: 'num' }, num(p.entries)),
-                  el('td', null, p.review ? badge('serious', '!', '確認が必要') : span(p.status === 'confirmed' ? 'ok' : 'mute', STATUS[p.status] || p.status)),
+                  el('td', null, p.unused ? badge('warn', '?', '未使用の候補') : p.review ? badge('serious', '!', '確認が必要') : span(p.status === 'confirmed' ? 'ok' : 'mute', STATUS[p.status] || p.status)),
                 ),
               )
             : el('tr', null, el('td', { colspan: 7, class: 'mute' }, '条件に合う案はありません。')),
@@ -213,6 +214,7 @@ const NAMED = {
   link: 'リンクの文字',
   title: '画面のタイトル',
   comment: 'コードのコメント',
+  table: '画面をまとめる表やフォルダ',
   agent: 'AI の提案',
   given: 'まとめたときに付けた名前',
   entry: 'URL・コード上の名前',
@@ -228,7 +230,7 @@ function drawProposal(m, p) {
     limit.entries = PAGE_ROWS;
   }
   const crumbs = div('crumbs', el('a', { href: '#features' }, '機能（案）'), ' › ', p.id);
-  const state = p.review ? badge('serious', '!', '確認が必要') : span(p.status === 'confirmed' ? 'ok' : 'mute', STATUS[p.status] || p.status);
+  const state = p.unused ? badge('warn', '?', '未使用の候補') : p.review ? badge('serious', '!', '確認が必要') : span(p.status === 'confirmed' ? 'ok' : 'mute', STATUS[p.status] || p.status);
   const head = (named) =>
     div(
       'pageHead',
@@ -255,6 +257,7 @@ function drawProposal(m, p) {
     head(f.named),
     placeCard(f),
     aboutCard(f),
+    partsCard(f),
     asksCard(f, m),
     decisionCard(f, m),
     diagramsCards(f),
@@ -293,7 +296,7 @@ function aboutCard(f) {
 }
 function asksCard(f, m) {
   if (f.status !== 'proposed') return null;
-  const asks = f.asks || [];
+  const asks = [...(f.unused ? [{ kind: 'unused', text: f.unused + '。', entries: [] }] : []), ...(f.asks || [])];
   const questions = f.notes?.question || [];
   const names = Object.fromEntries((m.proposals || []).map((x) => [x.id, x.name]));
   if (!asks.length && !questions.length)
@@ -315,7 +318,9 @@ function asksCard(f, m) {
         ? '正しい行の案へ、下の「操作」で入口を選んで移してください。'
         : a.kind === 'unlisted'
           ? (a.why ? '近い機能: ' + a.why + '。' : '') + '一覧に入れるなら近い案へまとめ、使っていないなら除外してください。'
-          : '';
+          : a.kind === 'unused'
+            ? '使っていなければ、下の「操作」で除外してください。ブックマークや外部のシステムから開く画面なら、確定してください。'
+            : '';
     return el('li', null, div('', a.text), hint ? small(hint) : null, act ? div('decide', act) : null);
   };
   return el(

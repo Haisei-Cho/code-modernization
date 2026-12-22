@@ -34,6 +34,8 @@ INCLUDES = re.compile(r"""<%@\s*include\s+file\s*=\s*["']([^"']+)["']"""
                       r"""|<jsp:directive\.include\s+file\s*=\s*["']([^"']+)["']"""
                       r"""|<jsp:include\s[^>]*?\bpage\s*=\s*["']([^"']+)["']"""
                       r"""|<(?:c:import|tiles:insert|tiles:insertTemplate)\s[^>]*?\b(?:url|page|template)\s*=\s*["']([^"']+)["']""", re.I)
+# an include whose folder is written and only the name is worked out ("/order/" + tab + ".jsp"): the Java EE pack joins its pages
+COMPUTED = re.compile(r"""<%=\s*"[\w\-./]*/[\w\-]*"\s*\+[^\n]{1,160}?\+\s*"[\w\-]*\.\w+""")
 TILES_INSERT = re.compile(r"""<tiles:insert(?:Definition)?\s[^>]*?\bdefinition\s*=\s*["']([^"']+)["']""", re.I)
 
 
@@ -395,7 +397,7 @@ def main(root: Path) -> dict:
         for m in INCLUDES.finditer(src):
             ref = next(g for g in m.groups() if g is not None)
             if any(x in ref for x in ("<%", "${", "#{")):
-                dynamic += 1
+                dynamic += 0 if COMPUTED.match(src, src.find("<%", m.start())) else 1
                 continue
             if ref.startswith("/"):
                 hit, _ = web_file(ref, web_root(page))
