@@ -336,7 +336,7 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
     memo: dict = {}
     texts: dict[str, str] = {}
     out = {"component": comp["id"], "source": source, "entries": [], "edges": [], "rules": [], "interceptors": [], "explained": [],
-           "views": [], "gaps": [], "rejected": []}
+           "views": [], "labels": [], "gaps": [], "rejected": []}
     gaps = data.get("gaps", [])
     require(isinstance(gaps, list) and all(isinstance(g, str) for g in gaps), "gaps は文字列の配列にしてください。")
     out["gaps"] = gaps
@@ -358,11 +358,12 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
                 require(isinstance(item.get("urls"), list) and item["urls"] and all(isinstance(u, str) and u.startswith(("/", "*."))
                                                                                     for u in item["urls"]),
                         f"{item['id']}: urls は URL のパターン（/*、/admin/*、*.html、/login など）の配列にしてください。")
-            file = inside(home, f"{prefix}/{item['path']}")
+            rel = _placed(home, prefix, item["path"])
+            file = inside(home, rel)
             require(file.is_file(), f"根拠のファイルがありません: {item['path']}")
             length = len(file.read_bytes().splitlines())
             require(type(item.get("line")) is int and 1 <= item["line"] <= max(length, 1), f"{item['path']} の行番号が範囲外です（1〜{length}）。")
-            fixed: dict = {"path": f"{prefix}/{item['path']}", "component": comp["id"]}
+            fixed: dict = {"path": rel, "component": comp["id"]}
             if kind == "views" and isinstance(item.get("namedIn"), str):
                 fixed["namedIn"] = f"{prefix}/{item['namedIn']}"
             if kind in ("entries", "interceptors", "views") and item.get("scope") is not None:  # the folder of the application it belongs to
@@ -399,5 +400,70 @@ def normalise(home: Path, comp: dict, data: dict, source: str, agent: bool = Tru
         if problem:
             out["rejected"].append({"from": edge["from"], "to": edge["to"], "kind": edge["kind"], "reason": problem})
         elif src != dst:
-            out["edges"].append({"from": src, "to": dst, "kind": edge["kind"]})
+            ops = sorted({o for o in edge.get("ops") or [] if o in core.OPS}) if edge["kind"] in core.DATA_KINDS and isinstance(edge.get("ops"), list) else []
+            out["edges"].append({"from": src, "to": dst, "kind": edge["kind"], **({"ops": ops} if ops else {})})
+    lines: dict[str, int | None] = {}
+    for label in data.get("labels", []):
+        fixed, problem = _label(home, prefix, label, agent, memo, lines)
+        if problem:
+            out["rejected"].append({"label": label if isinstance(label, dict) else str(label), "reason": problem})
+        else:
+            out["labels"].append({**fixed, "component": comp["id"]})
     return out
+
+
+def _placed(home: Path, prefix: str, path: str) -> str:
+    """The Home's path of a file a report names: written from the component's folder, or with that folder already in
+    front, as ``cm features brief`` and the inventory write it."""
+    path = path.replace("\\", "/")
+    rel = f"{prefix}/{path}" if prefix else path
+    if prefix and path.startswith(prefix + "/") and not inside(home, rel).exists():
+        return path
+    return rel
+
+
+def _label(home: Path, prefix: str, label: object, agent: bool, memo: dict, lines: dict) -> tuple[dict, str]:
+    """A text a person reads (a pack's: a screen's title, the text of a link or a button, a field, a comment) or an
+    agent's note (a name it proposes, what the code does, a question for the person), checked like the rest: its
+    ``path`` and ``line`` must be real, and its ``module`` (where it is) or ``url`` (where it leads) must be given. One
+    that cannot be checked is left out with its reason: a label only explains, it decides nothing."""
+    if not isinstance(label, dict):
+        return {}, "labels の形式が不正です"
+    kinds = core.NOTE_KINDS if agent else core.LABEL_KINDS
+    if label.get("kind") not in kinds:
+        return {}, f"kind は {' / '.join(kinds)} のいずれかにしてください"
+    text = " ".join(str(label.get("text") or "").split())
+    if not text:
+        return {}, "text がありません"
+    module, url = label.get("module"), label.get("url")
+    if not (isinstance(module, str) and module.strip()) and not (isinstance(url, str) and url.startswith("/")):
+        return {}, "module（どこにあるか）か url（/ で始まる、どこへ行くか）が必要です"
+    fixed: dict = {"kind": label["kind"], "text": text[:core.LABEL_TEXT]}
+    if isinstance(module, str) and module.strip():
+        found, why = resolve_ref(home, prefix, module, memo)
+        if found is None:
+            return {}, f"module {module!r} を確認できません（{why}）"
+        if core.is_resource(found) and label["kind"] != "comment":
+            return {}, "データリソースに付けられるのは comment（テーブルの論理名など）だけです"
+        fixed["module"] = found
+    if isinstance(url, str) and url.startswith("/"):
+        fixed["url"] = url.split("#")[0]
+    path = label.get("path")
+    if not isinstance(path, str) or not path:
+        return {}, "根拠の path がありません"
+    try:
+        rel = _placed(home, prefix, path)
+    except Problem:
+        rel = path
+    if rel not in lines:
+        try:
+            file = inside(home, rel)
+            lines[rel] = len(file.read_bytes().splitlines()) if file.is_file() and not core.linked(file) else None
+        except Problem:
+            lines[rel] = None
+    length = lines[rel]
+    if length is None:
+        return {}, f"根拠のファイルがありません: {path}"
+    if type(label.get("line")) is not int or not 1 <= label["line"] <= max(length, 1):
+        return {}, f"{path} の行番号が範囲外です（1〜{length}）"
+    return {**fixed, "path": rel, "line": label["line"]}, ""

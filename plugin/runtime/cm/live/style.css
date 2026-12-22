@@ -439,3 +439,115 @@ th.pick,td.pick {width:28px}
   #side,#banner,#stopStatus,.copy {display:none}
   #app {display:block}
 }
+
+/* ---- a proposal as a person reads it: the CRUD of its data, its screens, the technical part folded ---------------- */
+.crud {display:inline-flex; gap:2px; vertical-align:middle}
+.crud i {display:inline-block; min-width:16px; padding:0 3px; border-radius:3px; font:600 11px/1.6 var(--mono); font-style:normal; text-align:center;
+  background:color-mix(in srgb,var(--write) 26%,var(--surface)); color:var(--ink)}
+.crud i.c-R {background:color-mix(in srgb,var(--read) 22%,var(--surface))}
+.crud i.c-D {background:color-mix(in srgb,var(--serious) 22%,var(--surface))}
+.crud.agent {outline:1.5px dashed var(--agent); outline-offset:1px}
+.screen {padding:8px 0; border-top:1px solid var(--hair)}
+.screen:first-of-type {border-top:none}
+.screen small {color:var(--ink2)}
+.asks li {margin-bottom:8px}
+details.technical {margin-top:16px}
+details.technical>summary {cursor:pointer; font-weight:600; padding:8px 0}
+td.does {white-space:nowrap}
+.legend.named {margin-top:14px; padding-top:12px; border-top:1px solid var(--hair)}
+
+/* ---- the 業務 pages (ADR 0022): tree, 業務機能構成表, matrices, diagrams */
+.split {display:grid; grid-template-columns:300px minmax(0,1fr); gap:20px; align-items:start}
+.tree {position:sticky; top:12px; max-height:calc(100vh - 40px); overflow:auto; background:var(--surface); border:1px solid var(--hair); border-radius:var(--radius); padding:8px; font-size:13px}
+.tree details {margin-left:12px} .tree > details {margin-left:0}
+.tree summary {cursor:pointer; padding:4px 6px; border-radius:6px; display:flex; gap:6px; align-items:center; list-style:none}
+.tree summary::-webkit-details-marker {display:none}
+.tree summary::before {content:"▸"; color:var(--ink3); width:10px; flex:none}
+.tree details[open] > summary::before {content:"▾"}
+.tree a {color:inherit; text-decoration:none}
+.tree summary:hover,.tree .leaf:hover {background:var(--accent-wash)}
+.tree .leaf {display:block; padding:3px 6px 3px 28px; border-radius:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tree .leaf.top {padding-left:8px; display:flex; font-weight:600}
+.tree .sel {background:var(--accent-wash); box-shadow:inset 3px 0 var(--accent)}
+.tree .count {margin-left:auto; color:var(--ink3); font-size:11px; white-space:nowrap}
+.byBadge {display:inline-block; border-radius:5px; padding:0 6px; font-size:11px; border:1px solid var(--hair2); color:var(--ink2); white-space:nowrap; cursor:help}
+.byBadge.by-document,.byBadge.by-given {border-color:var(--good); color:var(--good-ink)}
+.byBadge.by-guard,.byBadge.by-menu {border-color:var(--accent); color:var(--accent-ink); background:var(--accent-wash)}
+.byBadge.by-folder,.byBadge.by-tables {border-color:#c9b6ea; color:#6a3fb0}
+.byBadge.by-none {border-color:var(--critical); color:var(--critical-ink)}
+.byBadge.by-common {border-color:var(--warn); color:var(--warn-ink)}
+.whyChip {display:inline-flex; gap:4px; align-items:center; margin-right:10px; font-size:12px; color:var(--ink2); white-space:nowrap}
+.progressCell {display:inline-flex; gap:8px; align-items:center; white-space:nowrap}
+.progressCell .meter {display:inline-block; width:70px}
+.progressCell .meter i {background:var(--good)}
+table.structure td {padding:6px 10px}
+table.structure td.rs {background:var(--sunken); font-weight:600; border-right:1px solid var(--hair); white-space:nowrap}
+.tbl {display:inline-flex; gap:3px; align-items:center; margin-right:8px; font:12px var(--mono); white-space:nowrap}
+.against small {color:var(--warn-ink)}
+.inline {display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+.inline input[type=text] {font:inherit; padding:6px 10px; border:1px solid var(--hair2); border-radius:8px; background:var(--surface); color:var(--ink); min-width:220px}
+.inline select,.toolbar select {width:auto}
+.toolbar input[type=text] {font:inherit; padding:6px 10px; border:1px solid var(--hair2); border-radius:8px; background:var(--surface); color:var(--ink)}
+.toolbar .grow {flex:1}
+.tabs {display:flex; gap:2px; border-bottom:1px solid var(--hair2)}
+.tabs button {border:0; border-radius:0; background:none; padding:8px 14px; color:var(--ink2); border-bottom:2px solid transparent; min-height:0}
+.tabs button[aria-pressed=true] {color:var(--accent-ink); border-bottom-color:var(--accent); font-weight:600}
+.why {font-size:12px; color:var(--ink2); margin:8px 0 0}
+.partBar {display:inline-block; height:6px; border-radius:3px; background:var(--accent); vertical-align:middle}
+.matrix {overflow:auto; max-height:640px; border:1px solid var(--hair); border-radius:var(--radius); background:var(--surface)}
+.matrix.tall {max-height:76vh}
+.matrix table {width:auto; font-size:12px}
+.matrix th.col {height:150px; padding:6px 2px; vertical-align:bottom; min-width:26px; font:500 11px var(--mono); color:var(--ink)}
+.matrix th.col span {writing-mode:vertical-rl; white-space:nowrap}
+.matrix th.col.g0 {color:var(--good-ink)} .matrix th.col.g2 {color:var(--ink3)}
+.matrix th.group {height:auto; text-align:center; border-left:2px solid var(--hair2); font:600 11px var(--sans)}
+.matrix td {padding:3px 6px}
+.matrix td.cell {text-align:center; padding:2px; border-left:1px solid var(--hair); min-width:26px}
+.matrix td.cell.own {background:color-mix(in srgb,var(--good) 8%,var(--surface))}
+.matrix tr.sect td {background:var(--sunken); font-weight:600}
+.matrix td.name {white-space:nowrap; max-width:300px; overflow:hidden; text-overflow:ellipsis; position:sticky; left:0; background:var(--surface); z-index:1}
+.matrix th.name {position:sticky; left:0; z-index:3}
+.dsmWrap {overflow:auto; max-height:76vh}
+.dsm {width:auto; border-collapse:collapse}
+.dsm td,.dsm th {padding:0; text-align:center; min-width:26px; height:24px; font-size:11px; border:1px solid var(--hair)}
+.dsm th.r {text-align:right; padding:0 8px; white-space:nowrap; position:sticky; left:0; z-index:2}
+.dsm th.c {height:130px; padding:4px 0; vertical-align:bottom}
+.dsm th.c span {writing-mode:vertical-rl; white-space:nowrap}
+.dsm td.self {background:var(--hair)} .dsm td.dsmHit {cursor:pointer; font-weight:600}
+.plainGraph ul {margin:4px 0 10px; padding-left:20px; font-size:12px}
+.exits {font-size:12px; margin-top:8px; line-height:1.9}
+.exits a {margin-right:12px; white-space:nowrap; display:inline-block; max-width:340px; overflow:hidden; text-overflow:ellipsis; vertical-align:bottom}
+#tip {position:fixed; z-index:60; background:#111; color:#fff; padding:6px 9px; border-radius:6px; font-size:12px; max-width:420px; pointer-events:none; white-space:pre-line}
+.graph {position:relative; border:1px solid var(--hair); border-radius:8px; overflow:hidden; cursor:grab;
+  background:radial-gradient(circle, var(--hair) 1px, transparent 1px) 0 0/16px 16px, var(--surface)}
+.graph svg {width:100%; height:100%; display:block; user-select:none}
+.graph .tools {position:absolute; right:8px; top:8px; display:flex; gap:4px; z-index:2}
+.graph .tools button {font-size:12px; padding:3px 8px; min-height:0}
+.graph .ghint {font-size:11px; color:var(--ink3); align-self:center; margin-right:6px; background:var(--surface); padding:2px 6px; border-radius:4px}
+.graph .glegend {position:absolute; left:10px; bottom:8px; font-size:11px; color:var(--ink2); background:color-mix(in srgb,var(--surface) 92%,transparent); padding:4px 8px; border-radius:6px; display:flex; flex-wrap:wrap; gap:4px 12px; z-index:2}
+.glegend i {display:inline-block; width:12px; height:10px; border-radius:3px; margin-right:4px; vertical-align:-1px}
+.lane rect.even {fill:var(--surface); stroke:var(--hair)} .lane rect.odd {fill:var(--sunken); stroke:var(--hair)}
+.lane text {font-size:12px; font-weight:600; fill:var(--ink2)}
+.gnode rect {stroke-width:1.2}
+.gnode text {font-size:12px; fill:#191919} .gnode text.small {font-size:10px; fill:#5b636f} .gnode text.bold {font-weight:600}
+.gnode:hover rect {stroke:var(--accent); stroke-width:2}
+.gnode.click {cursor:pointer}
+.gnode.screen rect {fill:#fff; stroke:#257de0} .gnode.action rect {fill:#f2f4f7; stroke:#9aa3ae}
+.gnode.feature rect {fill:#eaf2fd; stroke:#257de0; stroke-dasharray:4 3} .gnode.feature.ok rect {fill:#e7f6ea; stroke:#0aac23}
+.gnode.external rect {fill:#f6f7f9; stroke:#b9bfc8; stroke-dasharray:4 3} .gnode.common rect {fill:#fff6d6; stroke:#e0a800; stroke-dasharray:4 3}
+.gnode.entry rect {fill:#eaf2fd; stroke:#257de0} .gnode.own rect {fill:#fff; stroke:#5b636f} .gnode.part rect {fill:#fff6d6; stroke:#e0a800}
+.gnode.table rect {fill:#f3faf5; stroke:#8cc8a3} .gnode.table.write rect {fill:#e3f4e9; stroke:#0f9d58; stroke-width:1.6}
+.gnode rect.cl {stroke:none} .gnode rect.cl.C {fill:#0f9d58} .gnode rect.cl.R {fill:#c6cbd2} .gnode rect.cl.U {fill:#e8710a} .gnode rect.cl.D {fill:#d93025} .gnode rect.cl.X {fill:#7b1fa2} .gnode rect.cl.W {fill:#555}
+.gnode text.cl {font-size:10px; font-weight:700; fill:#fff; font-family:var(--mono)} .gnode text.cl.R {fill:#2b313a}
+.edge {fill:none; stroke:#9aa3ae; stroke-width:1.2} .edge.show {stroke:#257de0} .edge.forward {stroke:#e8710a; stroke-dasharray:5 3}
+.edge.data {stroke:#0f9d58} .edge.via {stroke:#0f9d58; stroke-dasharray:3 3}
+.elabel rect {fill:#fff; stroke:#cfd8e6} .elabel text {font-size:10px; fill:#1b64be}
+svg.focus .gnode:not(.hot),svg.focus .edge:not(.hot),svg.focus .elabel:not(.hot) {opacity:.12}
+svg.focus .edge.hot {stroke-width:2.2}
+.lg.screen {background:#fff; border:1px solid #257de0} .lg.action {background:#f2f4f7; border:1px solid #9aa3ae; border-radius:6px}
+.lg.feature {background:#eaf2fd; border:1px dashed #257de0} .lg.external {background:#f6f7f9; border:1px dashed #b9bfc8} .lg.common {background:#fff6d6; border:1px dashed #e0a800}
+.lg.entry {background:#eaf2fd; border:1px solid #257de0} .lg.own {background:#fff; border:1px solid #5b636f} .lg.part {background:#fff6d6; border:1px solid #e0a800}
+.lg.table {background:#e3f4e9; border:1px solid #0f9d58}
+.lg.eshow {height:2px !important; background:#257de0} .lg.eplain {height:2px !important; background:#9aa3ae}
+.lg.eforward {height:0 !important; border-top:2px dashed #e8710a} .lg.evia {height:0 !important; border-top:2px dashed #0f9d58}
+@media (max-width:1100px) {.split {grid-template-columns:1fr} .tree {position:static; max-height:320px}}

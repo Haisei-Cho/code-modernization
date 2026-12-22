@@ -25,24 +25,30 @@ def graph(home: Path) -> dict:
     ``explained`` is code no entry reaches, with why: not run in production (a test, a tool, dead code), or run but
     called in a way the map cannot follow (a class name read from a table). Keyed by module or folder. ``views`` is
     what can be opened directly but is not an entry because something names it (a page shown after processing), keyed
-    by module: if nothing reaches one, it is a missed entry or dead, and ``roots`` asks about it."""
+    by module: if nothing reaches one, it is a missed entry or dead, and ``roots`` asks about it. ``labels`` are the
+    texts a person reads (titles, the text of links and buttons, fields, comments) and the agents' notes, each with
+    where it is written: they name and explain, they never decide. A read or a write keeps the SQL verbs it was seen
+    with (``ops``), from every report that gave it."""
     entries: dict[str, dict] = {}
     rules: dict[str, dict] = {}
     interceptors: dict[str, dict] = {}
     explained: dict[str, dict] = {}
     views: dict[str, dict] = {}
     edges: list[dict] = []
+    labels: list[dict] = []
     gaps: list[str] = []
     seen: dict[tuple, dict] = {}
     rejected = 0
 
-    def add(src: str, dst: str, kind: str, source: str, **mark) -> None:  # one edge, with every report that gave it
+    def add(src: str, dst: str, kind: str, source: str, ops=(), **mark) -> None:  # one edge, with every report that gave it
         key = (src, dst, kind)
         if key not in seen:
             seen[key] = {"from": src, "to": dst, "kind": kind, "sources": [], **mark}
             edges.append(seen[key])
         if source not in seen[key]["sources"]:
             seen[key]["sources"].append(source)
+        if ops:
+            seen[key]["ops"] = sorted(set(seen[key].get("ops", [])) | set(ops))
 
     folder = inside(home, EVIDENCE)
     for file in sorted(folder.glob("*.json")) if folder.is_dir() else []:
@@ -59,7 +65,8 @@ def graph(home: Path) -> dict:
         for v in data.get("views", []):
             views.setdefault(v["module"], {**v, "source": source})
         for e in data.get("edges", []):
-            add(e["from"], e["to"], e["kind"], source)
+            add(e["from"], e["to"], e["kind"], source, e.get("ops", ()))
+        labels += [{**x, "source": source} for x in data.get("labels", [])]
         gaps += data.get("gaps", [])
         rejected += len(data.get("rejected", []))
     apps = {x["scope"] for x in (*interceptors.values(), *entries.values()) if x.get("scope")}
@@ -78,7 +85,7 @@ def graph(home: Path) -> dict:
             if not i.get("scope") or app is None or app == i["scope"]:
                 add(e["module"], i["module"], "call", i["source"], interceptor=i["id"])
     return {"entries": entries, "rules": rules, "edges": edges, "gaps": sorted(set(gaps)), "rejected": rejected,
-            "interceptors": interceptors, "explained": explained, "views": views}
+            "interceptors": interceptors, "explained": explained, "views": views, "labels": labels}
 
 
 def _index(g: dict) -> tuple[dict, dict, dict, dict]:
@@ -404,79 +411,274 @@ def load(home: Path) -> dict:
 
 
 def derive(home: Path, system: str) -> dict:
-    """A first inventory: one proposed feature per group of entries a pack put together (``group``: one screen, one
-    resource, one service), and per entry where there is none. If the documents and the crawl of the running system
-    were read (``cm sources``), each entry is checked against them; a source backs a feature when it backs one of its
-    entries (a document lists screens, not each button of one). Found in all three is ``triple``. What is in only one
-    source goes to the person as a discrepancy (``analysis/sources/discrepancies``), not into the inventory.
+    """A first inventory. The entries are put together as a pack grouped them (``group``: one screen, one resource,
+    one service); then, if the documents and the crawl of the running system were read (``cm sources``), each group is
+    looked for in them.
 
-    A row of a document backs an entry by its URL, by its name (also the title of a page the crawl reached), or by its
-    code: a master table's code that the entry's own code uses (its module's file, or the file it dispatches to). How
-    well each document matched is kept with the discrepancies (``documents``)."""
-    from . import project
+    With a feature list among the documents, its rows are the features: each group goes to the row that points at it,
+    and takes the row's name. A row points at a group by **clues**, and no clue alone is taken as the answer: its ID
+    (``id``: the code is written in the group's code, its URL or the comment on it), its name (``name``: the same as a
+    name the code gives the group, from a link, a screen title or a comment; ``title``: the title of the page the crawl
+    reached at its URL) and its URL (``url``). Clues from two different columns of one row (ID, name, URL) that
+    point at the same group, with no other row of the same document pointing at it, settle the group (``agreed``); one
+    clue fills in the answer for a person to confirm; rows of one document that disagree, and a group no row points at,
+    are asked (``asks``, with the listed feature it is closest to). Without a list, each group is a proposal named from the code (``named``).
+
+    Found in document, code and running system is ``triple`` (also settled, unless rows of one document disagree). What
+    is in only one source goes to the person as a discrepancy (``analysis/sources/discrepancies``). How well each
+    document matched is kept there too."""
+    from . import describe, project
 
     g = graph(home)
     require(g["entries"], "入口の証拠がありません。先に `cm detect` か `cm evidence add` を実行してください。")
+    cfg = project.load(home)
     docs = read(inside(home, sources.SOURCES / "documents.json")) or {}
     crawl = read(inside(home, sources.SOURCES / "crawl.json")) or {}
     cands, reached = docs.get("candidates", []), crawl.get("reached", [])
+    rank = {d: n for n, d in enumerate(docs.get("documents") or cfg.get("documents", []))}
     titled: dict[str, list[str]] = {}
     for page in crawl.get("pages", []):
         if page.get("status") == 200 and (page.get("title") or "").strip():
             titled.setdefault(page["title"].strip().casefold(), []).append(page["path"])
-    mentions = sources.code_mentions(home, project.load(home), [c["code"] for c in cands if c.get("code")])
+    codes = [c["code"] for c in cands if c.get("code")]
+    mentions, known = sources.code_mentions(home, cfg, codes), sources.Ids(codes)
     dispatched: dict[str, set[str]] = {}
     for edge in g["edges"]:
         if edge["kind"] == "dispatch":
             dispatched.setdefault(edge["from"], set()).add(edge["to"].partition("#")[0])
+    spans = _spans(g)
+    idx = describe.index(g)
     together: dict[tuple, list[tuple[str, dict]]] = {}
     for i, e in sorted(g["entries"].items()):
         group = e.get("group")
         together.setdefault(("group", e.get("component"), group) if isinstance(group, str) and group.strip() else ("entry", i), []).append((i, e))
-    rows, doc_used, run_used = [], set(), set()
-    matched: dict[tuple[str, str], list[tuple[str, str]]] = {}
-    for n, (key, members) in enumerate(together.items(), start=1):
-        hit_docs, hit_run = [], []
+    units = []
+    for key, members in together.items():
+        ids = [i for i, _ in members]
+        said = {i: describe.texts(g, i) for i in ids}
         urls = [u for u in (sources.entry_url(e) for _, e in members) if u]
-        names = {str(e["name"]).casefold() for _, e in members}
+        names = {describe.norm(str(e["name"])) for _, e in members}
         if key[0] == "group":
-            names.add(key[2].casefold())
+            names.add(describe.norm(key[2]))
             urls += [key[2]] if key[2].startswith("/") else []
-        files = {e["module"].partition("#")[0] for _, e in members} | {f for _, e in members for f in dispatched.get(e["module"], ())}
-        for c in cands:
-            how = ("url" if any(sources.url_match(u, d) for u in urls for d in c["urls"]) else
-                   "name" if c["name"].casefold() in names else
-                   "title" if any(sources.url_match(u, d) for u in urls for d in titled.get(c["name"].strip().casefold(), ())) else
-                   "code" if c.get("code") and mentions.get(c["code"], set()) & files else None)
-            if how:
-                hit_docs.append(c)
-                matched.setdefault((c["file"], c["pos"]), []).append((f"F-{n:03d}", how))
-        hit_run = [r for r in reached if any(sources.url_match(u, r) for u in urls)]
-        doc_used |= {(c["file"], c["pos"]) for c in hit_docs}
-        run_used |= set(hit_run)
-        level = ("triple" if hit_docs and hit_run else "document" if hit_docs else "runtime" if hit_run else "code")
-        name = members[0][1]["name"] if len(members) == 1 else key[2]
-        row = {"id": f"F-{n:03d}", "name": name, "entries": [i for i, _ in members], "source": "document" if hit_docs else "derived",
-               "evidence": level, "status": "proposed"}
-        if hit_docs or hit_run:
-            row["sources"] = {"document": [f"{c['file']} {c['pos']}" for c in hit_docs[:3]], "runtime": hit_run[:3]}
+        labels: dict[str, dict] = {}  # a name the code gives the group -> where
+        for i in ids:
+            for kind in describe.NAMING:
+                for x in said[i].get(kind, []):
+                    if not (kind == "link" and describe.norm(x["text"]) in idx["generic"]):
+                        labels.setdefault(describe.norm(x["text"]), x)
+        files = {e["module"] for _, e in members if "#" not in e["module"]}
+        files |= {f for _, e in members for f in dispatched.get(e["module"], ())}
+        files |= {s for i in ids for s in describe.screens(g, i)}
+        own = [(e["path"], spans.get(i)) for i, e in members if "#" in e["module"]]
+        told: dict[str, str] = {}  # an ID written in the group's URL, else in a comment on its code -> where
+        for text, at in [(u, f"URL {u}") for u in urls] + [(x["text"], f"コメント（{describe.where(x)}）") for i in ids for x in said[i].get("comment", [])]:
+            for code, _ in known.find(text):
+                told.setdefault(code, at)
+        hits: dict[int, dict[str, str]] = {}
+        for n, c in enumerate(cands):
+            clue: dict[str, str] = {}
+            url = next((d for u in urls for d in c["urls"] if sources.url_match(u, d)), None)
+            if url:
+                clue["url"] = url
+            wanted = describe.norm(c["name"])
+            if wanted in names:
+                clue["name"] = "入口の名前"
+            elif wanted in labels:
+                clue["name"] = f"{LABEL_WORDS[labels[wanted]['kind']]}『{labels[wanted]['text']}』（{describe.where(labels[wanted])}）"
+            page = next((p for u in urls for p in titled.get(c["name"].strip().casefold(), ()) if sources.url_match(u, p)), None)
+            if page:
+                clue["title"] = f"動いている画面 {page} のタイトル"
+            if c.get("code"):
+                at = _code_at(mentions.get(c["code"], {}), files, own) or told.get(c["code"])
+                if at:
+                    clue["id"] = at
+            if clue:
+                hits[n] = clue
+        run = [r for r in reached if any(sources.url_match(u, r) for u in urls)]
+        units.append({"key": key, "ids": ids, "hits": hits, "run": run})
+    doc, found = _inventory(g, system, cands, rank, units, docs, crawl)
+    save(inside(home, sources.SOURCES / "discrepancies.json"), found)
+    place(g, doc)
+    from . import areas
+
+    doc["folded"] = areas.fold(g, doc)
+    return doc
+
+
+def place(g: dict, doc: dict) -> dict:
+    """Each feature's 業務 and 中分類 (``areas.assign``), with the tables each one's code uses as one of the signs."""
+    from . import areas, describe
+
+    used = {f["id"]: describe.crud(g, _reach(g, f["entries"])) for f in doc["features"] if f.get("entries")}
+    return areas.assign(g, doc, used)
+
+
+FACTS = {"id": "id", "url": "url", "name": "name", "title": "name"}  # the column of a document a clue reads: clues from two
+#                                                                    columns are independent, the name and a page title are one
+CLUE_WORDS = {"id": "ID", "url": "URL", "name": "名前", "title": "画面のタイトル"}
+LABEL_WORDS = {"link": "リンク", "title": "画面のタイトル", "comment": "コメント", "button": "ボタン", "field": "項目"}
+SPAN = 50  # lines of a configuration file the last entry declared in it is taken to run over
+
+
+def _spans(g: dict) -> dict[str, tuple[int, int]]:
+    """For an entry a configuration file declares (its module is ``file#name``), the lines of its declaration: from its
+    line to the next entry's in the same file. A code written there is this entry's, not the file's other entries'."""
+    by: dict[str, list[tuple[int, str]]] = {}
+    for i, e in g["entries"].items():
+        if "#" in e["module"] and isinstance(e.get("line"), int):
+            by.setdefault(e["path"], []).append((e["line"], i))
+    out = {}
+    for items in by.values():
+        lines = sorted({line for line, _ in items})
+        for line, i in items:
+            later = [x for x in lines if x > line]
+            out[i] = (line, later[0] if later else line + SPAN)
+    return out
+
+
+def _code_at(used: dict[str, list[int]], files: set[str], own: list[tuple[str, tuple[int, int] | None]]) -> str | None:
+    """Where a group's code uses a document's code (``used``: file -> lines): a file that is all the group's (a page,
+    the class it dispatches to), or the group's own lines of a configuration file."""
+    for f in sorted(files):
+        if f in used:
+            return f"{f}:{used[f][0]}" if used[f][0] else f"ファイル名 {f}"
+    for path, span in own:
+        line = next((x for x in used.get(path, []) if span and span[0] <= x < span[1]), None)
+        if line:
+            return f"{path}:{line}"
+    return None
+
+
+def _inventory(g: dict, system: str, cands: list[dict], rank: dict[str, int], units: list[dict], docs: dict, crawl: dict) -> dict:
+    """The proposals from the groups and their clues (see ``derive``), and the discrepancies."""
+    from . import describe
+
+    def facts(clue: dict) -> set[str]:
+        return {FACTS[h] for h in clue}
+
+    def said(clue: dict) -> str:
+        return "、".join(f"{CLUE_WORDS[h]}（{w}）" for h, w in clue.items())
+
+    for u in units:
+        u["level"] = "triple" if u["hits"] and u["run"] else "document" if u["hits"] else "runtime" if u["run"] else "code"
+        if not u["hits"]:
+            continue
+        u["best"] = max(u["hits"], key=lambda n: (len(facts(u["hits"][n])), -rank.get(cands[n]["file"], len(rank)), -n))
+        u["others"] = [n for n in u["hits"] if n != u["best"] and cands[n]["file"] == cands[u["best"]]["file"]]
+        # the columns of one row: a clue for a row of another document is a clue for what that row says
+        u["settled"] = not u["others"] and (u["level"] == "triple" or len(facts(u["hits"][u["best"]])) >= 2)
+    by_row: dict[int, list[dict]] = {}
+    loose = []
+    for u in units:
+        (by_row.setdefault(u["best"], []) if u["hits"] else loose).append(u)
+    rows: list[dict] = []
+    owner: dict[str, str] = {}
+
+    def add(row: dict, members: list[dict]) -> None:
+        row["id"] = f"F-{len(rows) + 1:03d}"
         rows.append(row)
+        for u in members:
+            u["fid"] = row["id"]
+            owner.update({i: row["id"] for i in u["ids"]})
+
+    for n in sorted(by_row, key=lambda n: (rank.get(cands[n]["file"], len(rank)), n)):
+        c, members = cands[n], by_row[n]
+        row = {"id": "", "name": c["name"], "entries": [i for u in members for i in u["ids"]], "source": "document",
+               "evidence": _weakest([u["level"] for u in members]), "status": "proposed",
+               "named": {"by": "document", "text": c["name"], "where": f"{c['file']} {c['pos']}", **({"code": c["code"]} if c.get("code") else {})},
+               "clues": [{"entries": u["ids"], "row": f"{c['file']} {c['pos']}", "how": u["hits"][n]} for u in members]}
+        if c.get("area"):  # the list's 大分類 and 中分類 columns: the 業務 it is part of
+            row["listed"] = {"area": c["area"], **({"sub": c["sub"]} if c.get("sub") else {})}
+        hit_docs = list(dict.fromkeys(f"{cands[k]['file']} {cands[k]['pos']}" for u in members for k in u["hits"]))
+        hit_run = list(dict.fromkeys(r for u in members for r in u["run"]))
+        row["sources"] = {"document": hit_docs[:3], "runtime": hit_run[:3]}
+        asks = []
+        for u in members:
+            if u["others"]:
+                asks.append({"kind": "conflict", "entries": u["ids"],
+                               "text": f"{c['file']} のほかの行もこの入口を指しています: "
+                                       + "、".join(f"{cands[k]['pos']}『{cands[k]['name']}』{said(u['hits'][k])}" for k in u["others"][:3])})
+            elif not u["settled"]:
+                other = next((k for k in u["hits"] if k != n and describe.norm(cands[k]["name"]) != describe.norm(c["name"])), None)
+                asks.append({"kind": "single", "entries": u["ids"], "text": f"根拠が 1 つだけです: {said(u['hits'][n])}"
+                             + (f"。ほかの資料では {cands[other]['file']} {cands[other]['pos']}『{cands[other]['name']}』: {said(u['hits'][other])}"
+                                if other is not None else "")})
+        if asks:
+            row["asks"] = asks
+        if all(u["settled"] for u in members):
+            row["agreed"] = True
+        add(row, members)
+    listed = bool(by_row)
+    for u in loose:
+        key, members = u["key"], [(i, g["entries"][i]) for i in u["ids"]]
+        named = describe.name(g, u["ids"])
+        plain = members[0][1]["name"] if len(members) == 1 else key[2]
+        row = {"id": "", "name": named["text"] if named else plain, "entries": u["ids"], "source": "derived", "evidence": u["level"],
+               "status": "proposed", "named": named or {"by": "entry", "text": plain}}
+        if u["run"]:
+            row["sources"] = {"document": [], "runtime": u["run"][:3]}
+        add(row, [u])
+    if listed:  # a group no row of the list points at: a feature the list leaves out, or a screen no longer used
+        screen_of = {s: owner[i] for f in rows if f["source"] == "document" for i in f["entries"] for s in describe.screens(g, i)}
+        names = {f["id"]: f["name"] for f in rows}
+        for u in loose:
+            row = next(f for f in rows if f["id"] == u["fid"])
+            item = {"kind": "unlisted", "entries": u["ids"], "text": "機能一覧のどの行とも対応しません（一覧にない機能か、使われていない画面かもしれません）。"}
+            near = _nearest(g, u["ids"], owner, screen_of, {f["id"] for f in rows if f["source"] == "document"})
+            if near:
+                item.update(suggest=near[0], why=f"{near[0]}『{names[near[0]]}』: {near[1]}")
+            row["asks"] = [item]
+    matched: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for u in units:
+        for n, clue in u["hits"].items():
+            matched.setdefault((cands[n]["file"], cands[n]["pos"]), []).append((u["fid"], next(iter(clue))))
+    used = set(matched)
     folders = {(c["file"], c["parent"]) for c in cands if c.get("parent")}  # rows other rows are in: a menu, not a feature
     for c in cands:
         c["folder"] = bool(c.get("code")) and (c["file"], c["code"]) in folders
     gaps = [f"資料のみ（コードに対応する入口がない）: {c['name']}（{c['file']} {c['pos']}）" for c in cands
-            if (c["file"], c["pos"]) not in doc_used and not c["folder"]]
+            if (c["file"], c["pos"]) not in used and not c["folder"]]
     urls = [sources.entry_url(e) for e in g["entries"].values() if sources.entry_url(e)]
     gaps += [f"実際の動作のみ（コードの入口と対応しない）: {p['path']}" for p in crawl.get("pages", [])
              if p["status"] == 200 and not any(sources.url_match(u, p["path"]) for u in urls)]
     gaps += docs.get("gaps", []) + crawl.get("gaps", [])
-    save(inside(home, sources.SOURCES / "discrepancies.json"), {"gaps": gaps, "documents": document_fit(cands, matched)})
-    return {"system": system, "features": rows}
+    return {"system": system, "features": rows}, {"gaps": gaps, "documents": document_fit(cands, matched)}
+
+
+def _nearest(g: dict, ids: list[str], owner: dict[str, str], screen_of: dict[str, str], listed: set[str]) -> tuple[str, str] | None:
+    """The listed feature a group not in the list is closest to, and why: the same class handles both, a screen of
+    that feature links to it, or one forwards to the other."""
+    from . import describe
+
+    mine = set(ids)
+    modules = {g["entries"][i]["module"] for i in ids}
+    code = {m for i in ids for m in describe.code_of(g, i)} - modules
+    for i, e in g["entries"].items():
+        f = owner.get(i)
+        if f in listed and i not in mine:
+            shared = code & set(describe.code_of(g, i))
+            if shared:
+                return f, f"同じコード {min(shared)} で処理します"
+    for i in ids:
+        for x in describe.texts(g, i).get("link", []):
+            f = screen_of.get(x["path"])
+            if f in listed:
+                return f, f"その画面 {x['path']} のリンク『{x['text']}』から開きます（{describe.where(x)}）"
+    starts = {e["module"]: i for i, e in g["entries"].items()}
+    for e in g["edges"]:
+        if e["kind"] != MOVE:
+            continue
+        if e["from"] in modules and owner.get(starts.get(e["to"], "")) in listed:
+            return owner[starts[e["to"]]], f"ここから {e['to']} へ遷移します"
+        if e["to"] in modules and owner.get(starts.get(e["from"], "")) in listed:
+            return owner[starts[e["from"]]], f"{e['from']} からここへ遷移します"
+    return None
 
 
 def document_fit(cands: list[dict], matched: dict[tuple[str, str], list[tuple[str, str]]]) -> dict[str, dict]:
-    """How each document lines up with the code's entries: the share of its rows that match, how (URL, name, page
-    title, code), and where the grain differs: a row that matches several proposals (the document is coarser, or one
+    """How each document lines up with the code's entries: the share of its rows that match, how (URL, ID or code, name,
+    page title), and where the grain differs: a row that matches several proposals (the document is coarser, or one
     permission guards several screens), and a proposal several rows of one document match (the document is finer).
     A row other rows name as their parent is a menu folder: counted apart, unless it matches an entry itself."""
     out: dict[str, dict] = {}
@@ -494,7 +696,7 @@ def document_fit(cands: list[dict], matched: dict[tuple[str, str], list[tuple[st
         hits = matched.get((c["file"], c["pos"]), [])
         if hits:
             d["matched"] += 1
-            how = sorted({h for _, h in hits}, key=("url", "name", "title", "code").index)[0]
+            how = sorted({h for _, h in hits}, key=("url", "id", "name", "title").index)[0]
             d["by"][how] = d["by"].get(how, 0) + 1
             d["rowsToSeveral"] += 1 if len({f for f, _ in hits}) > 1 else 0
     for (file, _), count in per_feature.items():
@@ -544,15 +746,24 @@ def check(home: Path, doc: dict, g: dict | None = None) -> list[str]:
     return problems
 
 
+def settled(feature: dict) -> bool:
+    """Backed so that a person need not look: by document, code and running system, or by two clues of the documents
+    from different columns of one row (ID, name, URL) that agree; never when another row of the same document says
+    otherwise: that is always asked (ADR 0021)."""
+    if any(isinstance(a, dict) and a.get("kind") == "conflict" for a in feature.get("asks") or []):
+        return False
+    return feature.get("evidence") == "triple" or feature.get("agreed") is True
+
+
 def pending_review(doc: dict) -> list[dict]:
-    """Proposed features that a person has to look at: everything not backed by all three sources."""
-    return [f for f in doc["features"] if f["status"] == "proposed" and f.get("evidence") != "triple"]
+    """Proposed features that a person has to look at: everything not settled."""
+    return [f for f in doc["features"] if f["status"] == "proposed" and not settled(f)]
 
 
 def confirm(doc: dict, ids: list[str] | None, auto: bool) -> list[str]:
     done = []
     for f in doc["features"]:
-        if f["status"] == "proposed" and ((auto and f.get("evidence") == "triple") or (ids and f["id"] in ids)):
+        if f["status"] == "proposed" and ((auto and settled(f)) or (ids and f["id"] in ids)):
             f["status"] = "confirmed"
             done.append(f["id"])
     return done
@@ -571,6 +782,18 @@ def confirm_saved(home: Path, ids: list[str] | None, auto: bool = False) -> dict
     done = confirm(doc, ids, auto)
     save_doc(home, doc)
     return {"confirmed": done, "needsReview": [f["id"] for f in pending_review(doc)]}
+
+
+def areas_saved(home: Path, spec: dict | None = None) -> dict:
+    """``cm features areas`` and the live page's changes to the 業務: with ``spec``, a person's renames and moves
+    (``areas.edit``); without, each feature's 業務 worked out again from the evidence (``areas.assign``), keeping
+    what the list and a person said. Saved."""
+    from . import areas
+
+    doc, g = load(home), graph(home)
+    changed = areas.edit(doc, spec) if spec else {"placed": place(g, doc)}
+    save_doc(home, doc)
+    return changed
 
 
 def group_saved(home: Path, spec: dict) -> dict:
@@ -754,8 +977,8 @@ def regroup(g: dict, doc: dict, spec: dict) -> dict:
         rest = [i for i in f.get("entries", []) if i not in taken]
         if f["status"] != "proposed" or rest == f.get("entries"):
             kept.append(f)
-        elif rest:
-            kept.append({**f, "entries": rest})
+        elif rest:  # what settled it was said of all its entries: no longer of what is left
+            kept.append({k: v for k, v in f.items() if k not in ("agreed", "clues", "asks")} | {"entries": rest})
     free = sorted({f["id"] for f in rows} - {f["id"] for f in kept})
     made, number = [], len(rows) + 1
     for r, reason, excluded in plans:
@@ -779,6 +1002,13 @@ def regroup(g: dict, doc: dict, spec: dict) -> dict:
                 merged[k] += [x for x in (f.get("sources") or {}).get(k, []) if x not in merged[k]]
         if any(merged.values()):
             row["sources"] = {k: v[:3] for k, v in merged.items()}
+        same = next((f for f in olds if f.get("name") == row["name"] and f.get("named")), None)
+        row["named"] = same["named"] if same else {"by": "given", "text": row["name"]}  # a name given when put together
+        placed = next((f for f in olds if f.get("area")), None)  # put together, it stays in the 業務 its first part was in
+        if placed:
+            row["area"] = placed["area"]
+            if placed.get("sub"):
+                row["sub"] = placed["sub"]
         if excluded:
             row["reason"] = reason
         made.append(row)

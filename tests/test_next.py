@@ -329,11 +329,14 @@ def test_derive_grades_each_feature_by_how_many_sources_back_it_and_lists_the_di
     out = discovered.cm("features", "derive")
     assert out.code == 0, out.err
     features = {f["name"]: f for f in discovered.read("analysis/features.json")["features"]}
-    # the two operations of one screen are one proposal; the document lists the screen, the crawl reached one of them
-    order = features["/order.do"]
+    # the two operations of one screen are one proposal, named as the list names it; the list gives the screen's URL,
+    # the crawl reached one of them
+    order = features["注文入力"]
     assert len(order["entries"]) == 2 and order["evidence"] == "triple" and order["source"] == "document"
-    assert order["sources"]["document"][0].endswith("行5")
-    assert features["/logon.do"]["evidence"] == "document"  # the csv names it; the crawl never reached it
+    assert order["sources"]["document"][0].endswith("行5") and order["named"]["by"] == "document"
+    assert order["clues"][0]["how"] == {"url": "/order.do?method=form"}
+    assert features["ログオン"]["evidence"] == "document"  # the csv names it; the crawl never reached it
+    assert features["ログオン"]["asks"][0]["kind"] == "single"  # a name alone: filled in, for a person to confirm
     gaps = discovered.read("analysis/sources/discrepancies.json")["gaps"]
     assert any("資料のみ" in g and "月次集計" in g for g in gaps)
     assert any("実際の動作のみ" in g and "/orphan.do" in g for g in gaps)
@@ -357,14 +360,15 @@ def test_a_master_table_matches_by_the_code_the_entry_checks_and_a_list_by_the_t
     struts_home.cm("sources", "all")
     out = struts_home.cm("features", "derive")
     assert out.code == 0, out.err
-    order = next(f for f in struts_home.read("analysis/features.json")["features"] if f["name"] == "/order.do")
+    order = next(f for f in struts_home.read("analysis/features.json")["features"] if f["name"] == "受注")  # the first document's row
     assert order["evidence"] == "triple" and set(order["sources"]["document"]) == {"docs/menu.csv 行3", "docs/screens.md 行3"}
+    assert order["agreed"] is True  # the code (menu.csv) and the title (screens.md): two columns agree
     found = struts_home.read("analysis/sources/discrepancies.json")
-    assert found["documents"]["docs/menu.csv"] == {"rows": 3, "matched": 1, "by": {"code": 1}, "rowsToSeveral": 0, "severalToOne": 0,
+    assert found["documents"]["docs/menu.csv"] == {"rows": 3, "matched": 1, "by": {"id": 1}, "rowsToSeveral": 0, "severalToOne": 0,
                                                    "withCode": 3, "folders": 1, "rate": 0.33}
     assert not any("業務メニュー" in g for g in found["gaps"])  # a menu folder is not a missing feature
     assert found["documents"]["docs/screens.md"]["by"] == {"title": 1}
-    assert "資料 docs/menu.csv: 3 行のうち 1 行が入口と対応（33%、コード 1）" in out.out
+    assert "資料 docs/menu.csv: 3 行のうち 1 行が入口と対応（33%、ID・コード 1）" in out.out
 
 
 # --------------------------------------------------------------------- hook

@@ -79,6 +79,8 @@ pack-<id>/
                     "urls": ["/*"]}],
   "explained": [],
   "views":   [{"module": "pages/order.jsp", "path": "pages/order.jsp", "line": 1, "namedIn": "WEB-INF/struts-config.xml"}],
+  "labels":  [{"module": "pages/order.jsp", "text": "受注登録", "kind": "title", "path": "pages/order.jsp", "line": 3},
+              {"url": "/order.do?method=save", "text": "登録", "kind": "button", "path": "pages/order.jsp", "line": 20}],
   "gaps":    ["動的マッピングを確認してください: /*"],
   "stats":   {}
 }
@@ -94,6 +96,8 @@ pack-<id>/
 - agent の報告の依存関係は、呼び出し元（`from`）のファイルに、呼び出し先の名前が書かれているものだけを受け付ける。名前は、シンボルならその名前（`Line.total` なら `total`）、ファイル全体ならファイル名か拡張子を除いた名前、データリソースならその名前（大文字と小文字は区別しない）。パックの検出スクリプトの依存関係には求めない（スクリプトが計算したものであり、設定で結び付くつながりもあるため）。依存関係には出典（`pack:<ID>` か agent の名前）が残り、`cm features show` は、agent の報告だけでつながるモジュール（`agentOnly`）を機能ごとに示す。
 - `cm` は、モジュールの ID が実在するファイルを指しているかを確認する。意味が 1 つに決まる書き間違い（拡張子の省略、`\` 区切り、コンポーネントのフォルダの重複）は直す。確認できない入口・業務ルールがあれば結果全体を受け付けず、確認できない依存関係はその 1 件だけを除外して、理由を `rejected` に残す。
 - 機能のモジュールを求めるとき、`パス#シンボル` は同じファイルの `パス` 全体の依存関係も引き継ぐ。逆に、ファイル全体に届いた場合は、そのファイルのシンボルすべてに届いたものとする。同じファイルのほかのシンボルには広げない（大きなクラスの一部を使う機能どうしが、すべてつながってしまうのを防ぐ）。
+- `labels`（任意）: 人が読む文字。`kind` は `title`（画面のタイトル）、`link` / `button`（リンクとボタンの文字）、`field`（入力項目）、`comment`（コメント）、`guard`（コードや設定が確かめる権限の名前）、`menu`（メニューのリンクが並ぶ見出し。`url` にリンク先を書く）。`module`（その文字が付くモジュール。`comment` だけはデータリソースにも付けられる）か `url`（その文字のリンクやボタンが要求する URL。`/` で始める。`guard` では `*` を含む URL パターンも書ける）のどちらかと、根拠の `path` と `line` を書く。`guard` と `menu` は、機能を業務（大分類）と中分類に分ける手がかりになる（ADR 0022）。文字は 200 字までにする。`cm features derive` は、これを入口に結び付けて、案の名前と機能一覧の行との手がかりにする。ライブ画面とブックは、案ごとに画面・操作・テーブルの名前として表示する（ADR 0021）。agent の報告の `labels` は、`summary`（何をする機能か）、`name`（名前の提案）、`question`（人に聞くこと）だけを受け付け、入口の `module` に付ける。
+- `read` / `write` の依存関係には、SQL の動詞を `ops`（任意。`select` / `insert` / `update` / `delete` / `merge` / `truncate` / `call` の配列）で付けられる。画面とブックは、これを CRUD（C 登録・R 照会・U 更新・D 削除・X 実行）で示す。付けない `write` は W（種類が分からない書き込み）になる。
 - `stats`（任意）には、何をどの方法で読んだかを書く。`cm detect` が表示するだけで、判定には使わない。
 - 旧コードは変更しない。ネットワークは使わない（例外は次の項目の、uv による Python のパッケージの導入だけ）。書き込めるのは、`cm` が環境変数 `CM_CACHE` で渡すキャッシュフォルダだけとする（実行のたびに同じフォルダが渡されるので、コンパイル結果などを再利用できる）。
 - 外部のツール（JDK など）を使ってよい。ない環境でも止まらず、分からなかった範囲を `gaps` に書く（ADR 0006）。
@@ -113,6 +117,7 @@ pack-<id>/
 `plugin/skills/pack-struts1/` が、この仕様の実例である。扱っている論点は次のとおり。
 
 - 入口の特定（`web.xml` → ActionServlet → `config` → `action-mappings`、モジュールの接頭辞、URL パターン）
+- action の `<description>` / `<display-name>`、または直前の XML のコメントを、入口の `labels`（`comment`）にする。action の `roles` は `guard` にする
 - 遷移先の解決（入れ子のパスやモジュールをまたぐ action、DispatchAction のメソッド指定、web ルートからの JSP）、Spring が作る Action（`DelegatingActionProxy` / `DelegatingRequestProcessor`）、Tiles の継承、JSP の include
 - `DispatchAction` 系（`parameter` による分岐、`LookupDispatchAction` のボタン表示名からの逆引き、`MappingDispatchAction`）
 - ActionForm（**既定のスコープは session**、`reset()`、チェックボックス、インデックス付きプロパティ、`validate` とキャンセル）
@@ -131,7 +136,8 @@ pack-<id>/
 - 継承したメソッドは、サブクラスのファイルの ID（`Sub.java#method`）も持つ。基底クラスのコードを、そのサブクラスのオブジェクトで実行した場合を表し、`this` への呼び出しはサブクラスで解決し直す。その ID から基底クラスのコードへの依存関係は `inherit` にする（サブクラスが同じ名前のメソッドも書いていれば、ID を共有するので `call`）。これにより、基底クラスの `execute()` から各サブクラスの `doExecute()` へ、サブクラスごとに別々につながる。
 - サブクラスの型の変数を通して継承したメソッドを呼ぶと、サブクラスの ID につなぐ（`orderDao.find()` は `OrderDao.java#find` へ、その先が `AbstractDao.java#find`）。サブクラスのファイル（コンストラクターなど）にも届く。基底クラスの型の変数を通した呼び出しは、これまでどおり基底クラスにつなぐ。理由は ADR 0018。
 - インターフェースなどを通した呼び出しは、実装が 5 個までならすべてにつなぎ、それを超えると宣言にだけつないで `gaps` に出す。
-- テーブルは `db:<テーブル名>`（小文字、スキーマなし）。ストアドプロシージャの呼び出しは、その名前への `write` とする。
+- テーブルは `db:<テーブル名>`（小文字、スキーマなし）。ストアドプロシージャの呼び出しは、その名前への `write` とする。SQL の動詞を `ops` に付ける（プロシージャは `call`）。SQL の形をしていない文字列（`update` で始まる文章、引数の形のない `call`）は読まず、別名と `?` の後の名前、別名で始まる `a.b` は除く。JPQL / HQL のエンティティ名は、`@Entity(name=)` / `@Table(name=)`、`*.hbm.xml`、`orm.xml` でテーブル名に置き換える（名前の指定がなければエンティティ名を小文字にする）。
+- labels: クラスとメソッドの Javadoc・コメント（先頭の文。`機能名:` や `概要:` のような見出しがあればその値。ライセンス、コメントにしたコード、アクセサー、コンストラクターは除く）と、DDL のテーブルのコメント（`COMMENT ON TABLE`、`COMMENT=`）。権限を確かめる呼び出し（`hasPrivilege`、`isUserInRole`、`hasRole`、`checkPermission` など）の最初の文字列を、そのファイルの `guard` にする（コメントの中は除く。1 ファイル 20 個まで）。
 - テストのコード（`src/test/java` のフォルダと、JUnit・TestNG を import するソース）は、本番で動かないものとして `explained`（`unused`）に書く。`cm features roots` に聞かれなくなる。
 - JSP（`.jsp`、`.jspf`）も Java として読む。ページごとに、JSP のコンテナが作るのと同じ形のクラスに書き直し（スクリプトレット、式、宣言、静的な include、`jsp:useBean`、コンポーネントの TLD にあるタグのハンドラー）、構文から読む。ページのコードの ID はページのパスそのもの、宣言したメソッドは `page.jsp#method`。EL、JSP ドキュメント（`.jspx`）、タグファイルは読まない。理由は ADR 0017。
 - `artifacts` にフォルダを登録すると、その中の jar と、war / ear の `WEB-INF/lib` も javac のクラスパスに加える。
@@ -144,4 +150,5 @@ pack-<id>/
 - interceptors: web.xml のフィルター（`servlet-name` での割り当ては、そのサーブレットの URL に置き換える）とリスナー（`/*`）、`@WebFilter` / `@WebListener`。
 - 依存関係: EJB のリモート・ローカル・ビジネスインターフェースのメソッドから Bean クラスの同名のメソッドへ、ホームの `create*` / `find*` から `ejbCreate*` / `ejbFind*` へ（EJB 2 の Bean はインターフェースを実装しないので、Java パックだけではつながらない）。JNDI の名前の文字列はたどらない。
 - ID は Java パックと同じ書き方にする。サーブレットの入口は `web.xml#<servlet-name>`（そこから `doGet` などへ dispatch）、アノテーションのサーブレットは `File.java#@WebServlet`。
+- labels: JSP と HTML の画面の文字。タイトル（多くのページで同じタイトルなら見出し）、リンクとボタンの文字と行き先（`onclick` の中のパス、フォームの `action`、`rel` と `data-*` のパス）、入力項目（直前の短い文字か name）、先頭のコメント。メッセージリソースのキーは `.properties` の文字に置き換える（日本語のファイルを優先）。リンクが 8 個以上、見出しが 2 個以上あるページでは、見出しの下のリンクに `menu`（見出しの文字）を付ける。権限を確かめるタグ（`objectName` などの属性）は `guard` にする。web.xml の `security-constraint` は、URL パターンごとの `guard`（ロール名）にする。
 - views: パスが出てくるため入口にしなかった JSP。パスは、include ならそのページのフォルダ（先頭が `/` なら Web ルート）から、設定と Java の文字列なら Web ルートかその下のフォルダ（Struts のモジュール）から照合する。ファイル名だけならどこでも照合する。ビルドの設定やツールの報告にあるプロジェクト内の場所（`src/main/webapp/x.jsp`）は照合しない（ADR 0016）。

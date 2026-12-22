@@ -6,7 +6,7 @@ resource methods, JAX-WS and Axis 1 services, Quartz jobs, timer tasks, schedule
 ``main`` methods a script names. Filters and listeners are interceptors: they run around the requests whose URL
 matches their patterns. Edges: what the container itself dispatches (a servlet to its ``doGet``; an EJB's remote or
 local interface to the bean class, which an EJB 2 bean does not implement). The call map inside the code is the Java
-pack's: the IDs here (``path#method``) are the ones it uses.
+pack's: the IDs here (``path#method``) are the ones it uses. Labels: the text a person reads on the pages (``pagetext``).
 
 The front controllers of other frameworks (the Struts ``ActionServlet``) are left to their packs; other servlets of a
 library go to ``gaps``. Only what the files prove is reported.
@@ -22,6 +22,10 @@ import re
 import sys
 from pathlib import Path
 from xml.etree import ElementTree as ET
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pagetext  # noqa: E402
 
 SKIP = {".git", ".svn", ".hg", "node_modules", "__pycache__", ".modernize", "target", ".gradle"}
 HTTP = ("service", "doGet", "doPost", "doPut", "doDelete", "doHead", "doOptions", "doTrace", "init")
@@ -324,7 +328,16 @@ def main(root: Path) -> dict:
         """The folder of the web application a deployment descriptor belongs to (the one holding WEB-INF)."""
         return name.rsplit("WEB-INF/", 1)[0].rstrip("/") if "WEB-INF/" in name else posixpath.dirname(name)
 
+    guarded = []  # the roles a deployment descriptor lets into URLs: a sign of the 業務 behind them
     for name, raw, tree in webs:
+        for c in tree.iter("security-constraint"):
+            roles = [(r.text or "").strip() for a in c.iter("auth-constraint") for r in a.iter("role-name")]
+            for u in (u for w in c.iter("web-resource-collection") for u in w.iter("url-pattern")):
+                pattern = (u.text or "").strip()
+                for role in roles:
+                    if pattern.startswith("/") and role and role != "*":
+                        guarded.append({"url": pattern, "text": role[:60], "kind": "guard", "path": name,
+                                        "line": first_line(raw, f">{pattern}<")})
         for p in tree.iter("context-param"):
             if (p.findtext("param-name") or "").strip() == "resteasy.servlet.mapping.prefix":
                 rest_prefix.append((p.findtext("param-value") or "").strip().rstrip("/"))
@@ -548,15 +561,18 @@ def main(root: Path) -> dict:
             continue
         entry("page", "/" + inner, path, path, 1, url="/" + inner, scope=web.rstrip("/"))
 
+    labels, counted = pagetext.read(root, files, roots)
+    labels += guarded
     stats = {k: sum(1 for e in entries if e["details"]["kind"] == k) for k in sorted({e["details"]["kind"] for e in entries})}
     stats["interceptors"] = len(interceptors)
     stats["views"] = len(views)
+    stats["labels"] = counted
     if not webs and not ejbs and not entries:
         gaps.append("web.xml・ejb-jar.xml・コンテナが呼ぶクラスが見つかりません。Java EE のプロジェクトかどうか確認してください。")
     seen = set()
     unique = [e for e in edges if not ((k := (e["from"], e["to"], e["kind"])) in seen or seen.add(k))]
     return {"entries": entries, "interceptors": list({i["id"]: i for i in interceptors}.values()), "edges": unique, "views": views,
-            "gaps": sorted(set(gaps)), "stats": stats}
+            "labels": labels, "gaps": sorted(set(gaps)), "stats": stats}
 
 
 def views_named(named: list[tuple[str, bool, str]], roots: list[str], openable: dict[str, tuple[str, str]]) -> dict[str, str]:

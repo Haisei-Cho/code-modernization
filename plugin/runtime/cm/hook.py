@@ -55,7 +55,10 @@ def subagent_stop(home: Path, payload: dict) -> str | None:
         return f"調査報告を拒否しました（{agent}）: {exc} 報告を修正して `cm evidence add` で登録し直してください。"
     _log(home, {"agent": agent, "accepted": True, "entries": len(result["entries"]), "edges": len(result["edges"]),
                 "rejected": len(result["rejected"])})
-    left_out = (f" 確認できなかった依存関係 {len(result['rejected'])} 件は除外しました（例: {result['rejected'][0]['from']} → "
-                f"{result['rejected'][0]['to']}: {result['rejected'][0]['reason']}）。" if result["rejected"] else "")
-    more = "".join(f"、{label} {len(result[k])} 件" for k, label in (("interceptors", "前後で動く処理"), ("explained", "届かない理由の説明")) if result[k])
+    first = result["rejected"][0] if result["rejected"] else {}
+    label = first.get("label")  # kept as it was reported, which may not be an object
+    what = f"{first['from']} → {first['to']}" if "from" in first else str(label.get("text", "") if isinstance(label, dict) else label)[:40]
+    left_out = f" 確認できなかったもの {len(result['rejected'])} 件は除外しました（例: {what}: {first['reason']}）。" if first else ""
+    more = "".join(f"、{label} {len(result[k])} 件" for k, label in (("interceptors", "前後で動く処理"), ("explained", "届かない理由の説明"),
+                                                                    ("labels", "説明・名前・質問")) if result[k])
     return f"調査報告を証拠として保存しました（{agent}）: 入口 {len(result['entries'])} 件、依存関係 {len(result['edges'])} 件{more}。{left_out}"

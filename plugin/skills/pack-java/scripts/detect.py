@@ -37,8 +37,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import callgraph  # noqa: E402
 import classfile  # noqa: E402
+import comments  # noqa: E402
+import guards  # noqa: E402
 import jsp  # noqa: E402
 import sourcemap  # noqa: E402
+import sqltables  # noqa: E402
 
 SKIP_DIRS = {".git", ".svn", ".hg", "node_modules", "__pycache__", ".modernize", ".venv", "target-new"}
 ARCHIVES = (".jar", ".war", ".ear", ".zip", ".rar")
@@ -82,6 +85,8 @@ class Sources:
         self.unread_pages: list[str] = []
         self.web_roots: set[str] = set()     # folders holding a WEB-INF ("" for the component's root)
         self.tag_files: dict[str, str] = {}  # .tld and web.xml: which classes handle the component's tags
+        self.sql: list[Path] = []            # table definition scripts: the comments they give the tables
+        self.mappings: dict[str, str] = {}   # Hibernate and JPA mapping files: the tables of entities
         for path in walk(root):
             if path.suffix != ".java":
                 rel = path.relative_to(root).as_posix()
@@ -91,12 +96,16 @@ class Sources:
                 at = ("/" + rel).find("/WEB-INF/")
                 if at >= 0:
                     self.web_roots.add(rel[:at])
+                if suffix in (".sql", ".ddl"):
+                    self.sql.append(path)
                 if suffix in PAGES:
                     self.pages.append(rel)
                 elif TAG_FILES.search(rel):
                     self.unread_pages.append(rel)
                 elif suffix == ".tld" or rel.endswith("WEB-INF/web.xml"):
                     self.tag_files[rel] = decode(path.read_bytes())[0]
+                if rel.lower().endswith((".hbm.xml", "/orm.xml")):
+                    self.mappings[rel] = decode(path.read_bytes())[0]
                 continue
             text, enc = decode(path.read_bytes())
             pkg = re.search(r"^\s*package\s+([\w.]+)\s*;", text, re.M)
@@ -541,7 +550,8 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
     if sources.unread_pages:
         gaps.append(f"注意: JSP ドキュメント（XML 形式）とタグファイル {len(sources.unread_pages)} 件は読んでいません"
                     f"（例: {', '.join(sources.unread_pages[:3])}）。そこから呼ぶ Java は地図にありません。")
-    program = callgraph.Program(classes)
+    program = callgraph.Program(classes, sqltables.entities({rel: info["text"] for rel, info in sources.files.items()}, sources.mappings))
+    stats["entities"] = len(set(program.entities.values()))
     edges = sorted(program.edges())
     if pages:
         edges = sorted(page_nodes(edges, classes, pages))
@@ -559,8 +569,23 @@ def main(root: Path, cache: Path | None = None, artifacts: list[Path] | None = N
     gaps += command_switches(sources, edges)
     explained = test_code(sources)
     stats["tests"] = sum(1 for rel in sources.files if any(_covers(x, rel) for x in explained))
-    return {"entries": [], "edges": [{"from": f, "to": t, "kind": k} for f, t, k in edges], "rules": [], "explained": explained,
-            "gaps": gaps, "stats": stats}
+    labels = comments.read(root, {rel: info["text"] for rel, info in sources.files.items()}, sources.sql)
+    stats["comments"] = len(labels)
+    checked = guards.read({rel: info["text"] for rel, info in sources.files.items()})
+    stats["guards"] = len(checked)
+    labels += checked
+    return {"entries": [], "edges": written(edges), "rules": [], "explained": explained, "labels": labels, "gaps": gaps, "stats": stats}
+
+
+def written(edges) -> list[dict]:
+    """The edges as the pack writes them: a read or a write carries the SQL verbs that touch the table (``ops``)."""
+    out: dict[tuple[str, str, str], dict] = {}
+    for f, t, k in sorted(edges):
+        kind, _, verb = k.partition(":")
+        edge = out.setdefault((f, t, kind), {"from": f, "to": t, "kind": kind})
+        if verb:
+            edge.setdefault("ops", []).append(verb)
+    return list(out.values())
 
 
 TEST_FOLDER = "src/test/java"  # where Maven and Gradle keep the test sources

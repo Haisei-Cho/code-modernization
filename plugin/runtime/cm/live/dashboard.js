@@ -8,7 +8,10 @@ const PROPOSED = { triple: '3 つが一致', document: '資料とコード', run
 const STATUS = { proposed: '未確定', confirmed: '確定', excluded: '除外' };
 const VERDICT = { PROVEN: ['good', '✓'], 'PARTLY PROVEN': ['warn', '!'], 'NOT PROVEN': ['critical', '✕'] };
 const CHECK = { pass: ['good', '✓', 'OK'], gap: ['warn', '!', '不足'], fail: ['critical', '✕', '失敗'] };
-const TITLE = { home: 'ホーム', features: '機能', detail: '機能', map: '共有ファイル', data: 'データ', history: '操作履歴', settings: '初期設定' };
+const TITLE = { home: 'ホーム', areas: '業務機能構成表', area: '業務', features: '機能', detail: '機能', crud: 'CRUD図', relations: '業務関連図',
+  common: '共通部品一覧', map: '共有ファイル', data: 'データ', history: '操作履歴', settings: '初期設定' };
+// the pages without an entry of their own in the side menu are under one that has
+const NAV_OF = { area: 'areas', detail: 'features', data: 'crud', map: 'common' };
 const time = (t) =>
   t
     ? new Date(t).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
@@ -16,6 +19,8 @@ const time = (t) =>
 let model,
   page = 'home',
   featureId,
+  areaKey,
+  areaSub,
   autoShown = false,
   polling,
   built = '';
@@ -71,7 +76,7 @@ function el(tag, props, ...kids) {
     else if (k.startsWith('on')) e[k] = v;
     else e.setAttribute(k, v === true ? '' : v);
   }
-  for (const x of kids.flat()) {
+  for (const x of kids.flat(Infinity)) {
     if (x != null && x !== false) e.append(x.nodeType ? x : document.createTextNode(String(x)));
   }
   return e;
@@ -148,10 +153,17 @@ function progressSteps(f) {
 function route() {
   const hash = globalThis.location?.hash || '';
   featureId = hash.startsWith('#feature/') ? decodeURIComponent(hash.slice(9)) : null;
+  const area = hash.startsWith('#area/') ? hash.slice(6).split('/') : null;
+  areaKey = area ? decodeURIComponent(area[0]) : null;
+  areaSub = area && area.length > 1 ? decodeURIComponent(area.slice(1).join('/')) : null;
   page = featureId
     ? 'detail'
-    : { '#features': 'features', '#map': 'map', '#data': 'data', '#history': 'history', '#settings': 'settings' }[hash] ||
-      'home';
+    : area
+      ? 'area'
+      : {
+          '#areas': 'areas', '#features': 'features', '#crud': 'crud', '#relations': 'relations', '#common': 'common',
+          '#map': 'map', '#data': 'data', '#history': 'history', '#settings': 'settings',
+        }[hash] || 'home';
   built = '';
   if (model) render();
   globalThis.scrollTo?.(0, 0);
@@ -164,22 +176,23 @@ function render() {
     settings = page === 'settings';
   $('view').hidden = settings;
   $('intakeView').style.display = settings ? '' : 'none';
-  for (const p of ['home', 'features', 'map', 'data', 'history', 'settings'])
-    $('nav-' + p).className = page === p || (p === 'features' && page === 'detail') ? 'active' : '';
+  for (const p of ['home', 'areas', 'features', 'crud', 'relations', 'common', 'history', 'settings'])
+    $('nav-' + p).className = (NAV_OF[page] || page) === p ? 'active' : '';
   $('sys').textContent = m.system || '初期設定がまだです';
   $('goal').textContent = m.goal || '';
   const listed = m.features.length || m.proposals?.length;
   $('navCount').textContent = listed ? num(listed) : '';
   $('navCount').title = m.features.length ? '' : '機能の案';
   drawMonitor(m);
-  document.title = 'cm ▸ ' + (m.system ? m.system + ' ▸ ' : '') + (featureId || TITLE[page]);
+  document.title = 'cm ▸ ' + (m.system ? m.system + ' ▸ ' : '') + (featureId || (page === 'area' ? areaKey : TITLE[page]));
   if (settings) {
     if (!IN) loadIntake();
     return;
   }
-  ({ home: drawHome, features: drawFeatures, detail: drawDetail, map: drawFiles, data: drawData, history: drawHistory })[
-    page
-  ](m);
+  ({
+    home: drawHome, areas: drawAreas, area: (x) => drawArea(x, areaKey, areaSub), features: drawFeatures, detail: drawDetail,
+    crud: drawCrudMap, relations: drawRelations, common: drawCommons, map: drawFiles, data: drawData, history: drawHistory,
+  })[page](m);
 }
 
 function drawMonitor(m) {
@@ -245,7 +258,8 @@ function nextCard(m) {
       ? div('command', el('code', null, nx.command), copyBtn(nx.command))
       : small('Copilot CLI でプラグインを使い始めてください。'),
     gate === 'G2' && m.proposals?.length
-      ? small('この画面でも答えられます: ', el('a', { href: '#features' }, '機能一覧（案）'), ' で案ごとに内容を見て、確定・名前の変更・入口の移動・除外ができます。')
+      ? small('この画面でも答えられます: ', el('a', { href: '#areas' }, '業務機能構成表'), ' で業務ごとに案を見て確定・業務の移動ができ、',
+          el('a', { href: '#features' }, '機能一覧（案）'), ' で案ごとに内容を見て、確定・名前の変更・入口の移動・除外ができます。')
       : null,
   );
 }
@@ -312,12 +326,21 @@ function inventoryCard(m) {
     ),
     div(
       'kpis',
-      div('kpi', small('人の確認が必要な案'), bold(num(inv.review ?? (m.review || []).length)), small('3 つが一致していない案')),
+      div('kpi', small('人の確認が必要な案'), bold(num(inv.review ?? (m.review || []).length)), small('根拠がそろっていない案')),
+      div('kpi', small('根拠がそろった案'), bold(num(kept.filter((p) => p.settled && p.status === 'proposed').length)), small('cm features confirm --auto で確定')),
       div('kpi', small('機能一覧の問題'), bold(num(inv.problems ?? (m.problems || []).length)), small('cm features check')),
       open != null
         ? div('kpi', small('どの入口からも届かないファイル'), bold(num(open)), small('漏れた入口の候補（cm features roots）'))
         : null,
       div('kpi', small('調査で分からなかったこと'), bold(num(inv.gaps ?? (m.gaps || []).length)), small('cm gaps')),
+    ),
+    div(
+      'legend named',
+      small('名前の出典'),
+      Object.keys(NAMED)
+        .map((k) => [k, kept.filter((p) => (p.named || 'entry') === k).length])
+        .filter(([, n]) => n)
+        .map(([k, n]) => span('', NAMED[k], bold(num(n)))),
     ),
     docs.length
       ? div(
@@ -332,7 +355,7 @@ function inventoryCard(m) {
               span('', bold(Math.round((d.rate || 0) * 100) + '%'), small('　' + num(d.matched) + ' / ' + num(rows) + ' 行')),
               small(
                 [
-                  ...Object.entries(d.by || {}).map(([k, v]) => ({ url: 'URL', name: '名前', title: '画面のタイトル', code: 'コード' })[k] + ' ' + v),
+                  ...Object.entries(d.by || {}).map(([k, v]) => ({ url: 'URL', id: 'ID・コード', name: '名前', title: '画面のタイトル' })[k] + ' ' + v),
                   d.rowsToSeveral ? '1 行が複数の案に対応 ' + d.rowsToSeveral : '',
                   d.folders ? 'メニューの階層 ' + d.folders : '',
                 ]
@@ -366,6 +389,7 @@ function proposalsCard(m) {
         )
       : el('p', { class: 'mute' }, ps.length ? '確認が必要な案はありません。' : '機能の案はまだありません。'),
     waiting.length > shown.length ? el('a', { href: '#features', class: 'more' }, 'すべての案を見る（' + num(ps.length) + ' 件）→') : null,
+    ps.some((p) => p.area) ? el('a', { href: '#areas', class: 'more' }, '業務ごとに見る（業務機能構成表）→') : null,
   );
 }
 

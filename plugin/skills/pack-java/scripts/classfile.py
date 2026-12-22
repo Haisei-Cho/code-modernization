@@ -19,6 +19,7 @@ for _op in [*range(0x15, 0x1a), *range(0x36, 0x3b)]:
 for _op in [*range(0x99, 0xa9), *range(0xb2, 0xb9)]:
     _OPERANDS[_op] = 2
 INVOKE = {0xb6: "virtual", 0xb7: "special", 0xb8: "static", 0xb9: "interface"}
+BUILDERS = ("java/lang/StringBuilder", "java/lang/StringBuffer")  # a text put together piece by piece
 HANDLE = {5: "virtual", 6: "static", 7: "special", 8: "special", 9: "interface"}  # method handle kinds -> invoke kinds
 
 ACC_PRIVATE, ACC_STATIC, ACC_BRIDGE, ACC_VARARGS, ACC_INTERFACE, ACC_ABSTRACT, ACC_SYNTHETIC, ACC_ENUM = (
@@ -173,10 +174,19 @@ def _read(data: bytes) -> dict:
                 return best
 
             off = 0
+            left = None  # what the instruction before left on the stack, as far as text goes: "text", or "class:<name>"
             while off < len(code):
                 op = code[off]
+                now = None
                 if op in INVOKE:
-                    calls.append((INVOKE[op], *member(struct.unpack_from(">H", code, off + 1)[0]), line_at(off)))
+                    target = member(struct.unpack_from(">H", code, off + 1)[0])
+                    calls.append((INVOKE[op], *target, line_at(off)))
+                    if target[0] == "java/lang/Class" and target[1] in ("getSimpleName", "getName") and left and left.startswith("class:"):
+                        named = left[6:]  # Order.class.getSimpleName(): the entity a query names, known where it is written
+                        strings.append((named.rsplit("/", 1)[-1].split("$")[-1] if target[1] == "getSimpleName" else named.replace("/", "."), line_at(off)))
+                        now = "text"
+                    elif target[0] in BUILDERS and target[1] == "append" and left != "text":
+                        strings.append(("?", line_at(off)))  # a value known when it runs, between two pieces of a text
                 elif op == 0xba:
                     found, texts = dynamic(struct.unpack_from(">H", code, off + 1)[0])
                     calls += [(*c, line_at(off)) for c in found]
@@ -185,8 +195,12 @@ def _read(data: bytes) -> dict:
                     idx = code[off + 1] if op == 0x12 else struct.unpack_from(">H", code, off + 1)[0]
                     if isinstance(cp[idx], tuple) and cp[idx][0] == 8:
                         strings.append((cp[cp[idx][1]], line_at(off)))
+                        now = "text"
+                    elif isinstance(cp[idx], tuple) and cp[idx][0] == 7:
+                        now = "class:" + cls(idx)
                 elif op in (0xb2, 0xb3):
                     statics.append((member(struct.unpack_from(">H", code, off + 1)[0])[0], line_at(off)))
+                left = now
                 if op == 0xaa:  # tableswitch
                     p = off + 1 + (-(off + 1) % 4)
                     low, high = struct.unpack_from(">ii", code, p + 4)

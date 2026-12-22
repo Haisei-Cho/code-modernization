@@ -26,13 +26,25 @@ NAME_HEADER = re.compile(r"機能名|画面名|処理名|機能|画面|処理|�
 # a column of codes: what the program checks (a permission, an activity, a screen ID), not what people read
 CODE_HEADER = re.compile(r"コード|ｺｰﾄﾞ|code|権限|^\s*(?:cd|id)(?:_|\s*$)|(?:_|^)(?:cd|id)\s*$|機能ID|画面ID|ＩＤ", re.I)
 PARENT_HEADER = re.compile(r"親|上位|parent", re.I)  # in a tree of menus: the folder a row is in
+# the levels above a feature in a list laid out as an SI lays out its 業務機能構成表: 大分類 (the 業務), 中分類 (a group
+# of its features); 小分類 is the feature itself
+AREA_HEADER = re.compile(r"大分類|業務名|^\s*業務\s*$|サブシステム|システム区分|業務区分|category|subsystem", re.I)
+SUB_HEADER = re.compile(r"中分類|機能分類|機能群|機能区分|sub\s*category|group", re.I)
+LEAF_HEADER = re.compile(r"小分類", re.I)
+TABLE_HEADER = re.compile(r"テーブル|ﾃｰﾌﾞﾙ|物理名|table", re.I)  # a list of tables, not of features
+LOGICAL_HEADER = re.compile(r"論理名|和名|日本語名|名称|コメント|説明|logical|comment|descr", re.I)
+FEATURE_HEADER = re.compile(r"機能|画面|処理|功能|feature|screen|function|menu", re.I)
+ID_LIKE = re.compile(r"(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9][A-Za-z0-9_\-]{2,39}")  # letters and digits: a feature or screen ID
 CODE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{1,39}")
 NOT_TEXT = {".class", ".jar", ".war", ".ear", ".zip", ".gz", ".tar", ".7z", ".png", ".gif", ".jpg", ".jpeg", ".ico", ".bmp",
             ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".so", ".dll", ".exe", ".bin", ".dat", ".db", ".mdb"}
 MAX_TEXT = 2_000_000  # bytes: larger files are data, not code
+LINES = 50  # lines kept per file where a code is used
 URL_IN_TEXT = re.compile(r"/[A-Za-z0-9_.\-/]+(?:\?[A-Za-z0-9_.\-=&%]+)?")
 DESTRUCTIVE = re.compile(r"delete|remove|destroy|cancel|logout|logoff|signout|reset|drop|truncate|削除|取消|ログアウト", re.I)
 LISTED = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.+)$")
+# a cell that is only ever a heading of a list of features: what tells its header row from a row of the table above it
+FEATURE_COLUMN = re.compile(r"\s*(?:(?:機能|画面|処理|メニュー)\s*(?:ID|ＩＤ|コード|番号|No\.?|名称?)|(?:feature|screen|function|menu)[ _]?(?:id|code|no|name))\s*", re.I)
 
 
 # ---------------------------------------------------------------- documents
@@ -44,7 +56,7 @@ def _xlsx_rows(path: Path):
         shared = []
         if "xl/sharedStrings.xml" in z.namelist():
             for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", ns):
-                shared.append("".join(t.text or "" for t in si.iter("{%s}t" % ns["m"])))
+                shared.append(_written(si, ns))
         book = ET.fromstring(z.read("xl/workbook.xml"))
         rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))}
         for sheet in book.find("m:sheets", ns):
@@ -52,17 +64,36 @@ def _xlsx_rows(path: Path):
             name = sheet.get("name")
             root = ET.fromstring(z.read(target if target.startswith("xl/") else "xl/" + target))
             for row in root.iter("{%s}row" % ns["m"]):
-                cells = []
+                cells: list[str] = []
                 for c in row.findall("m:c", ns):
                     v = c.find("m:v", ns)
                     inline = c.find("m:is", ns)
                     if c.get("t") == "s" and v is not None:
-                        cells.append(shared[int(v.text)])
+                        text = shared[int(v.text)]
                     elif inline is not None:
-                        cells.append("".join(t.text or "" for t in inline.iter("{%s}t" % ns["m"])))
+                        text = _written(inline, ns)
                     else:
-                        cells.append(v.text if v is not None and v.text else "")
+                        text = v.text if v is not None and v.text else ""
+                    column = _column(c.get("r") or "")
+                    cells += [""] * (max(column, len(cells)) - len(cells))  # an empty cell is left out of the file
+                    cells.append(text)
                 yield name, int(row.get("r", 0)), cells
+
+
+def _written(node, ns: dict) -> str:
+    """The text of a cell: its own and its runs', not the reading (``rPh``: the furigana a Japanese spreadsheet program
+    keeps of what was typed)."""
+    return "".join(t.text or "" for t in [*node.findall("m:t", ns), *node.findall("m:r/m:t", ns)])
+
+
+def _column(ref: str) -> int:
+    """The column of a cell reference, from 0 (``C7`` is 2); -1 when there is none."""
+    n = 0
+    for ch in ref:
+        if not ch.isalpha():
+            break
+        n = n * 26 + ord(ch.upper()) - 64
+    return n - 1
 
 
 def _rows(path: Path):
@@ -96,10 +127,30 @@ def _rows(path: Path):
         raise Problem(f"未対応のファイル形式です: {path.name}（対応形式: md / txt / csv / tsv / xlsx。それ以外はエージェントに読ませてください）")
 
 
+def _columns(cells: list[str]) -> dict[str, int | None]:
+    """Which column of a list of features says what, from its header row. A list whose only name is a classification
+    (機能分類, URL) is a list of those: the finest one is the name."""
+    def first(regex: re.Pattern, *but: int | None) -> int | None:
+        return next((i for i, c in enumerate(cells) if i not in but and regex.search(c)), None)
+
+    leaf = first(LEAF_HEADER)
+    area = first(AREA_HEADER, leaf)
+    sub = first(SUB_HEADER, leaf, area)
+    named = [i for i, c in enumerate(cells) if NAME_HEADER.search(c) and i not in (area, sub)]
+    name = next((i for i in named if not CODE_HEADER.search(cells[i])), leaf if leaf is not None else named[0] if named else None)
+    if name is None:
+        name, area, sub = (sub, area, None) if sub is not None else (area, None, None)
+    parent = first(PARENT_HEADER, name, area, sub)
+    return {"name": name, "area": area, "sub": sub, "parent": parent, "code": first(CODE_HEADER, name, parent, area, sub)}
+
+
 def read_documents(home: Path, cfg: dict) -> dict:
     """Candidate features from the registered documents, each with its position. Tables with a header row are read by
-    column; list items are taken as they are."""
+    column; list items are taken as they are. A table whose header names tables (テーブル名, 物理名) and not features
+    is a list of tables: its rows give the name a person knows each table by (``tables``), not features. A list ends
+    with its sheet or its Markdown table, or where the header row of a list of features starts another."""
     candidates: list[dict] = []
+    tables: list[dict] = []
     gaps: list[str] = []
     for rel in cfg.get("documents", []):
         path = inside(home, rel)
@@ -114,31 +165,53 @@ def read_documents(home: Path, cfg: dict) -> dict:
         except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError) as exc:
             gaps.append(f"資料を読み込めません: {rel}（{exc}）")
             continue
-        header: list[str] | None = None
-        name_col = code_col = parent_col = None
+        columns: dict[str, int | None] | None = None  # of the list of features the rows are in
+        above = {"area": "", "sub": ""}
+        table_cols: tuple[int, int] | None = None  # of the list of tables the rows are in
+        sheet = None
         for pos, cells, text in rows:
+            if cells is None or pos.rpartition("!")[0] != sheet:  # the table ended: the next one has its own header
+                columns = table_cols = None
+                sheet = pos.rpartition("!")[0]
             if cells is not None:
-                if header is None and len(cells) >= 2 and any(NAME_HEADER.search(c) for c in cells):
-                    header = cells
-                    named = [i for i, c in enumerate(cells) if NAME_HEADER.search(c)]
-                    name_col = next((i for i in named if not CODE_HEADER.search(cells[i])), named[0])
-                    parent_col = next((i for i, c in enumerate(cells) if i != name_col and PARENT_HEADER.search(c)), None)
-                    code_col = next((i for i, c in enumerate(cells) if i not in (name_col, parent_col) and CODE_HEADER.search(c)), None)
+                filled = sum(1 for c in cells if c.strip())  # a title alone on its row is no header, whatever its column
+                starts = filled >= 2 and any(FEATURE_COLUMN.fullmatch(c) for c in cells)
+                if columns is None and table_cols is None and filled >= 2 and not any(FEATURE_HEADER.search(c) for c in cells):
+                    t = next((i for i, c in enumerate(cells) if TABLE_HEADER.search(c) and not LOGICAL_HEADER.search(c)), None)
+                    n = next((i for i, c in enumerate(cells) if i != t and LOGICAL_HEADER.search(c)), None)
+                    if t is not None and n is not None:
+                        table_cols = (t, n)
+                        continue
+                if table_cols is not None and not starts:
+                    t, n = table_cols
+                    name = cells[t].strip() if t < len(cells) else ""
+                    text_ = cells[n].strip() if n < len(cells) else ""
+                    if CODE_VALUE.fullmatch(name.split(".")[-1].strip('"`[]')) and text_:
+                        tables.append({"file": rel, "pos": pos, "name": name.split(".")[-1].strip('"`[]').lower(), "text": text_[:120]})
                     continue
-                if header is not None and any(c.strip() for c in cells):
-                    name = cells[name_col].strip() if name_col is not None and name_col < len(cells) else ""
-                    code = cells[code_col].strip() if code_col is not None and code_col < len(cells) else ""
-                    parent = cells[parent_col].strip() if parent_col is not None and parent_col < len(cells) else ""
+                if starts or (columns is None and filled >= 2 and any(NAME_HEADER.search(c) or LEAF_HEADER.search(c) for c in cells)):
+                    columns, table_cols = _columns(cells), None
+                    above = {"area": "", "sub": ""}  # a merged cell is written on its first row only: it holds for the rows below
+                    continue
+                if columns is not None and filled:
+                    cell = lambda c: cells[columns[c]].strip() if columns[c] is not None and columns[c] < len(cells) else ""  # noqa: B023, E731
+                    name, code, parent = cell("name"), cell("code"), cell("parent")
+                    if cell("area"):
+                        above = {"area": cell("area"), "sub": ""}
+                    if cell("sub"):
+                        above["sub"] = cell("sub")
                     if name:
                         candidates.append({"file": rel, "pos": pos, "name": name, "urls": URL_IN_TEXT.findall(text), "text": text.strip()[:200],
                                            **({"code": code} if CODE_VALUE.fullmatch(code) else {}),
-                                           **({"parent": parent} if CODE_VALUE.fullmatch(parent) else {})})
+                                           **({"parent": parent} if CODE_VALUE.fullmatch(parent) else {}),
+                                           **({"area": above["area"][:80]} if above["area"] else {}),
+                                           **({"sub": above["sub"][:80]} if above["sub"] else {})})
                 continue
             m = LISTED.match(text)
             if m:
                 item = m.group(1).strip()
                 candidates.append({"file": rel, "pos": pos, "name": item, "urls": URL_IN_TEXT.findall(item), "text": item[:200]})
-    return {"documents": cfg.get("documents", []), "candidates": candidates, "gaps": gaps}
+    return {"documents": cfg.get("documents", []), "candidates": candidates, "tables": tables, "gaps": gaps}
 
 
 # -------------------------------------------------------------------- crawl
@@ -280,29 +353,75 @@ def _code_texts(home: Path, cfg: dict):
             yield path.relative_to(home).as_posix(), packs.text_of(path)
 
 
-def code_mentions(home: Path, cfg: dict, codes: list[str]) -> dict[str, set[str]]:
-    """For each code of a master table, the files of the legacy code that use it: as a quoted literal, or through a
-    name it is assigned to (``ORDER_ENTRY = "A1200"`` in one file, ``ORDER_ENTRY`` in another)."""
+def _shape(code: str) -> str:
+    """A pattern for codes written like this one (``KNA010``: three letters, three digits). It ends where the code does:
+    no digit goes on, and after a last letter no word it would be the start of (``KNA010A`` is not in ``KNA010Action``,
+    but is in ``KNA010AAction``)."""
+    parts = re.findall(r"[A-Za-z]+|\d+|[^A-Za-z\d]+", code)
+    return ("".join(rf"[A-Za-z]{{{len(r)}}}" if r[0].isalpha() else rf"\d{{{len(r)}}}" if r[0].isdigit() else re.escape(r) for r in parts)
+            + (r"(?![a-z0-9]|[A-Z](?![a-z]))" if parts[-1][0].isalpha() else r"(?![0-9])"))
+
+
+class Ids:
+    """The documents' codes that look like an ID (letters and digits: ``KNA010``), found where a text writes them,
+    whatever the case. Of the known IDs that could be read at one place the longest is the one written: ``KNA010A``
+    does not mention ``KNA010`` when the documents have both."""
+
+    def __init__(self, codes) -> None:
+        self.known = {c.upper(): c for c in codes if ID_LIKE.fullmatch(c)}
+        by_length = {_shape(c): len(c) for c in self.known.values()}
+        shapes = sorted(by_length, key=lambda x: (-by_length[x], x))
+        self.shapes = [re.compile(x) for x in shapes]
+        self.start = re.compile(r"(?<![A-Za-z0-9])(?=" + "|".join(shapes) + ")") if shapes else None
+
+    def find(self, text: str):
+        """(code, position) for each place an ID is written."""
+        for at in self.start.finditer(text) if self.start else ():
+            for shape in self.shapes:
+                m = shape.match(text, at.start())
+                if m and m.group().upper() in self.known:
+                    yield self.known[m.group().upper()], at.start()
+                    break
+
+
+def code_mentions(home: Path, cfg: dict, codes: list[str]) -> dict[str, dict[str, list[int]]]:
+    """For each code of a document (a master table's code, a feature or screen ID), the files of the legacy code that
+    use it, each with the lines (the first ``LINES``): as a quoted literal, or through a name it is assigned to (``ORDER_ENTRY =
+    "A1200"`` in one file, ``ORDER_ENTRY`` in another). A code that looks like an ID (letters and digits: ``KNA010``)
+    is also found anywhere it is written: a comment, a class name (``KNA010Action``), a URL, and the file's own name
+    (line 0). Case is ignored for an ID; a longer ID is not a shorter one (``KNA0101`` is not ``KNA010``, see ``Ids``)."""
     codes = sorted({c for c in codes if CODE_VALUE.fullmatch(c)}, key=len, reverse=True)
     if not codes:
         return {}
     alt = "|".join(map(re.escape, codes))
     literal = re.compile(rf"[\"'`]({alt})[\"'`]")
     assigned = re.compile(rf"\b([A-Za-z_]\w*)\s*[:=]\s*[\"'`]({alt})[\"'`]")
-    found: dict[str, set[str]] = {}
+    ids = Ids(codes)
+    found: dict[str, dict[str, list[int]]] = {}
     names: dict[str, set[str]] = {}
+
+    def add(code: str, rel: str, text: str, pos: int) -> None:
+        lines = found.setdefault(code, {}).setdefault(rel, [])
+        line = text.count("\n", 0, pos) + 1 if pos >= 0 else 0
+        if len(lines) < LINES and line not in lines:
+            lines.append(line)
+
     for rel, text in _code_texts(home, cfg):
         for m in literal.finditer(text):
-            found.setdefault(m.group(1), set()).add(rel)
+            add(m.group(1), rel, text, m.start())
         for m in assigned.finditer(text):
             names.setdefault(m.group(1), set()).add(m.group(2))
+        for code, _ in ids.find(rel.rsplit("/", 1)[-1]):
+            add(code, rel, text, -1)
+        for code, pos in ids.find(text):
+            add(code, rel, text, pos)
     names = {n: c for n, c in names.items() if len(n) > 2}  # a one- or two-letter variable says nothing
     if names:
         named = re.compile(r"\b(" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")\b")
         for rel, text in _code_texts(home, cfg):
-            for name in set(named.findall(text)):
-                for code in names[name]:
-                    found.setdefault(code, set()).add(rel)
+            for m in named.finditer(text):
+                for code in names[m.group(1)]:
+                    add(code, rel, text, m.start())
     return found
 
 

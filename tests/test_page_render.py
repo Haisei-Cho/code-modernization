@@ -215,7 +215,15 @@ def test_before_g2_a_proposal_shows_what_it_reaches_and_the_page_sends_the_answe
         return {"id": i, "name": name, "module": "legacy/web/struts.xml#" + name, "path": "legacy/web/struts.xml", "line": 3, "kind": "action"}
 
     logon = {"id": "F-002", "name": "<b>bold</b>", "status": "proposed", "evidence": "code", "sources": {},
-             "entries": [entry("E-2", "/logon.do"), entry("E-4", "/logoff.do")],
+             "named": {"by": "link", "text": "<b>bold</b>", "agree": ["title"], "where": "legacy/web/menu.jsp:4"}, "settled": False,
+             "clues": [], "asks": [{"kind": "single", "entries": ["E-2"], "text": "根拠が 1 つだけです: 名前（画面のタイトル『ログオン』）"}],
+             "notes": {"summary": [{"text": "利用者 ID とパスワードで本人を確かめる", "where": "legacy/web/LogonAction.java:5", "entry": "E-2"}],
+                       "question": [{"text": "ログオフは別の機能ですか", "where": "legacy/web/LogoffAction.java:1", "entry": "E-4"}], "name": []},
+             "screens": [{"module": "legacy/web/logon.jsp", "entry": "E-2", "title": "ログオン", "where": "legacy/web/logon.jsp:3",
+                          "fields": ["利用者 ID", "パスワード"], "buttons": ["ログオン"]}],
+             "tables": [{"id": "db:LOGINS", "crud": "C", "label": "ログイン履歴"}, {"id": "db:USERS", "crud": "R", "label": "利用者"}],
+             "entries": [{**entry("E-2", "/logon.do"), "words": ["ログオン"], "crud": {"db:LOGINS": "C", "db:USERS": "R"}, "changes": True},
+                         {**entry("E-4", "/logoff.do"), "words": [], "changes": False, "open": "http://old/logoff.do"}],
              "files": [{"path": "legacy/web/struts.xml", "layer": 0, "parts": ["/logon"], "agent": False},
                        {"path": "legacy/web/LogonAction.java", "layer": 1, "parts": ["execute"], "agent": False}],
              "fileCount": 2, "data": [{"id": "db:USERS", "mode": "R", "agent": False}], "agentOnly": {"modules": 0, "resources": 0},
@@ -223,7 +231,11 @@ def test_before_g2_a_proposal_shows_what_it_reaches_and_the_page_sends_the_answe
              "rules": [{"id": "R1", "text": "パスワードの誤りは 3 回まで", "path": "legacy/web/LogonAction.java", "line": 9}],
              "gaps": ["legacy/web/LogonAction.java: 受け手の型が分からない呼び出し"], "gapCount": 1, "version": "v1"}
     batch = {**logon, "id": "F-003", "name": "/batch", "evidence": "document", "entries": [entry("E-3", "/batch")],
-             "sources": {"document": ["docs/menu.csv 3 行目"], "runtime": []}, "rules": [], "gaps": [], "gapCount": 0}
+             "sources": {"document": ["docs/menu.csv 3 行目"], "runtime": []}, "rules": [], "gaps": [], "gapCount": 0,
+             "named": {"by": "document", "text": "/batch", "where": "docs/menu.csv 3 行目"}, "screens": [], "tables": [],
+             "notes": {"summary": [], "question": [], "name": []},
+             "clues": [{"entries": ["E-3"], "row": "docs/menu.csv 3 行目", "how": {"id": "legacy/web/Batch.java:2"}}],
+             "asks": [{"kind": "unlisted", "entries": ["E-3"], "text": "機能一覧のどの行とも対応しません", "suggest": "F-002", "why": "F-002: 同じコード"}]}
     grouped = {"removed": [], "features": 3, "problems": 0}
     drawn = render(tmp_path, proposed_model(), discover=True, review=True,
                    parts={"/api/proposal/F-002": logon, "/api/proposal/F-003": batch},
@@ -232,12 +244,17 @@ def test_before_g2_a_proposal_shows_what_it_reaches_and_the_page_sends_the_answe
                                                      {**grouped, "made": ["F-002"], "removed": ["F-003"]}]})
     assert drawn["pickedButton"] == "選んだ案を確定（1 件）"
     assert "確定しました: F-002。確認が必要な案は残り 1 件です。" in drawn["listSaid"]
-    for text in ("<b>bold</b>", "コードだけから推定した案", "/logon.do", "/logoff.do", "action", "legacy/web/struts.xml:3", "db:USERS",
+    for text in ("<b>bold</b>", "コードだけから推定した案", "/logon.do", "/logoff.do", "legacy/web/struts.xml:3", "db:USERS",
                  "入口", "1 段先", "LogonAction.java", "execute", "/order", "F-001", "パスワードの誤りは 3 回まで", "受け手の型",
-                 "対応する行はありません", "この案を確定する", "名前を変更", "除外する"):
+                 "対応する行はありません", "この案を確定する", "名前を変更", "除外する",
+                 # what it is, where its name comes from, what is asked, its screens, what each operation does to the data
+                 "名前の出典: リンクの文字", "画面のタイトル と一致", "利用者 ID とパスワードで本人を確かめる", "根拠が 1 つだけです",
+                 "この内容で確定する", "ログオフは別の機能ですか", "入力: 利用者 ID、パスワード", "ボタン: ログオン", "ログイン履歴",
+                 "1 件を書き換え · 1 件を読むだけ", "読むだけのデータ", "技術的な詳細"):
         assert text in drawn["proposal"], text
     assert "除外の理由を入力してください。" in drawn["warned"]                    # nothing is sent without a reason
     assert "docs/menu.csv 3 行目" in drawn["other"] and "巡回で到達していません" in drawn["other"]
+    assert "名前の出典: 機能一覧の行" in drawn["other"] and "F-002『<b>bold</b>』にまとめる" in drawn["other"]  # where it is closest
     sent = [(p["url"].rsplit("/", 1)[1], p["body"]) for p in drawn["posts"]]
     assert sent == [("confirm", {"ids": ["F-002"]}),
                     ("group", {"features": [{"name": "ログイン", "entries": ["E-2", "E-4"]}]}),
@@ -247,3 +264,40 @@ def test_before_g2_a_proposal_shows_what_it_reaches_and_the_page_sends_the_answe
     assert {p["token"] for p in drawn["posts"]} == {"T0K"}
     assert drawn["fetched"] == ["/api/proposal/F-002", "/api/proposal/F-003", "/api/proposal/F-002"]
     assert drawn["followed"] == "#feature/F-002"  # this proposal is gone: the page follows its entries
+
+
+def test_the_業務_pages_draw_the_tree_the_lists_and_the_diagrams_and_a_feature_shows_its_place(tmp_path: Path):
+    from cm import areas, views
+    from test_areas import page, system
+
+    g, doc = system(page("bill/a.jsp", "bill/b.jsp", "search.jsp", guard="_billing"), page("bill/b.jsp", guard="_billing"),
+                    page("adm/users.jsp", "search.jsp", guard="_admin.users"), page("adm/codes.jsp", guard="_admin.codes"),
+                    page("rx/a.jsp", "search.jsp", guard="_rx"), page("search.jsp"),
+                    edges=[{"from": "bill/a.jsp", "to": "db:INVOICE", "kind": "write"}, {"from": "adm/users.jsp", "to": "db:INVOICE", "kind": "read"}])
+    g |= {"rules": {}, "modules": {}}
+    areas.assign(g, doc)
+    ctx = views.Context(g, doc)
+    fid = next(f["id"] for f in doc["features"] if f["name"] == "bill/a.jsp")
+    detail = dashboard.proposal_detail(g, doc, fid)
+    detail.update(area=ctx.by_id[fid]["area"], sub=ctx.by_id[fid].get("sub"), parts=[], areaName=ctx.name(ctx.area[fid]),
+                  flow=views.flow(ctx, fid), code=views.code(ctx, fid), version="v1")
+    model = {**proposed_model(), "proposals": [{"id": f["id"], "name": f["name"], "evidence": "code", "status": "proposed",
+                                                "entries": 1, "review": True, "area": f["area"]["key"]} for f in doc["features"]]}
+    drawn = render(tmp_path, model, discover=True,
+                   visits=["#areas", "#area/_billing", "#area/_billing|機能関連図", "#area/_billing|CRUD図", "#area/_admin/users|業務機能構成表",
+                           "#crud", "#relations", "#common", "#feature/" + fid],
+                   parts={"/api/areas": {**views.overview(ctx, {f["id"] for f in doc["features"]}), "version": "v1"},
+                          "/api/proposal/" + fid: detail})
+    seen = drawn["visits"]
+    for text in ("業務の一覧", "billing", "admin", "共通", "権限", "推定のしかた"):
+        assert text in seen["#areas"], text
+    assert "bill/a.jsp" in seen["#area/_billing"] and "bill/b.jsp" in seen["#area/_billing"] and "選んだ機能を確定" in seen["#area/_billing"]
+    table = seen["#area/_admin/users|業務機能構成表"].split("CRUD図", 1)[1]  # after the tree (every feature of the 業務) and the tabs
+    assert "adm/users.jsp" in table and "adm/codes.jsp" not in table  # one 中分類
+    graph = seen["#area/_billing|機能関連図"]  # no layout library in the test: the boxes are listed instead
+    assert "bill/a.jsp → bill/b.jsp" in graph and "ほかの業務へ（1）" in graph and "共通" in graph  # another 業務's screens are one box
+    assert "INVOICE" in seen["#area/_billing|CRUD図"] and "INVOICE" in seen["#crud"]
+    assert "billing" in seen["#relations"] and "search.jsp" in seen["#common"]
+    for text in ("業務での位置", "billing", "権限", "画面遷移図", "プログラム構成図", "bill/b.jsp"):
+        assert text in seen["#feature/" + fid], text
+    assert "/api/areas" in drawn["fetched"]

@@ -2,7 +2,7 @@
 // model (/api/model) and the parts a view asks for (/api/feature/<ID>, /api/map), as the server makes them.
 import fs from 'node:fs';
 const [, , jsPath] = process.argv;
-const { model, parts, withMap, discover, preparing, clicks, review, replies = {} } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const { model, parts, withMap, discover, preparing, clicks, review, visits, replies = {} } = JSON.parse(fs.readFileSync(0, 'utf8'));
 class Node { constructor(t){this.nodeType=1;this.tag=t;this.children=[];this.attrs={};this.text='';this.style={};this.className='';this.value='';}
   append(...k){for(const x of k)this.children.push(typeof x==='string'?Object.assign(new Node('#text'),{text:x}):x)}
   replaceChildren(...k){this.children=[];this.append(...k)}
@@ -49,6 +49,20 @@ const driver = `
   await tick();
   Object.assign(out, {home: $('view').textContent, nav: $('nav-home').className});
   out.features = await go('#features');
+  if (visits) {  // each page, then each button pressed on it ("#area/x|CRUD図"): what the page shows at the end
+    out.visits = {};
+    for (const v of visits) {
+      const [hash, ...press] = v.split('|');
+      out.visits[v] = await go(hash);
+      for (const text of press) {
+        find($('view'), (n) => n.tag === 'button' && n.textContent.startsWith(text)).onclick();
+        await settle();
+        out.visits[v] = $('view').textContent;
+      }
+    }
+    out.fetched = fetched;
+    return out;
+  }
   if (discover) {
     find($('view'), n => n.tag === 'button' && n.textContent.startsWith('コードのみ')).onclick();
     out.chipped = $('view').textContent;
@@ -116,7 +130,7 @@ const driver = `
   out.fetched = fetched;
   return out;
 `;
-const views = await new Function('find', 'count', 'classes', 'withMap', 'discover', 'preparing', 'clicks', 'review', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes, withMap, discover, preparing, clicks, review);
+const views = await new Function('find', 'count', 'classes', 'withMap', 'discover', 'preparing', 'clicks', 'review', 'visits', 'return (async()=>{'+src+';'+driver+'})()')(find, count, classes, withMap, discover, preparing, clicks, review, visits);
 const out = {};
 for (const id of ['sys','goal','systems','seal','stamp','navCount','banner','runs']) out[id] = (ids[id]?.textContent) ?? null;
 console.log(JSON.stringify({...out,...views}, null, 1));

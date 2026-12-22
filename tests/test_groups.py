@@ -41,6 +41,7 @@ def test_a_grouping_is_applied_by_the_script_and_keeps_every_entry_claimed(home:
     assert out["problems"] == 0
     doc = home.read("analysis/features.json")
     by_id = {f["id"]: f for f in doc["features"]}
+    assert by_id["F-0007"].pop("named") == {"by": "given", "text": "注文を登録する"}  # a name given when put together
     assert by_id["F-0007"] == {"id": "F-0007", "name": "注文を登録する", "entries": ["E0007", "E0207", "E0407"],
                                "source": "derived", "evidence": "code", "status": "proposed"}
     assert by_id["F-0607"]["status"] == "excluded" and by_id["F-0607"]["reason"] == "保守担当だけが使う画面"

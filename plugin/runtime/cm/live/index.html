@@ -12,9 +12,11 @@
     <a href="#home" class="brand"><span class="logo">cm</span><span><b id="sys">接続中…</b><small id="goal"></small></span></a>
     <nav id="nav" aria-label="ページ">
       <a id="nav-home" href="#home">ホーム</a>
+      <a id="nav-areas" href="#areas">業務機能構成表</a>
       <a id="nav-features" href="#features">機能<small id="navCount"></small></a>
-      <a id="nav-map" href="#map">共有ファイル</a>
-      <a id="nav-data" href="#data">データ</a>
+      <a id="nav-crud" href="#crud">CRUD図</a>
+      <a id="nav-relations" href="#relations">業務関連図</a>
+      <a id="nav-common" href="#common">共通部品一覧</a>
       <a id="nav-history" href="#history">操作履歴</a>
       <a id="nav-settings" href="#settings">初期設定</a>
     </nav>
@@ -34,6 +36,8 @@
     <main id="intakeView" style="display:none"></main>
   </div>
 </div>
+<div id="tip" hidden></div>
+<script src="/vendor/elk.js"></script>
 <script>/* scripts */
 tick();
 let pollTimer = setInterval(tick, 2000);

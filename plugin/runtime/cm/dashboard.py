@@ -31,7 +31,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import assess, core, features, flow, guard, hooks, intake, observe, packs, progress, project, proof, sources, status
+from . import assess, core, features, flow, guard, hooks, intake, observe, packs, progress, project, proof, sources, status, views
 from .core import CONFIG, inside, read
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -223,6 +223,9 @@ def _add_inventory(home: Path, m: dict) -> None:
     review = set(m.get("review") or [])
     m["proposals"] = [{"id": f.get("id"), "name": f.get("name"), "evidence": f.get("evidence"), "status": f.get("status"),
                        "entries": len(f.get("entries") or []), "review": f.get("id") in review,
+                       "named": (f.get("named") or {}).get("by") or "entry", "settled": features.settled(f),
+                       **({"area": f["area"].get("key")} if isinstance(f.get("area"), dict) else {}),
+                       **({"asks": sorted({a.get("kind") for a in f["asks"] if isinstance(a, dict)})} if isinstance(f.get("asks"), list) and f["asks"] else {}),
                        **({"reason": str(f["reason"])} if f.get("reason") else {})}
                       for f in doc["features"] if isinstance(f, dict)]
     found = read(inside(home, sources.SOURCES / "discrepancies.json")) or {}
@@ -230,33 +233,75 @@ def _add_inventory(home: Path, m: dict) -> None:
 
 
 PROPOSAL_FILES = 200  # the files of a proposal listed one by one; more are counted
+OPERATIONS = 40  # entries of a proposal whose data is worked out one by one (each is a walk of the map)
+SCREENS = 12  # screens of a proposal shown
+SCREEN_ITEMS = 12  # fields and buttons shown per screen
 
 
-def proposal_detail(g: dict, doc: dict, fid: str) -> dict | None:
-    """One proposed feature as a person judges it at G2: its entries, what backs it (document rows, pages of the
-    running system), the data and files its entries reach, where its requests move on to, the business rules in its
-    code and the gaps that name its files. None if the inventory has no such feature."""
+def proposal_detail(g: dict, doc: dict, fid: str, docs: dict | None = None, bases: dict[str, dict] | None = None,
+                    reached: list[str] | None = None) -> dict | None:
+    """One proposed feature as a person judges it at G2, in the order they read it: what it is called and where the
+    name comes from, what an agent says it does, what is asked of them (rows of a list that disagree, a single clue, an
+    entry no list names, an agent's question), what backs it, its screens (titles, fields, buttons, a link to open it
+    on the legacy system), its operations with what each does to the data (CRUD), the data with the names a person
+    knows the tables by; then the technical part: files, transitions, rules, gaps. ``bases`` are the legacy systems by
+    component (``url``, ``testOnly``), ``reached`` the URLs the crawl opened: an entry is offered to open only where
+    that cannot change the system (``describe.openable``). None if the inventory has no such feature."""
+    from . import describe
+
     f = next((x for x in doc["features"] if isinstance(x, dict) and x.get("id") == fid), None)
     if f is None:
         return None
     need = features.needs(g, f)
     view = file_view(g, f, need)
-    entries = []
+    names = describe.table_names(g, docs)
+    entries, notes = [], {"summary": [], "question": [], "name": []}
+    many = len(f.get("entries") or []) > OPERATIONS
     for i in f.get("entries") or []:
         e = g["entries"].get(i)
         if e is None:
             entries.append({"id": i, "name": i, "missing": True})
             continue
         details = e.get("details") if isinstance(e.get("details"), dict) else {}
+        said = describe.texts(g, i)
+        for kind in notes:
+            notes[kind] += [{"text": x["text"], "where": describe.where(x), "entry": i} for x in said.get(kind, [])]
+        own = {} if many else describe.crud(g, features.closure(g, [i])[0])
+        words = list(dict.fromkeys(x["text"] for x in said.get("leads", []) + said.get("link", []) if describe.nameable(x["text"]) or len(x["text"]) >= 2))
+        url = sources.entry_url(e)
+        changes = any(set(v) & set("CUDXW") for v in own.values())
+        system = (bases or {}).get(e.get("component") or "") or {}
+        base = system.get("url") if not many and describe.openable(g, i, set(reached or []), changes, bool(system.get("testOnly"))) else None
         entries.append({"id": i, "name": features.label(e) or i, "module": e["module"], "path": e.get("path"), "line": e.get("line"),
-                        **({"kind": str(details["kind"])} if details.get("kind") else {})})
+                        **({"kind": str(details["kind"])} if details.get("kind") else {}), "words": words[:3],
+                        **({"crud": own} if own else {}), "changes": changes,
+                        **({"open": base.rstrip("/") + url} if base and url else {})})
+    shown = []
+    for i in f.get("entries") or []:
+        if i not in g["entries"]:
+            continue
+        for s in describe.screens(g, i):
+            if s in {x["module"] for x in shown} or len(shown) >= SCREENS:
+                continue
+            on = describe.index(g)["modules"].get(s, [])
+            title = next((x for x in on if x["kind"] == "title"), None)
+            shown.append({"module": s, "entry": i, **({"title": title["text"], "where": describe.where(title)} if title else {}),
+                          "fields": list(dict.fromkeys(x["text"] for x in on if x["kind"] == "field"))[:SCREEN_ITEMS],
+                          "buttons": list(dict.fromkeys(x["text"] for x in on if x["kind"] == "button"))[:SCREEN_ITEMS]})
+    data = describe.crud(g, need["modules"])
+    tables = sorted(({"id": r, "crud": c, **({"label": names[r]["text"], "labelAt": names[r]["where"]} if r in names else {}),
+                      **({"agent": True} if r in need["agentOnly"]["resources"] else {})} for r, c in data.items()),
+                    key=lambda t: (t["crud"] == "R", t["id"]))
     mine = set(need["modules"])
     rules = [{"id": r["id"], "text": r.get("text") or r.get("name"), "path": r["path"], "line": r["line"]}
              for r in g["rules"].values() if r["module"] in mine]
     gaps = features.gaps_of(g, feature=f)
     return {"id": f["id"], "name": f.get("name"), "status": f.get("status"), "evidence": f.get("evidence"),
             **({"reason": str(f["reason"])} if f.get("reason") else {}), "sources": f.get("sources") or {},
-            "entries": entries, "files": view["files"][:PROPOSAL_FILES], "fileCount": len(view["files"]), "data": view["data"],
+            "named": f.get("named") or {"by": "entry", "text": f.get("name")}, "settled": features.settled(f),
+            "clues": f.get("clues") or [], "asks": f.get("asks") or [], "notes": notes,
+            "entries": entries, "screens": shown, "tables": tables, "manyEntries": many,
+            "files": view["files"][:PROPOSAL_FILES], "fileCount": len(view["files"]), "data": view["data"],
             "agentOnly": {"modules": len(need["agentOnly"]["modules"]), "resources": len(need["agentOnly"]["resources"])},
             "transitions": features.destinations(g, doc, need["transitions"]), "rules": rules,
             "gaps": gaps[:10], "gapCount": len(gaps)}
@@ -273,6 +318,9 @@ def change_inventory(home: Path, op: str, form) -> dict:
         result = features.confirm_saved(home, ids)
         done = result["confirmed"]
         note = ("ライブ画面で確定: " + "、".join(done[:5]) + (f" ほか {len(done) - 5} 件" if len(done) > 5 else "")) if done else "ライブ画面で確定（変更なし）"
+    elif op == "areas":
+        result = features.areas_saved(home, form)
+        note = "ライブ画面で業務を変更: " + "、".join([*result.get("renamed", []), *result.get("moved", [])][:5])
     else:
         result = features.group_saved(home, form)
         note = "ライブ画面でまとめ方を変更: " + "、".join(result["made"][:5]) + (f"（問題 {result['problems']} 件）" if result["problems"] else "")
@@ -464,6 +512,8 @@ class Snapshot:
         self.version = model.get("version")
         self.proposed = bool(model.get("proposals"))
         self.inventory: tuple[dict, dict] | None = None  # the graph and the inventory, read when a proposal is first asked for
+        self.context: views.Context | None = None  # what the 業務 views need, worked out when one is first asked for
+        self.review = set(model.get("review") or [])
         self.lock = threading.Lock()
         rows = model.get("features") or []
         self.rows = {r["id"]: r for r in rows}
@@ -504,17 +554,42 @@ class Snapshot:
                              if x["path"] in self.files}})
         return self.parts[key]
 
+    def _read(self) -> None:
+        with self.lock:
+            if self.inventory is None:
+                cfg = read(inside(self.home, core.CONFIG)) or {}
+                bases = {c["id"]: {"url": c["url"], "testOnly": bool(c.get("testOnly"))} for c in cfg.get("components", [])
+                         if isinstance(c, dict) and c.get("side") == "legacy" and isinstance(c.get("url"), str)}
+                crawl = read(inside(self.home, sources.SOURCES / "crawl.json")) or {}
+                self.inventory = (features.graph(self.home), features.load(self.home),
+                                  read(inside(self.home, sources.SOURCES / "documents.json")) or {}, bases, crawl.get("reached") or [])
+            if self.context is None:
+                self.context = views.Context(*self.inventory[:3])
+
     def proposal(self, fid: str) -> bytes | None:
         key = "proposal:" + fid
         if key not in self.parts:
             if self.home is None or not self.proposed:
                 return None
-            with self.lock:
-                if self.inventory is None:
-                    self.inventory = (features.graph(self.home), features.load(self.home))
-            detail = proposal_detail(*self.inventory, fid)
+            self._read()
+            detail = proposal_detail(*self.inventory[:2], fid, *self.inventory[2:])
+            if detail is not None:
+                f = self.context.by_id.get(fid) or {}
+                detail.update(area=f.get("area"), sub=f.get("sub"), parts=f.get("parts") or [],
+                              areaName=self.context.name(self.context.area.get(fid, "")),
+                              flow=views.flow(self.context, fid), code=views.code(self.context, fid))
             self.parts[key] = None if detail is None else _bytes({**detail, "version": self.version})
         return self.parts[key]
+
+    def areas(self) -> bytes | None:
+        """The 業務 view of the inventory (``views.overview``): the tree, the 業務機能構成表, the CRUD図, the 業務関連図
+        and the 共通部品一覧 draw from it."""
+        if "areas" not in self.parts:
+            if self.home is None or not self.proposed:
+                return None
+            self._read()
+            self.parts["areas"] = _bytes({**views.overview(self.context, self.review), "version": self.version})
+        return self.parts["areas"]
 
     def map(self) -> bytes:
         if "map" not in self.parts:
@@ -636,7 +711,8 @@ def stop(home: Path, port: int | None = None) -> None:
 
 
 EVENT_POLL, RUNS_SECONDS, PING_SECONDS = 0.5, 2.0, 15.0
-POSTS = ("/api/intake/check", "/api/intake/apply", "/api/intake/preview", "/api/inventory/confirm", "/api/inventory/group", "/api/stop")
+POSTS = ("/api/intake/check", "/api/intake/apply", "/api/intake/preview", "/api/inventory/confirm", "/api/inventory/group",
+         "/api/inventory/areas", "/api/stop")
 
 
 def _event(name: str, data, event_id: str | None = None) -> str:
@@ -665,7 +741,7 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'")
             self.end_headers()
             self.wfile.write(body)
 
@@ -735,9 +811,11 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
             ok = (self._local() and same and path in POSTS
                   and (self.headers.get("Content-Type") or "").split(";")[0].strip() == "application/json"
                   and hmac.compare_digest(self.headers.get("X-CM-Token") or "", token))
-            if not ok:
-                return self._send(403, "Forbidden".encode(), "text/plain; charset=utf-8")
             size = int(self.headers.get("Content-Length") or 0)
+            if not ok:
+                if size <= 262144:  # read first: a socket closed with unread data is reset on Windows, and the refusal lost
+                    self.rfile.read(size)
+                return self._send(403, "Forbidden".encode(), "text/plain; charset=utf-8")
             if size > 262144:
                 return self._json(413, {"error": "入力が大きすぎます。"})
             try:
@@ -789,7 +867,9 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 return self._events()
             if path == "/api/runs":
                 return self._json(200, progress.view(home))
-            if path in ("/api/model", "/api/map") or path.startswith(("/api/feature/", "/api/proposal/")):
+            if path in VENDOR:  # a library the page uses, as it was published (see its license next to it)
+                return self._send(200, VENDOR[path], "text/javascript; charset=utf-8")
+            if path in ("/api/model", "/api/map", "/api/areas") or path.startswith(("/api/feature/", "/api/proposal/")):
                 watch.ask()  # a page is open: keep the slow facts fresh
                 snapshot = builder.ask()
                 if snapshot is None:
@@ -797,6 +877,12 @@ def make_server(home: Path, port: int = 8765) -> ThreadingHTTPServer:
                 kind = "application/json; charset=utf-8"
                 if path == "/api/map":
                     return self._send(200, snapshot.map(), kind)
+                if path == "/api/areas":
+                    try:
+                        body = snapshot.areas()
+                    except core.Problem as exc:
+                        return self._json(409, {"error": str(exc)})
+                    return self._send(200, body, kind) if body is not None else self._json(404, {"error": "機能一覧がまだありません。"})
                 if path.startswith(("/api/feature/", "/api/proposal/")):
                     which, _, fid = path.removeprefix("/api/").partition("/")
                     fid = urllib.parse.unquote(fid)
@@ -843,9 +929,10 @@ def _page() -> str:
     """Keep the response self-contained so the local-only CSP needs no asset routes."""
     html = (LIVE / "index.html").read_text(encoding="utf-8")
     styles = (LIVE / "style.css").read_text(encoding="utf-8")
-    scripts = ("dashboard.js", "maps.js", "detail.js", "inventory.js", "intake.js")
+    scripts = ("dashboard.js", "maps.js", "detail.js", "diagrams.js", "areas.js", "inventory.js", "intake.js")
     js = "\n".join((LIVE / name).read_text(encoding="utf-8") for name in scripts)
     return html.replace("/* styles */", styles).replace("/* scripts */", js)
 
 
 PAGE = _page()
+VENDOR = {"/vendor/elk.js": (LIVE / "vendor/elk.bundled.js").read_bytes()}

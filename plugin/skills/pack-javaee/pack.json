@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "javaee",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "side": "legacy",
   "title": "Java EE（サーブレット、EJB、JAX-RS、ジョブ）",
   "detect": {

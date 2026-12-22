@@ -76,6 +76,9 @@ def test_sql_in_strings_reads_and_writes_tables(app: dict):
                  (f"{dao}#release", "db:pkg_stock.release", "write"),                                # a stored procedure
                  ("src/shop/service/OrderServiceImpl.java#Line.total", "db:order_lines", "read")]:
         assert edge in app["pairs"]
+    ops = {(e["from"], e["to"]): e.get("ops") for e in app["edges"]}
+    assert ops[(f"{dao}#findAll", "db:orders")] == ["select"] and ops[(f"{dao}#release", "db:pkg_stock.release")] == ["call"]
+    assert ops[(f"{dao}#update", "db:orders")] == ["update"]
 
 
 def test_a_static_initializer_runs_for_any_code_of_its_class(app: dict):
@@ -420,7 +423,7 @@ def test_without_tree_sitter_the_pack_runs_the_reader_through_uv(tmp_path: Path,
     monkeypatch.setattr(detect.sourcemap, "available", lambda: False)
     data = detect.main(write_sources(tmp_path / "demo"))
     assert data["stats"]["parsed"] == 4, data["gaps"]
-    assert {"from": "src/demo/Cart.java#clear", "to": "db:cart_lines", "kind": "write"} in data["edges"]
+    assert {"from": "src/demo/Cart.java#clear", "to": "db:cart_lines", "kind": "write", "ops": ["delete"]} in data["edges"]
 
 
 def test_without_tree_sitter_or_uv_the_files_are_a_gap(tmp_path: Path, monkeypatch):
@@ -569,3 +572,40 @@ def test_a_command_dispatcher_is_named_because_the_map_joins_every_caller_to_eve
     gaps = detect.command_switches(Files, edges)
     assert len(gaps) == 1 and gaps[0].startswith("注意: Bean.java:3 invoke は command.getCommand() の値で 9 通り")
     assert detect.command_switches(Files, edges[:2]) == []  # fewer callers: nothing to say
+
+
+def test_sql_that_is_only_a_sentence_an_alias_or_an_entity_is_read_for_what_it_is():
+    """A log message that starts with an SQL word names no table; a piece known only when it runs leaves its alias
+    behind, which is not a table; a query of entities names the entity's table (@Table, a mapping file)."""
+    import sqltables
+
+    java = {"A.java": '@Entity\n@Table(name = "allergies")\npublic class Allergy {}',
+            "B.java": '@javax.persistence.Entity(name = "Bill")\npublic class Billing {}',
+            "C.java": "@Entity public class Drug {}"}
+    hbm = {"x/Note.hbm.xml": '<hibernate-mapping><class name="org.x.CaseNote" table="casemgmt_note"></class></hibernate-mapping>'}
+    ents = sqltables.entities(java, hbm)
+    assert ents == {"Allergy": "allergies", "Billing": "bill", "Bill": "bill", "Drug": "drug", "CaseNote": "casemgmt_note"}
+    assert sqltables.tables(["delete failed"]) == sqltables.tables(["update password"]) == []
+    assert sqltables.tables(["Call Message.Parse for message # "]) == []  # a log message, not a procedure call
+    assert sqltables.tables(["{call update_stock(?, ?)}"]) == [("update_stock", "write", "call")]
+    assert sqltables.tables(["select x from ", "?", " x where x.demographicNo=?1"]) == []
+    assert sqltables.tables(["select x from Allergy x where x.id = ?1"], ents) == [("allergies", "read", "select")]
+    assert sqltables.tables(["UPDATE ", "Bill", " b SET b.unit = :u"], ents) == [("bill", "write", "update")]
+    assert sqltables.tables(["select n from CaseNote n join n.issues i"], ents) == [("casemgmt_note", "read", "select")]
+    assert sqltables.tables(["select a.id from appointment a, provider p where a.p = p.p"]) == [
+        ("appointment", "read", "select"), ("provider", "read", "select")]
+    assert sqltables.tables(["update demographic set name = ? where id = ?"]) == [("demographic", "write", "update")]
+
+
+def test_an_alias_is_told_from_the_table_it_stands_for_and_an_entity_s_annotations_come_in_any_order():
+    import sqltables
+
+    read, update = [("orders", "read", "select")], [("orders", "write", "update")]
+    for sql in ("SELECT * FROM ORDERS orders WHERE orders.id = ?", "select * from app.Orders ORDERS", "select o from Orders orders join orders.items i"):
+        assert sqltables.tables([sql]) == read, sql  # a table with its own name for an alias
+    assert sqltables.tables(["UPDATE ORDERS orders SET x = 1"]) == update
+    assert sqltables.tables(["UPDATE o SET o.x = 1 FROM orders o"]) == read + update  # what is written is the alias's table
+    assert sqltables.tables(["with t as (select * from orders) select * from t"]) == read  # a query's name is no table
+    java = {"A.java": 'import x.Y;\n@Table(name = "T_ORDER", uniqueConstraints = {@UniqueConstraint(columnNames = {"a"})})\n@Entity\npublic class Order {}\n'
+                      '@Entity\nclass Line { int a; }\n@Table(name = "T_NOTE")\n@Entity(name = "Note")\nclass OrderNote {}'}
+    assert sqltables.entities(java, {}) == {"Order": "t_order", "Line": "line", "OrderNote": "t_note", "Note": "t_note"}

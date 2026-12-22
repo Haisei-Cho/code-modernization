@@ -63,6 +63,27 @@ def line_of(raw: str, pattern: str) -> int:
     return raw.count("\n", 0, m.start()) + 1 if m else 1
 
 
+def described(raw: str, pattern: str, a) -> tuple[str, int] | None:
+    """What the configuration says an action is: its ``<description>`` or ``<display-name>``, else the XML comment
+    right above it (only blank space between), with its line."""
+    for tag in ("description", "display-name"):
+        text = " ".join((a.findtext(tag) or "").split())
+        if text:
+            m = re.search(pattern, raw)
+            return text[:120], raw.count("\n", 0, m.start()) + 1 if m else 1
+    m = re.search(pattern, raw)
+    if not m:
+        return None
+    before = raw[:m.start()].rstrip()
+    if not before.endswith("-->"):
+        return None
+    start = before.rfind("<!--")
+    text = " ".join(before[start + 4:-3].split()).strip(" -=*")
+    if start < 0 or not text or re.search(r"<\w|copyright|license", text, re.I) or len(text) > 120:
+        return None  # an action commented out, or a license
+    return text, raw.count("\n", 0, start) + 1
+
+
 def parse(raw: str):
     if re.search(r"<!ENTITY\b", raw, re.I):
         return None
@@ -231,7 +252,7 @@ def main(root: Path) -> dict:
             current = source_class(top, src)
         return chain, top.rsplit(".", 1)[-1]
 
-    entries, edges, rules, pending = [], [], [], []
+    entries, edges, rules, pending, labels = [], [], [], [], []
     actions: dict[tuple[str, str], list[tuple[str, str]]] = {}  # (module prefix, action path) -> [(method, entry module)]
     dispatch_param: dict[tuple[str, str], str] = {}
     for cfg_path, (tree, raw) in sorted(configs.items()):
@@ -249,6 +270,7 @@ def main(root: Path) -> dict:
             if not path:
                 continue
             at = line_of(raw, r"<action\s[^>]*path\s*=\s*[\"']" + re.escape(path) + r"[\"']")
+            note = described(raw, r"<action\s[^>]*path\s*=\s*[\"']" + re.escape(path) + r"[\"']", a)
             if "*" in path:
                 gaps.append(f"{cfg_path}:{at} {path}: ワイルドカードのマッピングです。実際の URL は動いているシステムで確認してください。")
             kind = a.get("type") or ""
@@ -312,6 +334,10 @@ def main(root: Path) -> dict:
                                 "forwards": fwd, "urls": [url(prefix, patterns, path)], "buttonKeys": [k for k, m in keys if m == method]})
                 entries.append({"id": "S-" + short(cfg_path, path, method), "name": shown, "module": module, "path": cfg_path,
                                 "line": at, "group": label, "scope": base.rstrip("/"), "details": details})
+                if note:
+                    labels.append({"module": module, "text": note[0], "kind": "comment", "path": cfg_path, "line": note[1]})
+                for role in filter(None, (r.strip() for r in (a.get("roles") or "").split(","))):  # who may run it: a sign of its 業務
+                    labels.append({"module": module, "text": role[:60], "kind": "guard", "path": cfg_path, "line": at})
                 if handler:
                     edges.append({"from": module, "to": rel(owner) + (f"#{method}" if method else "#execute" if runs_execute else ""), "kind": "dispatch"})
                     if method and runs_execute:
@@ -395,7 +421,7 @@ def main(root: Path) -> dict:
         gaps.append("struts-config.xml が見つかりません。Struts 1 のプロジェクトかどうか確認してください。")
     seen = set()
     unique = [e for e in edges if not ((k := (e["from"], e["to"], e["kind"])) in seen or seen.add(k))]
-    return {"entries": entries, "edges": unique, "rules": list({r["id"]: r for r in rules}.values()), "gaps": sorted(set(gaps))}
+    return {"entries": entries, "edges": unique, "rules": list({r["id"]: r for r in rules}.values()), "labels": labels, "gaps": sorted(set(gaps))}
 
 
 if __name__ == "__main__":

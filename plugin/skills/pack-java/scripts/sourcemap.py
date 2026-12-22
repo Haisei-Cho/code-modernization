@@ -316,6 +316,13 @@ class Reader:
         if is_plus(node):
             parts = [self.constant(t, d, depth + 1) for t in plus_terms(node)]
             return "".join(parts) if all(p is not None for p in parts) else None
+        if node.type == "method_invocation":  # Order.class.getSimpleName(): the entity a query names
+            obj, name = node.child_by_field_name("object"), text(node.child_by_field_name("name"))
+            if obj is not None and obj.type == "class_literal" and obj.named_children and name in ("getSimpleName", "getName"):
+                raw = text(obj.named_children[0])
+                binary = self.resolve(raw, d) or raw.replace(".", "/")
+                return binary.rsplit("/", 1)[-1].split("$")[-1] if name == "getSimpleName" else binary.replace("/", ".")
+            return None
         field = None
         if node.type == "identifier":
             field = self.field(d.binary, text(node), d) or self.imported_field(text(node), d)

@@ -27,6 +27,9 @@
 | `detect` | パックの検出スクリプトで、入口と依存関係を抽出する。`stats` には、パックごとに何をどの方法で読んだかが出る | — |
 | `evidence add --component C --file F` | agent の調査結果を実際のファイルと照合し、証拠として保存する（確認できない依存関係、呼び出し元のファイルに呼び出し先の名前が書かれていない依存関係は除外し、理由を `rejected` に出す） | — |
 | `features derive / check / show / confirm / order` | 機能一覧の作成・チェック・表示・確定・実施順序。`show` は機能ごとのモジュール、agent の報告だけでつながるもの（`agentOnly`）、遷移先の入口と機能（`transitions`）を示す（`--id <ID>` で 1 件、既定は先頭 20 件、`--all` ですべて）。`order` は機能ごとの新規・再利用のモジュール数（既定は先頭 20 件） | — |
+| `features brief [--id ID]` | ID なしで、説明（agent の `summary`）のない確認待ちの案の一覧。`--id` で、その案を説明するための材料（名前とその出典、確認してほしいこと、画面、操作と CRUD、テーブル、コメント、近いファイル）。`legacy-analyst` に渡す | — |
+| `features areas [--file F]` | 業務（大分類）と中分類。`--file` なしで、手がかりから決め直す（人が決めたものと機能一覧の列から決めたものは変えない）。`--file` には `{"rename": {"<業務>": "<名前>"}, "move": [{"ids": [...], "area": "<業務>", "sub": "<中分類>"}]}` を書く（ADR 0022） | — |
+| `features export [--file F]` / `features import [--file F]` | 機能一覧を xlsx に書き出す（既定 `analysis/inventory.xlsx`）/ 人が記入した回答（大分類・中分類、機能名、確定・除外と理由、入口の移し先）を取り込む。取り込みは `features group` と `features confirm` と同じ確認を通り、書き出した後に機能一覧（業務・中分類を含む）が変わっていれば拒否する。拒否したときは何も取り込まない。記入済みのブックがある所へ書き出すと、そのブックは `<名前>-answered-<日時>.xlsx`（出力の `kept`）に残る。`cm` が書き出したものでないファイルには上書きしない | — |
 | `features groups [--by folder\|url] [--key K]` / `features group --file F` | 入口をコード上のフォルダ（または URL の先頭）ごとにまとめた一覧（agent の担当を分ける手がかり。`--key` でそのまとまりの入口）/ 入口を機能にまとめる・除外する（`analysis/features.json` を直接編集しない。evidence は `cm` が計算する。確定済みの機能は変えられない） | — |
 | `gaps [--kind K] [--path P] [--feature ID] [--limit 50]` | 検出スクリプトと agent が決められなかった箇所。条件なしでは種類ごとの件数と例、条件付きではその gaps | — |
 | `features roots [--folder F]` | どの入口からも届かないコードの起点（ほかから呼ばれていないところ）を、フォルダごとにその先の依存関係の多い順に示す（`--folder` でファイルごとの起点）。漏れた入口を探す手がかり。直接開けるのにどの入口からも届かないページ（views）は `viewFolders` に先に出る（依存関係が少なくても漏れた画面の可能性がある）。evidence の `entries` / `edges` / `interceptors` / `explained` で減る。機能一覧がなくても使える | — |

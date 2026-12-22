@@ -54,9 +54,11 @@ def arity(desc: str, flags: int = 0) -> tuple[int, bool] | None:
 
 
 class Program:
-    def __init__(self, classes: dict[str, dict]):
-        """``classes``: binary name -> class, each with ``file`` (its source, component-relative) added."""
+    def __init__(self, classes: dict[str, dict], entities: dict[str, str] | None = None):
+        """``classes``: binary name -> class, each with ``file`` (its source, component-relative) added. ``entities``:
+        an entity's names -> its table (``sqltables.entities``), for queries of entities."""
         self.classes = classes
+        self.entities = entities or {}
         for c in classes.values():
             parts = c["name"].rsplit("/", 1)[-1].split("$")
             stem = c["file"].rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -238,8 +240,8 @@ class Program:
             for owner, _ in uses:
                 if owner in self.classes and owner != d["name"]:
                     statics.setdefault(self.symbol(self.classes[owner], "<clinit>"), set()).add(sym)
-            for table, kind in sqltables.tables([t for t, _ in strings]):
-                out.add((sym, f"db:{table}", kind))
+            for table, kind, verb in sqltables.tables([t for t, _ in strings], self.entities):
+                out.add((sym, f"db:{table}", f"{kind}:{verb}"))  # the verb rides in the kind until the edges are written
 
         for c in self.classes.values():
             if c["folded"]:

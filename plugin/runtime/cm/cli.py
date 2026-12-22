@@ -6,12 +6,12 @@ import argparse
 import json
 import sys
 import tempfile
+import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
-import time
-
-from . import assess, dashboard, doctor, env, features, flow, harden, hooks, intake, packs, progress, proof, project, quality, sources, status
+from . import areas, assess, dashboard, doctor, env, features, flow, harden, hooks, intake, packs, progress, proof, project, quality, sheet, sources, status
 from .core import CONFIG, EVIDENCE, FEATURES, STATE, Problem, event, inside, read, require, save, take_notes, write_text
 
 
@@ -47,15 +47,16 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("phase", choices=list(packs.PHASES))
     g.set_defaults(handler=_guide)
     ft = sub.add_parser("features", help="the feature inventory")
-    ft.add_argument("op", choices=["derive", "check", "show", "confirm", "order", "groups", "group", "roots"])
+    ft.add_argument("op", choices=["derive", "check", "show", "confirm", "order", "groups", "group", "areas", "roots", "brief", "export", "import"])
     ft.add_argument("--auto", action="store_true", help="confirm every proposed feature backed by document, code and running system")
     ft.add_argument("--ids", nargs="*", help="confirm these features")
-    ft.add_argument("--id", help="show: this feature only")
+    ft.add_argument("--id", help="show / brief: this feature only")
     ft.add_argument("--all", action="store_true", help=f"show / order: every feature (default: the first {SHOWN})")
     ft.add_argument("--by", choices=features.BY, default="folder", help="groups: entries by the folder of their code or the first segment of their URL")
     ft.add_argument("--key", help="groups: the entries of this group only")
     ft.add_argument("--folder", help="roots: the files of this folder (and the folders in it) only")
-    ft.add_argument("--file", help="group: how to put entries together (JSON; - for stdin)")
+    ft.add_argument("--file", help="group: how to put entries together (JSON; - for stdin). export / import: the workbook "
+                                   f"(default {INVENTORY_BOOK})")
     ft.add_argument("--json", action="store_true")
     ft.set_defaults(handler=_features)
     background = "start in a process of its own and return at once with the run's id; then `cm wait <ID>`"
@@ -115,6 +116,7 @@ def data(path: str):
 
 LIMIT = 8192  # bytes of one command's output: what an agent reads into its context
 SHOWN = 20  # features listed when nothing asks for all of them
+INVENTORY_BOOK = "analysis/inventory.xlsx"  # where the inventory is written to be answered in a spreadsheet
 _OUT: dict = {"home": None, "cmd": "cm"}
 
 
@@ -251,7 +253,7 @@ def _evidence(home, a):
     save(inside(home, EVIDENCE / f"agent-{uuid.uuid4().hex[:10]}.json"), result)
     refresh(home)
     out({"entries": len(result["entries"]), "edges": len(result["edges"]), "rules": len(result["rules"]),
-         **{k: len(result[k]) for k in ("interceptors", "explained", "views") if result[k]}, "gaps": result["gaps"],
+         **{k: len(result[k]) for k in ("interceptors", "explained", "views", "labels") if result[k]}, "gaps": result["gaps"],
          "rejected": result["rejected"], "map": features.health(features.graph(home))})
 
 
@@ -276,8 +278,16 @@ def _features(home, a):
         features.save_doc(home, doc)
         refresh(home)
         print(f"機能の案を {len(doc['features'])} 件作成しました。利用者の目的ごとにまとめて名前を付け、evidence を設定してください。")
+        named = Counter((f.get("named") or {}).get("by", "entry") for f in doc["features"])
+        print("名前の出典: " + "、".join(f"{NAMED_BY[k]} {named[k]}" for k in NAMED_BY if named[k])
+              + f"。根拠がそろった案 {sum(1 for f in doc['features'] if features.settled(f))} 件、"
+              f"人の確認が必要な案 {len(features.pending_review(doc))} 件。")
+        placed = Counter(f["area"]["by"] for f in doc["features"] if f.get("area"))
+        print(f"業務（大分類）{len(doc.get('areas') or {})} 件に分けました（"
+              + "、".join(f"{areas.WORDS[k]} {placed[k]}" for k in areas.WORDS if placed[k]) + "）。"
+              + (f"ほかの 1 つの機能からだけ開かれる画面 {doc['folded']} 件は、その機能の一部にしました。" if doc.get("folded") else ""))
         found = read(inside(home, "analysis/sources/discrepancies.json")) or {}
-        how = {"url": "URL", "name": "名前", "title": "画面のタイトル", "code": "コード"}
+        how = {"url": "URL", "id": "ID・コード", "name": "名前", "title": "画面のタイトル"}
         for file, d in (found.get("documents") or {}).items():
             print(f"資料 {file}: {d['rows']} 行のうち {d['matched']} 行が入口と対応（{round(d['rate'] * 100)}%"
                   + "".join(f"、{how[k]} {v}" for k, v in d["by"].items()) + "）"
@@ -315,6 +325,21 @@ def _features(home, a):
         refresh(home)
         out(changed)
         return 0
+    if a.op == "areas":  # without --file: work the 業務 out again; with: rename and move as the file says
+        changed = features.areas_saved(home, data(a.file) if a.file else None)
+        refresh(home)
+        out(changed)
+        return 0
+    if a.op in ("export", "import"):
+        book = Path(a.file) if a.file else inside(home, INVENTORY_BOOK)
+        if a.op == "export":
+            done = sheet.export(home, book)
+            out({**done, "next": "色の付いた列に記入してもらい、cm features import --file <ブック> で取り込む"})
+            return 0
+        done = sheet.apply(home, book)
+        refresh(home)
+        out(done)
+        return 0
     if a.op == "confirm":
         done = features.confirm_saved(home, a.ids, a.auto)
         refresh(home)
@@ -337,6 +362,9 @@ def _features(home, a):
                   f"（入口から届かない依存関係 {r['unreachedEdges']} 件のうち）"
                   + (f"。そのうち直接開けるページ {len(r['views'])} 件" if r["views"] else "")
                   + "。漏れた入口かもしれません: cm features roots")
+        return 0
+    if a.op == "brief":
+        out(_brief(home, g, doc, a.id))
         return 0
     if a.op == "order":
         steps = features.order(g, doc)
@@ -372,6 +400,44 @@ def _features(home, a):
             lines.append(f"ほかに {rest} 件あります（すべて: --all、1 件: --id <ID>）。")
         say("\n".join(lines))
     return 0
+
+
+NAMED_BY = {"document": "機能一覧の行", "link": "リンクの文字", "title": "画面のタイトル", "comment": "コードのコメント",
+            "agent": "AI の提案", "given": "まとめたときの名前", "entry": "URL・コード上の名前だけ"}
+BRIEF_FILES = 40  # files of a proposal an agent is pointed at: the ones nearest its entries
+
+
+def _brief(home, g: dict, doc: dict, fid: str | None) -> dict:
+    """What an analyst agent needs to describe a proposal for the person at G2, and nothing more: what the code already
+    says (name and where it comes from, screens, operations, data with CRUD, comments), what is asked, and the files
+    nearest its entries. Without an ID: the proposals a person will look at that have no description yet."""
+    from . import describe
+
+    if not fid:
+        pending = features.pending_review(doc)
+        said = {x["module"] for x in g.get("labels", []) if x["kind"] == "summary" and x.get("module")}
+        bare = [f for f in pending if not any(g["entries"].get(i, {}).get("module") in said for i in f.get("entries", []))]
+        return {"needDescription": len(bare), "review": len(pending),
+                "list": [{"id": f["id"], "name": f["name"], "named": (f.get("named") or {}).get("by", "entry"), "entries": len(f["entries"]),
+                          **({"asks": sorted({x["kind"] for x in f["asks"]})} if f.get("asks") else {})} for f in bare][:SHOWN],
+                **({"more": len(bare) - SHOWN} if len(bare) > SHOWN else {}),
+                "next": "cm features brief --id <ID> を legacy-analyst に渡し、説明（summary）・名前の提案（name）・質問（question）を報告させる"}
+    d = dashboard.proposal_detail(g, doc, fid, read(inside(home, "analysis/sources/documents.json")) or {})
+    require(d, f"機能が見つかりません: {fid}")
+    comments = [{"text": x["text"], "at": describe.where(x)} for i in doc_entries(doc, fid) if i in g["entries"]
+                for x in describe.texts(g, i).get("comment", [])][:20]
+    return {"id": d["id"], "name": d["name"], "named": d["named"], "asks": d["asks"], "notes": d["notes"],
+            "entries": [{k: e[k] for k in ("id", "name", "module", "path", "line", "words", "crud") if k in e} for e in d["entries"]],
+            "screens": d["screens"], "tables": d["tables"], "comments": comments, "rules": d["rules"][:20],
+            "files": [x["path"] for x in sorted(d["files"], key=lambda x: (x["layer"] is None, x["layer"] or 0))][:BRIEF_FILES],
+            "fileCount": d["fileCount"],
+            "report": "labels に、入口の module を付けて書く: summary（この機能が利用者に何をするか、2〜3 文）、"
+                      "name（named.by が entry・link・comment のときだけ。利用者の言葉の機能名）、question（コードから決められず、人に聞くこと）。"
+                      "path と line は根拠の行。"}
+
+
+def doc_entries(doc: dict, fid: str) -> list[str]:
+    return next((f.get("entries", []) for f in doc["features"] if f.get("id") == fid), [])
 
 
 def _roots(g: dict, a) -> None:

@@ -50,4 +50,18 @@ include-custom-instructions: false
 
 判断できない起点は推測で分類せず、`gaps` に書きます。
 
+**機能の案の説明を頼まれたら**（`cm features brief --id <ID>` の出力が渡されます）、確認ポイント G2 で人がその案を判断できるように、`labels` で報告します。人は業務の言葉で判断します。ファイル名やクラス名ではなく、利用者がその機能で何をするのかを書きます。
+
+- `summary`: この機能が利用者に何をするか（2〜3 文。誰が、何を入力し、何が登録・更新・削除されるか）。`brief` の `screens`（タイトル・入力項目・ボタン）、`entries` の `crud`、`comments` を手がかりに、`files` のコードを読んで確かめます。
+- `name`: 利用者の言葉の機能名。`brief` の `named.by` が `entry`・`link`・`comment` のときだけ（`document` は人がくれた機能一覧の名前なので、変えません）。
+- `question`: コードから決められず、人に聞くこと（一覧にない画面が今も使われているか、2 つの案が同じ目的か、など）。`asks` に出ていることを、根拠の行を付けて具体的に聞き直します。
+
+```json
+{"cm": "evidence", "component": "old-web", "labels": [
+  {"module": "<brief の entries[].module>", "kind": "summary", "text": "受付担当が患者の連絡先を登録・変更する。…", "path": "src/web/ContactAction.ext", "line": 40},
+  {"module": "<同じ module>", "kind": "question", "text": "連絡先の一括移行（migrate_contacts）は今も使われていますか", "path": "web/migrate_contacts.ext", "line": 1}]}
+```
+
+`module` は、`brief` の `entries` にある module を**そのまま**書きます（説明はその入口に付き、まとめ方が変わっても入口とともに移ります）。`path` と `line` は、説明の根拠になった行です（実在しないと受け付けられません）。説明は推測を含めてよいですが、推測なら「〜と思われる」と書きます。この報告は説明として画面に「AI」と表示されるだけで、確定やまとめ方は変えません。
+
 依存関係の種類（`kind`）は `call` `dispatch` `render` `include` `forward` `inherit` `read` `write` のいずれかです（`inherit` は、クラスが継承したコードを表す ID から、そのコードへのもの）。`read` と `write` の先はデータリソースで、`db:` `file:` `queue:` `service:` のいずれかで始めます。それ以外の種類は、モジュールからモジュールへの依存関係です。**この報告は提案として扱われ、`cm` が実際のファイルと照合してチェックします。** 入口と業務ルールは、1 つでも確認できなければ報告全体が受け付けられません。依存関係は、確認できないもの（存在しないファイルなど）だけが理由付きで除外されます。最終回答には、この JSON のコードブロックを**ちょうど 1 つ**含めてください（`"cm": "evidence"` と `component` が目印です）。`subagentStop` の hook が自動でチェックし、証拠として保存します。hook がない環境では、呼び出し元が `cm evidence add` に渡します。

@@ -24,6 +24,12 @@ SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".idea", ".vs
 RESOURCE_PREFIXES = ("db:", "file:", "queue:", "service:")
 EDGE_KINDS = {"call", "dispatch", "render", "include", "forward", "inherit", "read", "write"}
 DATA_KINDS = ("read", "write")  # edges to a data resource; every other kind goes from module to module
+OPS = ("select", "insert", "update", "delete", "merge", "truncate", "call")  # the verbs a read or write is done with
+LABEL_KINDS = ("title", "link", "button", "field", "comment", "guard", "menu")  # text a person reads, as a pack finds it in
+# the code; ``guard`` is the name of a permission the code checks before it runs, ``menu`` the heading a menu's link is
+# under: both say which 業務 the code is part of, as a proposal
+NOTE_KINDS = ("name", "summary", "question")  # what an agent says the code does: shown as the agent's, never a judgement
+LABEL_TEXT = 200  # characters kept of a label: a name or a sentence, not a page
 
 
 class Problem(ValueError):
