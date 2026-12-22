@@ -74,11 +74,18 @@ def _append(home: Path, record: dict) -> None:
 
 
 def _load(path: Path) -> dict | None:
-    try:
-        data = read(path)
-    except Problem:
-        return None
-    return data if isinstance(data, dict) else None
+    """A run's record. On Windows a read fails for a moment while the run replaces the file with its next heartbeat:
+    tried again, or a run that goes on would be taken for one that stopped."""
+    for attempt in range(20):
+        if attempt:
+            time.sleep(0.01)
+        try:
+            data = read(path)
+        except Problem:
+            continue
+        if data is not None or attempt:  # not there: asked once more
+            return data if isinstance(data, dict) else None
+    return None
 
 
 def _store(path: Path, data: dict) -> None:
@@ -259,9 +266,16 @@ def active(home: Path, own: str | None = None) -> list[dict]:
 
 def view(home: Path, limit: int = 5) -> list[dict]:
     """The last runs, newest first, as the live page shows them: running (at which step), ended (how), or interrupted
-    (no end, and its process is gone or its heartbeat stopped: nothing will finish it)."""
+    (no end, and its process is gone or its heartbeat stopped: nothing will finish it). An interrupted run is a
+    request to run the command again: once that was done, it is not shown any more."""
+    found, again = [], set()
+    for rec in reversed(records(home)):
+        what = (rec.get("cmd"), rec.get("feature"))
+        if what not in again or "end" in rec or running(rec):
+            found.append(rec)
+        again.add(what)
     out = []
-    for rec in records(home)[-limit:][::-1]:
+    for rec in found[:limit]:
         state, end = rec.get("state") or {}, rec.get("end")
         row = {"run": rec["run"], "cmd": rec.get("cmd"), "feature": rec.get("feature"), "started": rec.get("started"),
                "status": "ended" if end else "running" if running(rec) else "interrupted",

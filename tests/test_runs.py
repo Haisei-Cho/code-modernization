@@ -174,6 +174,20 @@ def test_a_run_that_stopped_without_ending_is_called_interrupted(ready: Home):
     assert ready.cm("wait", "F-404").code == 2
 
 
+def test_a_record_that_cannot_be_read_for_a_moment_is_not_a_run_that_stopped(ready: Home, monkeypatch):
+    fake_run(ready, "r-0000live", os.getpid(), time.time())
+    real, fails = progress.read, iter([True, True, False])
+
+    def busy(path, default=None):
+        if next(fails, False):  # as on Windows while the run writes its next heartbeat
+            raise progress.Problem("JSON を読み込めません")
+        return real(path, default)
+
+    monkeypatch.setattr(progress, "read", busy)
+    assert [r["run"] for r in progress.active(ready.root)] == ["r-0000live"]
+    assert progress._load(ready.root / "none.json") is None
+
+
 def test_another_command_leaves_a_canary_that_is_running_alone(ready: Home):
     from test_next import CAREFUL
     ready.file(".modernize/state/canary/backup", CAREFUL)

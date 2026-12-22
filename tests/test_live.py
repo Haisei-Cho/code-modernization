@@ -189,6 +189,22 @@ def test_a_quiet_stream_says_it_is_there(live, monkeypatch):
     conn.close()
 
 
+def test_an_interrupted_run_is_shown_until_the_same_command_is_run_again(home: Home):
+    from cm import progress
+    def run(name: str, at: float, cmd: str, feature: str | None = None, **more) -> None:
+        home.json_file(f"{progress.RUNS.as_posix()}/{name}.json", {"run": name, "cmd": cmd, "feature": feature, "t": at, "started": f"2026-12-22T06:00:0{at}+00:00", "pid": 1, "beat": at, **more})
+
+    done = {"end": {"code": 0, "time": "2026-12-22T06:22:26+00:00", "ms": 5}}
+    run("r-1", 1, "detect")
+    run("r-2", 2, "verify", "F-001")
+    assert [r["run"] for r in progress.view(home.root)] == ["r-2", "r-1"]
+    run("r-3", 3, "verify", "F-002", **done)  # another feature: F-001 is still to be verified
+    run("r-4", 4, "detect", **done)
+    assert [(r["run"], r["status"]) for r in progress.view(home.root)] == [("r-4", "ended"), ("r-3", "ended"), ("r-2", "interrupted")]
+    run("r-5", 5, "verify", "F-001")  # cut off again: only the last one asks for it
+    assert [r["run"] for r in progress.view(home.root)] == ["r-5", "r-4", "r-3"]
+
+
 def test_a_run_whose_process_went_away_is_shown_as_interrupted(live):
     from cm import progress
     server, base, home = live
