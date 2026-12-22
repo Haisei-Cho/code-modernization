@@ -2,7 +2,7 @@
 
 `cm` はこのプラグインのランタイム（判定とチェックを行うスクリプト）である。**作業フォルダ（Home Repo）をカレントディレクトリにして**実行する。SKILL.md があるフォルダの 2 つ上が `plugin/` で、起動スクリプトは `plugin/bin/` にある。
 
-- Windows: `pwsh -NoProfile -File "<plugin>/bin/cm.ps1" <サブコマンド>`（`pwsh` がなければ `powershell -NoProfile -ExecutionPolicy Bypass -File ...`）
+- Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File "<plugin>/bin/cm.ps1" <サブコマンド>`（JSON はパイプで渡さず、ファイルに書いて `--file` で渡す。パイプでは日本語が壊れる）
 - macOS / Linux / Git Bash: `sh "<plugin>/bin/cm" <サブコマンド>`
 
 終了コード:

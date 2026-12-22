@@ -11,7 +11,8 @@ agent は、次に何をするかを知るために `cm status --json` を実行
 
 ## Windows で見つかったこと
 
-- PowerShell 7（`pwsh`）がない環境では、hook の `pwsh` の呼び出しが失敗し、`subagentStop` の hook が何もしていなかった。`pwsh` がなければ Windows PowerShell を使う（既定の実行ポリシーではスクリプトファイルを実行できないため、そのプロセスだけ `-ExecutionPolicy Bypass` にする）。
+- PowerShell 7（`pwsh`）がない環境では、hook の `pwsh` の呼び出しが失敗し、`subagentStop` の hook が何もしていなかった。hook も agent も、Windows に必ずある Windows PowerShell（`powershell`）だけで `cm.ps1` を呼ぶ（既定の実行ポリシーではスクリプトファイルを実行できないため、そのプロセスだけ `-ExecutionPolicy Bypass` にする）。`pwsh` があれば使う形にはしない。`cm` の説明で `pwsh` を先に書いていたときは、agent が `pwsh` を試して失敗し、呼び直していた。
+- Windows PowerShell 5.1 は、`-File` に続く引数のうち、二重引用符と空の値を失い、単独の `-` を受け付けない。agent が書く文章は引数にせず、JSON ファイルにして `--file` で渡す（標準入力から読むときは `--file=-` と書く）。
 - Windows PowerShell 5.1 は BOM のないスクリプトをシステムのコードページで読む。`cm.ps1` の日本語のメッセージで構文が壊れ、`cm` 自体が起動しなかった。`cm.ps1` は BOM 付きの UTF-8 にする。
 - `$input | ...` でイベントの JSON を渡すと、PowerShell がコンソールのコードページで読み、出力時に ASCII などへ変換するため、日本語（agent の報告やフォルダ名）が壊れる。パイプを使わず、標準入力をそのまま子プロセスに引き継ぐ。
 

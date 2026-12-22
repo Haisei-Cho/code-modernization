@@ -29,7 +29,7 @@ ACTIVITY = Path(".modernize/state/activity.jsonl")  # what the agent did, for th
 MAX_ACTIVITY = 1_000_000
 PATCHED = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 FINISHED = {"shell_completed", "shell_detached_completed"}
-# `sh ".../bin/cm" verify ...`, `pwsh -File ".../bin/cm.ps1" verify ...`, or `cm verify ...` where cm is on the PATH
+# `sh ".../bin/cm" verify ...`, `powershell -File ".../bin/cm.ps1" verify ...`, or `cm verify ...` where cm is on the PATH
 CM = re.compile(r"""(?:\bbin[/\\]cm(?:\.ps1)?["']?|(?:^|[;&|(]\s*)cm)\s+([a-z][a-z-]*)""", re.M)
 SILENT = {"hook", "serve", "status", "guide", "packs", "wait"}  # their own output already says what comes next
 RECENT = 600.0  # a run that ended longer ago than this is not news

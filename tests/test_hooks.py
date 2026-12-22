@@ -41,7 +41,7 @@ def test_after_a_cm_command_the_agent_reads_the_next_step(ready: Home):
     assert ready.cm("baseline", "F-001").code == 0
     saved = ready.read(".modernize/state/next.json")
     assert saved["next"]["command"] == ready.cm("status", "--json").json()["next"]["command"]
-    windows = 'pwsh -NoProfile -File "C:/Users/me/.copilot/installed-plugins/x/code-modernization/bin/cm.ps1" baseline F-001'
+    windows = 'powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Users/me/.copilot/installed-plugins/x/code-modernization/bin/cm.ps1" baseline F-001'
     text = added(ready.cm("hook", "tool-use", stdin=shell(ready, windows)))
     assert text == f"次: {saved['next']['command']}（{saved['next']['reason']}）"
     posix = 'cd /work && sh "/home/me/.copilot/installed-plugins/code-modernization/bin/cm" features show --id F-001'
@@ -127,7 +127,8 @@ def test_every_hook_has_both_shells_and_finds_the_plugin_the_same_way():
         event = entry["bash"].split(" hook ")[1].split(";")[0]
         assert event in ("subagent-stop", "tool-use", "notification", "session-start", "session-end")
         assert entry["bash"].endswith("exit 0")
-        assert f"hook {event} }}; exit 0" in entry["powershell"] and "'powershell'" in entry["powershell"]  # no pwsh: Windows PowerShell
+        assert f"hook {event} }}; exit 0" in entry["powershell"]
+        assert "& powershell -NoProfile -ExecutionPolicy Bypass -File" in entry["powershell"]  # always there, unlike PowerShell 7
         roots.add(entry["bash"].split("[ -n \"$r\" ] &&")[0])
     assert len(roots) == 1
 
@@ -144,6 +145,25 @@ def test_the_powershell_hook_runs_on_windows_powershell_and_keeps_the_text_as_it
                          capture_output=True, env={**os.environ, "PLUGIN_ROOT": str(ROOT / "plugin")}, cwd=tmp_path, timeout=60)
     assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
     assert json.loads(out.stdout.decode("utf-8"))["additionalContext"] == "次: /code-modernization:modernize-verify F-001（比較）"
+
+
+def test_nothing_the_plugin_ships_needs_powershell_7():
+    """An agent told to try pwsh first fails and calls again on every PC without it (ADR 0013). hooks.py knows the name
+    only to recognize a host's shell tool."""
+    texts = [p for p in (ROOT / "plugin").rglob("*") if p.suffix in {".md", ".json", ".ps1", ".py"} or p.name == "cm"]
+    assert [p.name for p in texts if p.is_file() and "pwsh" in p.read_text(encoding="utf-8")] == ["hooks.py"]
+
+
+@pytest.mark.skipif(os.name != "nt" or not shutil.which("powershell"), reason="Windows PowerShell")
+def test_the_windows_launcher_takes_json_from_standard_input(tmp_path):
+    """Windows PowerShell refuses a lone - after -File before cm.ps1 starts, so the help says --file=-."""
+    home = Home(tmp_path)
+    home.json_file(".modernize/config.json", {})
+    out = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "plugin/bin/cm.ps1"),
+                          "init", "--draft", "--file=-"], input='{"components": [{"id": "受注", "side": "target"}]}'.encode("utf-8"),
+                         capture_output=True, cwd=tmp_path, timeout=60)
+    assert out.returncode == 0, out.stderr.decode("utf-8", "replace")
+    assert "受注: 場所" in json.loads(out.stdout.decode("utf-8"))["missing"]
 
 
 def test_the_windows_launcher_has_a_bom():

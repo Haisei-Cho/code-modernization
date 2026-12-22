@@ -14,6 +14,8 @@ from pathlib import Path
 from . import areas, assess, dashboard, doctor, env, features, flow, harden, hooks, intake, packs, progress, proof, project, quality, sheet, sources, status
 from .core import CONFIG, EVIDENCE, FEATURES, STATE, Problem, event, inside, read, require, save, take_notes, write_text
 
+JSON_FILE = "JSON file; --file=- reads standard input"  # not `--file -`: Windows PowerShell refuses a lone - after -File
+
 
 def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(prog="cm", description="code-modernization runtime")
@@ -25,14 +27,14 @@ def parser() -> argparse.ArgumentParser:
         if fid:
             p.add_argument("id")
         if file:
-            p.add_argument("--file", required=True, help="JSON file, or - for standard input")
+            p.add_argument("--file", required=True, help=JSON_FILE)
         for flag, text in flags.items():
             p.add_argument("--" + flag.replace("_", "-"), action="store_true", help=text)
         p.set_defaults(handler=handler)
         return p
 
     ini = sub.add_parser("init", help="record the person's answers: config, AGENTS.md, .gitignore (then check them)")
-    ini.add_argument("--file", help="JSON file, or - for standard input")
+    ini.add_argument("--file", help=JSON_FILE)
     ini.add_argument("--draft", action="store_true", help="write nothing: what the folder suggests (with --file: what those answers give)")
     ini.set_defaults(handler=_init)
     pk = sub.add_parser("packs", help="technology packs")
@@ -55,7 +57,7 @@ def parser() -> argparse.ArgumentParser:
     ft.add_argument("--by", choices=features.BY, default="folder", help="groups: entries by the folder of their code or the first segment of their URL")
     ft.add_argument("--key", help="groups: the entries of this group only")
     ft.add_argument("--folder", help="roots: the files of this folder (and the folders in it) only")
-    ft.add_argument("--file", help="group: how to put entries together (JSON; - for stdin). export / import: the workbook "
+    ft.add_argument("--file", help="group: how to put entries together (JSON; --file=- for stdin). export / import: the workbook "
                                    f"(default {INVENTORY_BOOK})")
     ft.add_argument("--json", action="store_true")
     ft.set_defaults(handler=_features)
