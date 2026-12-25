@@ -1,4 +1,3 @@
-const $ = (id) => document.getElementById(id);
 const STAGES = ['baseline', 'migrate', 'verify', 'decide', 'done'];
 const LABEL = { baseline: 'ベースライン待ち', migrate: '実装待ち', verify: '比較待ち', decide: '差異の判断待ち', done: '検収済み' };
 const LEVEL = { triple: '3 つが一致', document: '資料とコード', runtime: '動作とコード', code: 'コードのみ（G2 確認済）' };
@@ -68,39 +67,8 @@ function part(url) {
 const loading = (title) => card(title, null, el('p', { class: 'mute' }, '読み込んでいます…'));
 const unread = (title, d) => card(title, null, el('p', { class: 'mute' }, '読み込めませんでした: ' + d.error));
 
-function el(tag, props, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v == null || v === false) continue;
-    if (k === 'class') e.className = v;
-    else if (k.startsWith('on')) e[k] = v;
-    else e.setAttribute(k, v === true ? '' : v);
-  }
-  for (const x of kids.flat(Infinity)) {
-    if (x != null && x !== false) e.append(x.nodeType ? x : document.createTextNode(String(x)));
-  }
-  return e;
-}
-// replaceChildren would draw a null or false as the text "null" / "false": the parts a view leaves out are dropped
-const put = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter((x) => x != null && x !== false));
-const div = (cls, ...kids) => el('div', { class: cls }, ...kids);
-const span = (cls, ...kids) => el('span', { class: cls }, ...kids);
-const small = (...kids) => el('small', null, ...kids);
-const bold = (...kids) => el('b', null, ...kids);
-const heading = (...kids) => el('h2', null, ...kids);
-const link = (f, text = f.id) => el('a', { href: '#feature/' + encodeURIComponent(f.id) }, text);
-const num = (n) => (n ?? 0).toLocaleString('ja-JP');
-const icon = (kind, mark) => span('icon ' + kind, mark);
-const badge = (kind, mark, text) => span('badge ' + kind, el('i', null, mark), text);
-const card = (title, note, ...kids) =>
-  el('section', { class: 'card' }, div('cardHead', heading(title), note ? small(note) : null), ...kids);
-const pageHead = (title, note, ...right) =>
-  div('pageHead', div('', el('h1', null, title), note ? el('p', null, note) : null), right.length ? div('', ...right) : null);
-const fileName = (path) => path.split('/').pop();
-// a long URL or path may break after a slash, not in the middle of a word
-const breakable = (text) => String(text ?? '').split(/(?<=\/)/).flatMap((x, i) => (i ? [el('wbr'), x] : [x]));
-const folder = (path) => path.split('/').slice(0, -1).join('/');
-
+const featureHref = (fid) => '#feature/' + encodeURIComponent(fid);
+const link = (f, text = f.id) => el('a', { href: featureHref(f.id) }, text);
 function copyBtn(cmd, label = 'コピー') {
   return el(
     'button',

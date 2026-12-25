@@ -47,6 +47,8 @@
 | `harden <ID> --file 指摘.json` | セキュリティ強化の指摘を、登録済みの実装ファイルの行と結び付けて記録する | 未解決（`open`）の指摘がある |
 | `hook subagent-stop` | ホストの hook から呼ばれ、agent の調査報告をチェックして証拠として保存する（手動で呼ぶ必要はない） | — |
 | `status [--json] [--full]` / `report` | 現在の状況と次の操作（`--json` は次の操作・件数・その機能の `current`・実行中のものだけ。機能ごとの一覧は `--full`）/ REPORT.html の更新 | — |
+| `report --features` | 業務機能構成表・CRUD図・業務関連図・共通部品一覧と、機能ごとのページ（画面遷移図、プログラム構成図、CRUD、テストケース）を `report/` に HTML で書き出す。保存済みのファイルだけから作る（数百機能で 1 分ほど）。開くのは `report/index.html` | — |
+| `e2e [--ids <ID> ...]` | 有効なベースラインを、プラグインなしで動く新システムの E2E テストとして `e2e/` に書き出す。実行は `python e2e/test_baseline.py`（使い方は `e2e/README.md`） | 2: 使えるベースラインがない |
 
 出力は 8 KB までに抑えられる。長い場合は省略され、`truncated.full` に全体の保存先（`.modernize/state/out/`）が示される。必要な部分だけをそのファイルから読む。
 

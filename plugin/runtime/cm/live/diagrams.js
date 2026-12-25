@@ -6,6 +6,8 @@ const DG = (() => {
   const READABLE = 0.8; // a diagram is never drawn smaller than this: past it, it scrolls
   const MAX_TEXT = 210;
   const MANY_EXITS = 6; // features of the same 業務 to go to before they are one box with a list under the diagram
+  // in a file of `cm report --features`, to be read and printed: a diagram has its full height
+  const inReport = () => document.documentElement?.dataset?.report != null;
   const isWrite = (letters) => /[CUDXW]/.test(letters || '');
   let elk = null;
   const layouter = () => (elk ??= globalThis.ELK ? new globalThis.ELK() : null);
@@ -190,8 +192,8 @@ const DG = (() => {
     const frame = div('graph', svg);
     put(host, frame);
     const W = frame.clientWidth || 900;
-    const s0 = Math.max(READABLE, Math.min(1, W / out.width));
-    const H = Math.min(Math.max(out.height * s0 + 8, 160), 620);
+    const s0 = Math.max(inReport() ? READABLE / 2 : READABLE, Math.min(1, W / out.width));
+    const H = Math.min(Math.max(out.height * s0 + 8, 160), inReport() ? Infinity : 620);
     frame.style.height = H + 'px';
     let vb;
     const apply = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
@@ -211,6 +213,7 @@ const DG = (() => {
     readable();
     const big = out.width * s0 > W || out.height * s0 > H;
     on(frame, 'wheel', (ev) => {
+      if (inReport() && !ev.ctrlKey) return; // the wheel scrolls the page
       ev.preventDefault();
       const r = frame.getBoundingClientRect(), k = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
       const mx = vb.x + ((ev.clientX - r.left) / r.width) * vb.w, my = vb.y + ((ev.clientY - r.top) / r.height) * vb.h;
@@ -220,6 +223,17 @@ const DG = (() => {
       vb.y = my - ((ev.clientY - r.top) / r.height) * vb.h;
       apply();
     });
+    if (inReport()) {
+      // on paper: the whole diagram, on one sheet with its heading
+      on(globalThis, 'beforeprint', () => {
+        svg.setAttribute('viewBox', `0 0 ${out.width} ${out.height}`);
+        Object.assign(frame.style, { height: 'auto', aspectRatio: `${out.width} / ${out.height}`, maxWidth: `min(${out.width}px, ${Math.floor((145 * out.width) / out.height)}mm)` });
+      });
+      on(globalThis, 'afterprint', () => {
+        Object.assign(frame.style, { height: H + 'px', aspectRatio: '', maxWidth: '' });
+        apply();
+      });
+    }
     let drag = null;
     on(frame, 'mousedown', (ev) => (drag = { x: ev.clientX, y: ev.clientY, vx: vb.x, vy: vb.y }));
     on(globalThis, 'mouseup', () => (drag = null));
@@ -230,7 +244,7 @@ const DG = (() => {
       vb.y = drag.vy - ((ev.clientY - drag.y) / r.height) * vb.h;
       apply();
     });
-    frame.append(div('tools', big ? span('ghint', 'ドラッグで移動・ホイールで拡大縮小') : null,
+    frame.append(div('tools', big ? span('ghint', `ドラッグで移動・${inReport() ? 'Ctrl+' : ''}ホイールで拡大縮小`) : null,
       el('button', { onclick: fit }, '全体'), el('button', { onclick: readable }, '読める大きさ')));
     if (legend.length) frame.append(div('glegend', legend.map(([cls, text]) => span('', el('i', { class: 'lg ' + cls }), text))));
   }
@@ -328,7 +342,7 @@ const DG = (() => {
       label: a.ops.size ? say(a) : null, tip: a.ops.size ? [...a.via].join('、') + ': ' + [...a.ops].join('、') : null }));
     const list = fold
       ? div('exits', bold(`行き先の機能（${f.areaName || ''}）: `), sameArea.map((i) =>
-          el('a', { href: '#feature/' + encodeURIComponent(N[i][3]) }, N[i][1])))
+          el('a', { href: featureHref(N[i][3]) }, N[i][1])))
       : null;
     const drawn = div('');
     put(host, drawn, list, f.flow.hidden ? el('p', { class: 'why' }, `画面が多いため、つながりの少ない ${f.flow.hidden} 画面は省略しています。`) : null);

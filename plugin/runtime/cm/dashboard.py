@@ -309,6 +309,18 @@ def proposal_detail(g: dict, doc: dict, fid: str, docs: dict | None = None, base
             "gaps": gaps[:10], "gapCount": len(gaps)}
 
 
+def feature_page(ctx: views.Context, fid: str, docs: dict | None = None, bases: dict[str, dict] | None = None,
+                 reached: list[str] | None = None) -> dict | None:
+    """What a feature's page shows of the inventory, on the live page and in ``cm report --features``: the proposal's
+    details with its place among the 業務, what was put into it, its 画面遷移図 and its プログラム構成図."""
+    detail = proposal_detail(ctx.g, ctx.doc, fid, docs, bases, reached)
+    if detail is not None:
+        f = ctx.by_id.get(fid) or {}
+        detail.update(area=f.get("area"), sub=f.get("sub"), parts=f.get("parts") or [], areaName=ctx.name(ctx.area.get(fid, "")),
+                      flow=views.flow(ctx, fid), code=views.code(ctx, fid))
+    return detail
+
+
 def change_inventory(home: Path, op: str, form) -> dict:
     """An answer given on the page at G2, taken as the command line takes it (ADR 0020): ``confirm`` is
     ``cm features confirm --ids``, ``group`` is ``cm features group`` (a name, entries put together or moved, an
@@ -574,12 +586,7 @@ class Snapshot:
             if self.home is None or not self.listed:
                 return None
             self._read()
-            detail = proposal_detail(*self.inventory[:2], fid, *self.inventory[2:])
-            if detail is not None:
-                f = self.context.by_id.get(fid) or {}
-                detail.update(area=f.get("area"), sub=f.get("sub"), parts=f.get("parts") or [],
-                              areaName=self.context.name(self.context.area.get(fid, "")),
-                              flow=views.flow(self.context, fid), code=views.code(self.context, fid))
+            detail = feature_page(self.context, fid, *self.inventory[2:])
             self.parts[key] = None if detail is None else _bytes({**detail, "version": self.version})
         return self.parts[key]
 
@@ -931,7 +938,7 @@ def _page() -> str:
     """Keep the response self-contained so the local-only CSP needs no asset routes."""
     html = (LIVE / "index.html").read_text(encoding="utf-8")
     styles = (LIVE / "style.css").read_text(encoding="utf-8")
-    scripts = ("dashboard.js", "maps.js", "detail.js", "diagrams.js", "areas.js", "inventory.js", "intake.js")
+    scripts = ("dom.js", "dashboard.js", "maps.js", "detail.js", "diagrams.js", "areas.js", "inventory.js", "intake.js")
     js = "\n".join((LIVE / name).read_text(encoding="utf-8") for name in scripts)
     return html.replace("/* styles */", styles).replace("/* scripts */", js)
 

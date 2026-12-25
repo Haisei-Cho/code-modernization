@@ -11,7 +11,7 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
-from . import areas, assess, dashboard, doctor, env, features, flow, harden, hooks, intake, merge, packs, progress, proof, project, quality, sheet, sources, status
+from . import areas, assess, dashboard, doctor, e2e, env, features, flow, harden, hooks, intake, merge, packs, progress, proof, project, quality, report, sheet, sources, status
 from .core import CONFIG, EVIDENCE, FEATURES, STATE, Problem, event, inside, read, require, save, take_notes, write_text
 
 JSON_FILE = "JSON file; --file=- reads standard input"  # not `--file -`: Windows PowerShell refuses a lone - after -File
@@ -87,6 +87,9 @@ def parser() -> argparse.ArgumentParser:
     wt.add_argument("--run", help="the run's id (default: the feature's latest run)")
     wt.add_argument("--timeout", type=float, default=540.0, help="seconds to wait (default 540); exit code 4 if it still runs")
     wt.set_defaults(handler=_wait)
+    ee = sub.add_parser("e2e", help="write e2e/: the baselines as tests of the new system that run without the plugin")
+    ee.add_argument("--ids", nargs="+", help="only these features (the cases of the others stay)")
+    ee.set_defaults(handler=_e2e)
     add("proof", "recompute a feature's proof (PROVEN / PARTLY PROVEN / NOT PROVEN) from the files", _proof, fid=True)
     sv = sub.add_parser("serve", help="the live page: progress, proof and activity, refreshed every 2 seconds")
     sv.add_argument("--port", type=int, help="起動時の既定は 8765。停止時は最後に起動したポート")
@@ -106,7 +109,8 @@ def parser() -> argparse.ArgumentParser:
     gp.add_argument("--feature", help="gaps that name a file of this feature")
     gp.add_argument("--limit", type=int, default=50)
     gp.set_defaults(handler=_gaps)
-    add("report", "rewrite REPORT.html", _report)
+    add("report", "rewrite REPORT.html", _report,
+        features="also write report/: the inventory's 業務 deliverables and test cases as HTML, one page per feature")
     return cli
 
 
@@ -577,6 +581,14 @@ def _proof(home, a):
     return 0 if record["verdict"] == "PROVEN" else 1
 
 
+def _e2e(home, a):
+    done = e2e.export(home, project.load(home), a.ids)
+    from .core import note
+    note(f"E2E テストを作成: {done['features']} 機能、シナリオ {sum(done['scenarios'].values())} 件")
+    out(done)
+    return 0
+
+
 def _wait(home, a):
     return progress.wait(home, a.id, a.run, a.timeout)
 
@@ -636,6 +648,8 @@ def _gaps(home, a):
 
 def _report(home, a):
     print(status.report(home, status.model(home)))
+    if a.features:
+        out(report.write(home, project.load(home)))
 
 
 QUIET = {"status", "report", "packs", "guide", "serve", "hook", "wait", "gaps"}

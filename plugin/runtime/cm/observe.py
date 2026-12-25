@@ -173,7 +173,8 @@ def is_up(url: str) -> bool:
     """Any HTTP answer (even 404 or 500) means the server is listening."""
     try:
         urllib.request.build_opener(NoRedirect).open(url, timeout=3).close()
-    except urllib.error.HTTPError:
+    except urllib.error.HTTPError as answer:
+        answer.close()
         return True
     except OSError:
         return False

@@ -209,20 +209,7 @@ function fillProposals(m) {
 
 // ---- one proposal ----------------------------------------------------------------------------------------------------
 // in the order a person reads it: what it is, what is asked of them, what it shows and does; the code's details last
-const NAMED = {
-  document: '機能一覧の行',
-  link: 'リンクの文字',
-  title: '画面のタイトル',
-  comment: 'コードのコメント',
-  table: '画面をまとめる表やフォルダ',
-  agent: 'AI の提案',
-  given: 'まとめたときに付けた名前',
-  entry: 'URL・コード上の名前',
-};
 const CLUE = { id: 'ID', url: 'URL', name: '名前', title: '画面のタイトル' };
-const LETTER = { C: '登録', R: '照会', U: '更新', D: '削除', X: '実行', W: '書き込み' };
-const crud = (letters, agent) =>
-  span('crud' + (agent ? ' agent' : ''), [...letters].map((c) => el('i', { class: 'c-' + c, title: LETTER[c] || c }, c)));
 const writes = (table) => Object.entries(table || {}).filter(([, c]) => /[CUDXW]/.test(c));
 function drawProposal(m, p) {
   if (entriesFor !== p.id) {

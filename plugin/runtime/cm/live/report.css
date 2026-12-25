@@ -1,0 +1,27 @@
+
+/* ---- cm report --features: pages to read and to print */
+#top {display:flex; flex-wrap:wrap; align-items:center; gap:8px 24px; padding:12px 36px; background:var(--side); color:var(--side-ink)}
+#top nav {display:flex; flex-wrap:wrap; gap:4px 16px; margin-right:auto}
+#top nav a,#top small {color:var(--side-ink2)}
+#top nav a.here {color:var(--side-ink)}
+.turn {display:flex; gap:16px}
+.case {padding:14px 0; border-top:1px solid var(--hair)}
+.caseHead {display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px}
+td.path {font:12px/1.6 var(--mono)}
+.matrix {max-height:none}
+@media print {
+  @page {size:A4 landscape; margin:10mm}
+  :root {
+    color-scheme:light; font-size:11px;
+    --page:#fff; --surface:#fff; --sunken:#f6f7f9; --ink:#191919; --ink2:#5b636f; --hair:#e5e7eb; --hair2:#d3d7dd;
+  }
+  * {print-color-adjust:exact; -webkit-print-color-adjust:exact}
+  #top nav,.turn,.chips,.graph .tools,input[type=search] {display:none}
+  #top {padding:0 0 6px; background:none; color:inherit}
+  #view {display:block; max-width:none; padding:0}
+  #view > * {margin-bottom:14px}
+  th,.matrix td.name {position:static}
+  .tableWrap,.matrix,.matrix.tall,.dsmWrap {overflow:visible; max-height:none}
+  tr,.graph {break-inside:avoid}
+  .cardHead,h2 {break-after:avoid}
+}

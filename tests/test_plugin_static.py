@@ -50,9 +50,9 @@ def test_every_cm_command_a_skill_mentions_exists():
     known = set(parser()._subparsers._group_actions[0].choices)  # noqa: SLF001
     mentioned = set()
     for skill in SKILLS:
-        mentioned |= set(re.findall(r"`cm ([a-z]+)", (skill / "SKILL.md").read_text(encoding="utf-8")))
+        mentioned |= set(re.findall(r"`cm ([a-z0-9]+)", (skill / "SKILL.md").read_text(encoding="utf-8")))
         for ref in (skill / "references").glob("*.md") if (skill / "references").is_dir() else []:
-            mentioned |= set(re.findall(r"`cm ([a-z]+)", ref.read_text(encoding="utf-8")))
+            mentioned |= set(re.findall(r"`cm ([a-z0-9]+)", ref.read_text(encoding="utf-8")))
     assert mentioned <= known, mentioned - known
 
 

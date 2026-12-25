@@ -40,6 +40,8 @@ GitHub Copilot CLI を使って、レガシーシステムを**機能単位**で
 │  - dashboard: ライブ画面（`cm serve`。実行の進み具合は即時、モデルは変更時に更新。書き込むのは初期設定と G2 の回答だけ）│
 │  - intake   : 初期設定フォーム（画面から `cm init` と同じ設定を作る）    │
 │  - status   : 現在の状況の計算と REPORT.html の再生成                 │
+│  - report   : 業務の成果物とテストケースの HTML（機能ごとに 1 ページ）  │
+│  - e2e      : ベースラインから、単独で動く E2E テストを作成           │
 │  - progress : 時間のかかるコマンドの進捗、バックグラウンド実行と `cm wait`（ADR 0011）│
 ├─ パック層（技術ごと。差し替え・追加できる）─────────────────────┤
 │ skills/pack-<id>/ : SKILL.md + pack.json + references/ + scripts/ │
@@ -93,6 +95,8 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `.modernize/state/target-files.json` | 直前の登録時点の、新側の全ファイルの内容のダイジェスト（登録漏れの検出に使う） | `cm baseline`（初回）/ `migrate` |
 | `analysis/sources/*.json` | 資料から抽出した候補、巡回の結果、食い違い | `cm sources`、`cm features derive` |
 | `REPORT.html` | 進捗と次の操作 | `cm report` |
+| `report/` | 業務機能構成表・CRUD図などと、機能ごとのページ（画面遷移図、プログラム構成図、テストケース）。サーバーなしで開ける（ADR 0024） | `cm report --features` |
+| `e2e/` | ベースラインを期待結果とする新システムのテスト。プラグインなしで動く（ADR 0025） | `cm e2e` |
 
 ### 3.1 `cm` のコマンド
 
@@ -119,6 +123,8 @@ modernize-status   随時  現在の状況・次の操作・REPORT.html
 | `wait <ID>` | ③ ⑤ | `--background` で開始した `baseline` / `verify` / `probe` を待ち、その出力と終了コードを返す（ADR 0011） |
 | `accept <ID>` | G3 | 差異ごとの受け入れ（理由は必須） |
 | `status` / `report` | 随時 | 現在の状況と次の操作（機能ごとの一覧は `--full`）、`REPORT.html` |
+| `report --features` | 随時 | 業務の成果物とテストケースを、機能ごとの HTML（`report/`）に書き出す（ADR 0024） |
+| `e2e [--ids ...]` | ⑤ のあと | ベースラインを、単独で動く E2E テスト（`e2e/`）に書き出す（ADR 0025） |
 | `features groups` / `features group` | ② | 入口をフォルダ（または URL の先頭）ごとにまとめた一覧（agent の担当の手がかり）/ 入口を機能にまとめる・除外する（evidence は元の案の出典から計算する。`features.json` を手で編集しない） |
 | `gaps` | ② | 検出スクリプトと agent が決められなかった箇所を、種類ごとに数える / 種類・パス・機能で取り出す |
 

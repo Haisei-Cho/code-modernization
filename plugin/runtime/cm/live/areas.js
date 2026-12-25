@@ -1,17 +1,6 @@
 // ---- the inventory by 業務 (ADR 0022), laid out as an SI's deliverables: 業務機能構成表 (大分類 ▸ 中分類 ▸ 機能, with
 // a 業務's 機能関連図 and CRUD図), the CRUD図 of the whole system (テーブル × 業務), the 業務関連図 (業務 × 業務) and the
 // 共通部品一覧. All of it comes from /api/areas, asked once per model version.
-const BY = { document: '機能一覧', guard: '権限', menu: 'メニュー', folder: 'フォルダ', tables: 'テーブル', common: '共通', given: '人の指定', none: '手がかりなし' };
-const BY_HINT = {
-  document: '機能一覧の大分類・中分類の列から',
-  guard: 'コードが確かめる権限の名前から',
-  menu: 'メニューの見出しから',
-  folder: 'URL やファイルのフォルダから（同じフォルダの機能の多くがこの業務）',
-  tables: '使うテーブルから（そのテーブルを書く機能の多くがこの業務）',
-  common: '3 つ以上の業務から開かれ、自分の権限やメニューを持たない画面',
-  given: '人が指定した業務',
-  none: 'フォルダのほかに手がかりがありません',
-};
 const areaUi = { tab: 'list', relation: '遷移', table: '', moveTo: '', picked: new Set(), said: '', failed: false, busy: false, renaming: false,
   by: '', opened: new Map(), scroll: 0, reveal: true, unused: false, unusedPicked: new Set() };
 let areaData = null; // the overview of the current model version, with its lookups
@@ -26,7 +15,6 @@ function overview() {
   }
   return d;
 }
-const byBadge = (by, why) => el('span', { class: 'byBadge by-' + by, title: (BY_HINT[by] || '') + (why ? '\n' + why : '') }, BY[by] || by);
 const areaHref = (key, sub) => '#area/' + encodeURIComponent(key) + (sub != null ? '/' + encodeURIComponent(sub) : '');
 // once confirmed, how far its migration is
 const stageOf = (f) => model?.features.find((r) => r.id === f.id);
@@ -359,7 +347,6 @@ function placeCard(f) {
       : null);
 }
 // what was put into the feature from the code, and why: a person can take any of it out again
-const PART = { screen: '同じ画面の操作', operation: '画面のない操作', child: 'この機能からだけ開く画面', member: 'まとめて開く画面' };
 function partsCard(f) {
   const parts = f.parts || [];
   if (!parts.length) return null;
